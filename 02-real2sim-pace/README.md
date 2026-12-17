@@ -4,7 +4,7 @@
 
 ## 子目录职责
 
-- `excitation/`：生成安全幅值的 `0.1–2.0 Hz` Chirp 扫频指令，通过 `dm-motor-sdk`（双路 USB2CANFD）与舵机驱动在悬空工装上安全下发并高频同步录包。
+- `excitation/`：生成安全幅值的 `0.1–2.0 Hz` Chirp 扫频指令，通过双路普通 USB2CAN（`/dev/can_lower`、`/dev/can_upper`）与德晟 DSPower 舵机驱动在悬空工装上安全下发并高频同步录包。
 - `datasets/`：本地存放原始采集数据（`.npz/.h5` 已加入 `.gitignore`），仓库中仅保留数据集索引表 `index.yaml`。
 - `pace_fit/`：加载 `mjlab_pikachu` 的同源 MJCF（固定基座），在原生 MuJoCo 中复放同一 Chirp 激励，运行 CMA-ES 拟合每个关节的 $(J_a, d, f_c, \Delta t, q_{bias})$ 及 3 颗舵机等效带宽与延迟。
 - `evaluation/`：自动生成 Sim vs Real 时域对比图、$\Delta q - \Delta \dot{q}$ 相图与跨增益验证 RMSE 报告。

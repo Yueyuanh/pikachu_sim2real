@@ -7,7 +7,7 @@
 - [ ] **契约校验通过**：`03-model-bridge/verify_contract.py` 返回 0（确认 ONNX 输入/输出维度、23 关节顺序、`default_pos`、四元数格式 `wxyz` 与 `configs/robot_topology.yaml` 完全一致）。
 - [ ] **部署同源 Sim2Sim 通过**：`04-sim2sim-onnx` 在原生 MuJoCo + 阶段 2 辨识延迟/摩擦下，能稳定完成站立、变速行走与外力抗扰动，且与 `mjlab_pikachu` 表现无显著偏差。
 - [ ] **MIT 量程检查**：确认 `DM3507`（`0x33/0xC3`、`0x43/0xD3`）加载的是 `12.566 / 50 / 5`，`DM4310 / DM4310P` 加载的是 `12.5 / 30 / 10`。
-- [ ] **双路 USB2CANFD 序列号锁定**：确认 `can_lower` 对应腿部 10 电机，`can_upper` 对应上肢+头部 10 电机，无插反风险。
+- [ ] **udev 固定串口生效**：确认 `/dev/can_lower`（腿 10 电机）、`/dev/can_upper`（臂头 10 电机）、`/dev/ds_ttl`（3 颗德晟舵机）、`/dev/usb_imu`（HiPNUC HI13）符号链接均正确映射，且两条 10 节点 CAN 总线末端 `120 Ω` 终端电阻配置正确。
 
 ## B. 上电与零点检查（务必在安全吊架上完成）
 

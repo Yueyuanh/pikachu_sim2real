@@ -81,10 +81,11 @@ actuators:
       over_voltage_v: 32.0
       under_voltage_v: 15.0
 
-  SERVO:
-    model: "TBD_SERVO_MODEL"           # TODO: 填入 3 颗舵机型号
+  DSPOWER_SERVO:
+    model: "DSPower Bus Servo (Protocol v4.01)"
     count_on_robot: 3
+    protocol: "dspower_v401"           # 串口 115200，支持 SYNC WRITE 0x83 同步下发
     control_mode: "position"           # 位置舵机无底层 MIT 力矩环，需在 PACE 中辨识一阶响应带宽与延迟
-    nominal_speed_rad_s: 5.0           # TODO: 查手册更新空载转速
-    stall_torque_nm: 2.0               # TODO: 查手册更新堵转力矩
+    nominal_speed_rad_s: 5.0           # TODO: 按实装舵机规格更新空载转速
+    stall_torque_nm: 2.0               # TODO: 按实装舵机规格更新堵转力矩
     estimated_delay_s: 0.020           # TODO: Stage 1/2 实测舵机通信+响应总延迟

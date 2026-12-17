@@ -1,0 +1,22 @@
+# =============================================================================
+# Pikachu 23-DoF udev 固定串口映射规则（迁移自 pikachu_deploy v0.3.8）
+# 安装方式：
+#   1. 用 `udevadm info -a -n /dev/ttyACM0 | grep -E "KERNELS|idVendor|idProduct"`
+#      核对并替换下方 KERNELS 物理 USB 端口路径；
+#   2. sudo cp 05-real-deploy/launch/99-pikachu-usb.rules /etc/udev/rules.d/
+#   3. sudo udevadm control --reload-rules && sudo udevadm trigger
+#   4. ls -la /dev/can_lower /dev/can_upper /dev/ds_ttl /dev/usb_imu
+# =============================================================================
+
+# 1. 达妙普通 USB2CAN #1：腿部 10 颗电机 (can_lower, 921600)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2e88", ATTRS{idProduct}=="4603", KERNELS=="1-2.1.4", SYMLINK+="can_lower", MODE="0666"
+
+# 2. 达妙普通 USB2CAN #2：手臂 8 + 头部 2 颗电机 (can_upper, 921600)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2e88", ATTRS{idProduct}=="4603", KERNELS=="1-2.1.3", SYMLINK+="can_upper", MODE="0666"
+
+# 3. 德晟 DSPower 总线舵机 USB-TTL：3 颗舵机 (ds_ttl, 115200)
+#    注意：如使用 CH340 (1a86:7523) 且未插在固定口，请同步替换 idVendor/idProduct 与 KERNELS
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", KERNELS=="1-2.1.2", SYMLINK+="ds_ttl", MODE="0666"
+
+# 4. HiPNUC HI13 串口 IMU (usb_imu, 115200)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", KERNELS=="1-2.1.1", SYMLINK+="usb_imu", MODE="0666"

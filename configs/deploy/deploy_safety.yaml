@@ -3,14 +3,17 @@
 # =============================================================================
 
 runtime:
-  language: "python"                 # 第一阶段以 Python (dmc + onnxruntime) 跑通全链路
+  language: "python"                 # 第一阶段以 Python (串口 USB2CAN 驱动 + DSPower + HI13 + onnxruntime) 跑通全链路
   policy_freq_hz: 50                 # ONNX 策略推理频率 (dt = 20 ms)
-  low_level_freq_hz: 500             # 达妙双路 USB2CANFD MIT 控制帧发送频率
-  servo_freq_hz: 100                 # 3 颗舵机同步刷新频率
+  low_level_freq_hz: 150             # 双路普通 USB2CAN (921600, 各10颗电机) 稳定目标 150~200 Hz（Stage 1 实测标定）
+  servo_freq_hz: 50                  # 3 颗德晟 DSPower 舵机同步刷新频率（SYNC WRITE 0x83）
   action_scale: 0.25                 # TODO: 与 mjlab_pikachu policy_meta.yaml 对齐
   action_clip: 10.0
 
 imu:
+  model: "HiPNUC_HI13"
+  port: "/dev/usb_imu"
+  baudrate: 115200
   quaternion_convention: "wxyz"      # 须与 mjlab_pikachu 一致（MuJoCo 默认 wxyz）
   gravity_vec_local: [0.0, 0.0, -1.0]
 

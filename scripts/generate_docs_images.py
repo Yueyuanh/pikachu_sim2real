@@ -338,9 +338,9 @@ def draw_fig1():
         C["blue"],
         C["blue_bg"],
         [
-            "双路单通道 USB2CANFD（腿 10 + 臂头 10）与 3 舵机联调",
+            "双路普通 USB2CAN（腿 10 + 臂头 10）与 3 颗德晟舵机联调",
             "校验 DM3507 (12.566/50/5) 与 DM4310/P (12.5/30/10) 量程",
-            "实测单路 10 电机 CANFD 刷新率、往返通信延迟与抖动",
+            "实测单路 10 电机串口刷新率 (150~200Hz)、延迟与 udev 绑定",
             "由空载电参数 (R, L, λ) 计算 PMSM 转矩-转速包络",
         ],
         "产物: nominal_actuators.yaml · 通信延迟基线 · 零点与方向确认",
@@ -415,9 +415,9 @@ def draw_fig1():
         C["rose"],
         C["rose_bg"],
         [
-            "Python 50Hz ONNX + 双路 CANFD",
-            "同步驱动 20 电机 + 3 颗舵机",
-            "6 态安全 FSM + 软限位保护",
+            "Python 50Hz ONNX + 双路 USB2CAN",
+            "同步驱动 20 电机 + 3 颗德晟舵机",
+            "HiPNUC HI13 + 6 态安全 FSM",
             "黑匣子录包回流复盘 Sim2Real",
         ],
         "产物: 真机稳定行走 + 遥测日志",
@@ -453,7 +453,7 @@ def draw_fig1():
         ("robot_topology.yaml", "23-DoF 关节映射 / 双路 CAN + 舵机 / 零点方向"),
         ("nominal_actuators.yaml", "DM4310P / DM4310 / DM3507 标定电参数与 MIT 量程"),
         ("identified_pace.yaml", "PACE 辨识输出 (Ja, d, fc, Δt, q_bias)"),
-        ("deploy_safety.yaml", "50Hz/500Hz/100Hz 频率、PD 增益与安全看门狗"),
+        ("deploy_safety.yaml", "50/150/50Hz 频率、HI13 IMU 与安全看门狗"),
     ]
     for i, (k, desc) in enumerate(ssot_items):
         bx = 72 + i * 368
@@ -471,20 +471,20 @@ def draw_fig2():
     img, draw = new_canvas(
         1600,
         980,
-        "Pikachu 23-DoF 关节拓扑、执行器选型与双路 USB2CANFD 总线分配",
-        "20 颗达妙 PMSM 电机（2 × 单路 USB2CANFD_S，每路挂载 10 颗） + 3 颗舵机（独立总线） · 全身 23-DoF 联合控制",
+        "Pikachu 23-DoF 关节拓扑、执行器选型与双路普通 USB2CAN 总线分配",
+        "20 颗达妙 PMSM 电机（2 × 普通 USB2CAN 921600 串口，每路 10 颗）+ 3 颗德晟 DSPower 舵机 + HiPNUC HI13 · 无外置减速比",
     )
 
     # 顶层主控节点
-    rrect(draw, (530, 118, 1070, 184), radius=12, fill=C["dark"], outline=C["blue"], width=2.0, shadow=True)
-    draw.text((s(566), s(130)), "Host 主控机 · Python 运行时 (Stage 01 / 02 / 05)", font=font(16, "bold"), fill="#FFFFFF")
-    draw.text((s(596), s(156)), "dm-motor-sdk (dmc ctypes)  +  onnxruntime (50Hz)  +  Servo Driver", font=font(12, "regular"), fill="#CBD5E1")
+    rrect(draw, (500, 118, 1100, 184), radius=12, fill=C["dark"], outline=C["blue"], width=2.0, shadow=True)
+    draw.text((s(536), s(130)), "Host 主控机 · Python 运行时 (Stage 01 / 02 / 05)", font=font(16, "bold"), fill="#FFFFFF")
+    draw.text((s(536), s(156)), "串口 USB2CAN 双线程驱动  +  onnxruntime (50Hz)  +  DSPower  +  HI13 IMU", font=font(12, "regular"), fill="#CBD5E1")
 
     # 三路物理总线卡片
     buses = [
-        (48, 234, 480, 326, C["blue"], C["blue_bg"], "USB2CANFD #1 · can_lower", "单路 USB2CANFD_S · 挂载腿部 10 颗电机", "TX: 0x11~0x15, 0x21~0x25  |  目标 500 Hz"),
-        (560, 234, 1040, 326, C["teal"], C["teal_bg"], "USB2CANFD #2 · can_upper", "单路 USB2CANFD_S · 挂载手臂 8 + 头部 2 电机", "TX: 0x31~0x34, 0x41~0x44, 0x51~0x52  |  500 Hz"),
-        (1072, 234, 1552, 326, C["amber"], C["amber_bg"], "Servo Bus · servo_bus", "独立舵机总线 · 挂载 3 颗舵机关节", "ID: servo_joint_1 ~ 3 (待补协议/ID)  |  100 Hz"),
+        (48, 234, 480, 326, C["blue"], C["blue_bg"], "USB2CAN #1 · /dev/can_lower", "达妙普通 USB2CAN (921600) · 腿部 10 颗电机", "TX: 0x11~0x15, 0x21~0x25  |  目标 150~200 Hz"),
+        (560, 234, 1040, 326, C["teal"], C["teal_bg"], "USB2CAN #2 · /dev/can_upper", "达妙普通 USB2CAN (921600) · 臂 8 + 头 2 电机", "TX: 0x31~0x34, 0x41~0x44, 0x51~0x52  |  150~200 Hz"),
+        (1072, 234, 1552, 326, C["amber"], C["amber_bg"], "DSPower Bus · /dev/ds_ttl", "德晟串口总线智能舵机 v4.01 (115200) · 3 颗舵机", "SYNC WRITE 0x83 同步下发  |  50 Hz (+ HI13 /dev/usb_imu)"),
     ]
     for x1, y1, x2, y2, acc, bg, t1, t2, t3 in buses:
         rrect(draw, (x1, y1, x2, y2), radius=12, fill=bg, outline=acc, width=2.0, shadow=True)
@@ -535,7 +535,7 @@ def draw_fig2():
     # 中部：腿部（左/右）挂在 can_lower 下
     draw_joint_group(
         48, 366, 360, 320,
-        "左腿 · 5 DoF (can_lower)", "USB2CANFD #1 · real_idx 0~4", C["blue"],
+        "左腿 · 5 DoF (/dev/can_lower)", "普通 USB2CAN #1 · real_idx 0~4", C["blue"],
         [
             ("left_hip_pitch", "DM4310P", "0x11 / 0xA1"),
             ("left_hip_roll", "DM4310", "0x12 / 0xA2"),
@@ -546,7 +546,7 @@ def draw_fig2():
     )
     draw_joint_group(
         426, 366, 360, 320,
-        "右腿 · 5 DoF (can_lower)", "USB2CANFD #1 · real_idx 5~9", C["blue"],
+        "右腿 · 5 DoF (/dev/can_lower)", "普通 USB2CAN #1 · real_idx 5~9", C["blue"],
         [
             ("right_hip_pitch", "DM4310P", "0x21 / 0xB1"),
             ("right_hip_roll", "DM4310", "0x22 / 0xB2"),
@@ -559,7 +559,7 @@ def draw_fig2():
     # 右侧：手臂（左/右）+ 头部 + 3舵机
     draw_joint_group(
         814, 366, 360, 270,
-        "左臂 · 4 DoF (can_upper)", "USB2CANFD #2 · real_idx 10~13", C["teal"],
+        "左臂 · 4 DoF (/dev/can_upper)", "普通 USB2CAN #2 · real_idx 10~13", C["teal"],
         [
             ("left_arm_pitch", "DM4310P", "0x31 / 0xC1"),
             ("left_arm_roll", "DM4310", "0x32 / 0xC2"),
@@ -569,7 +569,7 @@ def draw_fig2():
     )
     draw_joint_group(
         1192, 366, 360, 270,
-        "右臂 · 4 DoF (can_upper)", "USB2CANFD #2 · real_idx 14~17", C["teal"],
+        "右臂 · 4 DoF (/dev/can_upper)", "普通 USB2CAN #2 · real_idx 14~17", C["teal"],
         [
             ("right_arm_pitch", "DM4310P", "0x41 / 0xD1"),
             ("right_arm_roll", "DM4310", "0x42 / 0xD2"),
@@ -581,7 +581,7 @@ def draw_fig2():
     # 头部 2 DoF (can_upper)
     draw_joint_group(
         814, 654, 360, 168,
-        "头部 · 2 DoF (can_upper)", "USB2CANFD #2 · real_idx 18~19", C["teal"],
+        "头部 · 2 DoF (/dev/can_upper)", "普通 USB2CAN #2 · real_idx 18~19", C["teal"],
         [
             ("head_pitch", "DM4310", "0x51 / 0xE1"),
             ("head_roll", "DM4310", "0x52 / 0xE2"),
@@ -591,7 +591,7 @@ def draw_fig2():
     # 舵机 3 DoF (servo_bus)
     draw_joint_group(
         1192, 654, 360, 218,
-        "舵机关节 · 3 DoF (servo_bus)", "独立舵机总线 · real_idx 20~22 (待补名/ID)", C["amber"],
+        "德晟舵机 · 3 DoF (/dev/ds_ttl)", "DSPower v4.01 · real_idx 20~22 (待补名/ID)", C["amber"],
         [
             ("servo_joint_1", "SERVO", "ID: TBD"),
             ("servo_joint_2", "SERVO", "ID: TBD"),
@@ -615,7 +615,7 @@ def draw_fig2():
         ("DM4310P × 4", C["indigo"], "R=584.6 mΩ | L=155.0 uH | λ=4.48 mWb | 减速比 10:1 | MIT: 12.5 / 30 / 10"),
         ("DM4310  × 14", C["blue"], "R=639.8 mΩ | L=161.0 uH | λ=4.52 mWb | 减速比 10:1 | MIT: 12.5 / 30 / 10"),
         ("DM3507  × 2", C["rose"], "R=1059 mΩ | L=240.9 uH | λ=2.84 mWb | 减速比 7:1  | MIT: 12.566 / 50 / 5 ⚠"),
-        ("SERVO   × 3", C["amber"], "位置环控制（无 MIT 力矩环），需在 Stage 02 单独标定通信延迟与响应带宽"),
+        ("SERVO   × 3", C["amber"], "德晟 DSPower v4.01 (位置环，SYNC WRITE 0x83)，Stage 02 辨识延迟与带宽"),
     ]
     sy = 758
     for tag, col, desc in specs:
@@ -628,7 +628,7 @@ def draw_fig2():
     rrect(draw, (814, 886, 1552, 940), radius=10, fill=C["dark"])
     draw.text(
         (s(834), s(903)),
-        "⚠ 上电前必查：双路 USB2CANFD 须按 dev_info 序列号绑定，防止腿部(can_lower)与上肢(can_upper)插反！",
+        "⚠ 上电前必查：通过 udev (KERNELS) 固定 /dev/can_lower 与 /dev/can_upper，且两条 10 节点 CAN 末端开 120 Ω 电阻！",
         font=font(12.5, "bold"),
         fill="#FCD34D",
     )
@@ -676,7 +676,7 @@ def draw_fig3():
         [
             "机身固定在悬空工装上，四肢自由摆动无摔机风险",
             "按肢体分组（腿 10 / 臂 8 / 头 2 / 舵机 3）小幅激励",
-            "双路 USB2CANFD @ 500Hz + 舵机 @ 100Hz 同步记录",
+            "双路普通 USB2CAN @ 150~200Hz + 德晟舵机同步记录",
             "无须力矩传感器，仅需关节编码器位置/速度反馈",
         ],
         size=12.5,
@@ -751,7 +751,7 @@ def draw_fig3():
         ("Ja", "电枢惯量", "转子惯量×n² + 传动等效"),
         ("d", "粘滞阻尼", "与角速度成正比机械耗散"),
         ("fc", "库伦摩擦", "减速器静/动干摩擦力矩"),
-        ("Δt", "通信延迟", "USB2CANFD + Python 链路"),
+        ("Δt", "通信延迟", "普通 USB2CAN + Python 链路"),
         ("q_bias", "零点偏置", "编码器安装微偏角补偿"),
     ]
     for i, (sym, name, desc) in enumerate(params):
@@ -881,13 +881,13 @@ def draw_fig4():
         1600,
         920,
         "Stage 04~05 · 部署同源 Python ONNX 实时架构与 6 态安全状态机",
-        "一份 policy_core 同时驱动 MuJoCo 独立验收与真机 23-DoF 闭环 · 严格解耦策略推理、双路 USB2CANFD 与安全看门狗",
+        "一份 policy_core 同时驱动 MuJoCo 独立验收与真机 23-DoF 闭环 · 严格解耦策略推理、双路普通 USB2CAN 与安全看门狗",
     )
 
     # ==================== 左侧：部署同源运行时架构 ====================
     rrect(draw, (48, 122, 926, 876), radius=16, fill=C["white"], outline=C["blue_bd"], width=2.0, shadow=True)
     pill(draw, 70, 140, "部署同源架构", bg=C["blue"], size=12)
-    draw.text((s(188), s(141)), "Python 先跑通（预留 C++ libdmc + ORT C++ 升级边界）", font=font(16, "bold"), fill=C["ink"])
+    draw.text((s(188), s(141)), "Python 先跑通（预留后续升级 USB2CANFD / C++ 接口边界）", font=font(16, "bold"), fill=C["ink"])
 
     # 1. 上游契约输入
     rrect(draw, (72, 188, 902, 260), radius=12, fill=C["purple_bg"], outline=C["purple_bd"], width=1.5)
@@ -950,10 +950,10 @@ def draw_fig4():
     draw.text((s(614), s(551)), "05-real-deploy (23-DoF)", font=font(15, "bold"), fill=C["ink"])
 
     hw_threads = [
-        ("can_lower 线程 · 500 Hz", C["blue"], "USB2CANFD #1 (dmc) → 腿部 10 电机 MIT 收发"),
-        ("can_upper 线程 · 500 Hz", C["teal"], "USB2CANFD #2 (dmc) → 臂 8 + 头 2 电机 MIT 收发"),
-        ("servo_bus 线程 · 100 Hz", C["amber"], "串口/总线驱动 → 3 颗舵机目标位置同步刷新"),
-        ("IMU + Telemetry 线程", C["indigo"], "高频读取机身姿态/角速度 + 黑匣子录包回流"),
+        ("can_lower 线程 · 150~200 Hz", C["blue"], "普通 USB2CAN #1 (/dev/can_lower) → 腿部 10 电机 MIT"),
+        ("can_upper 线程 · 150~200 Hz", C["teal"], "普通 USB2CAN #2 (/dev/can_upper) → 臂 8 + 头 2 电机"),
+        ("servo_bus 线程 · 50 Hz", C["amber"], "德晟 DSPower (/dev/ds_ttl) → SYNC WRITE 3 颗舵机"),
+        ("HI13 IMU + Telemetry 线程", C["indigo"], "HiPNUC HI13 (/dev/usb_imu) 采样 + 黑匣子录包回流"),
     ]
     hy = 594
     for title, col, desc in hw_threads:

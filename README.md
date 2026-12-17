@@ -9,7 +9,7 @@
 
 > **双仓协作边界**
 > - **上游训练仓**（`pikachu_playground/mjlab_pikachu`）：已完成初版全身 RL 策略训练与同仿真环境 Sim2Sim；后续接收本仓回灌的 PACE 校准物理参数进行重训，并向本仓交付 `policy.onnx`、`policy_meta.yaml` 与 MJCF 快照。
-> - **本仓**（`pikachu_sim2real`）：专注真实硬件驱动、物理辨识对齐、脱离训练框架的独立 ONNX 闭环验收与真机安全部署；首版采用 **Python（`dmc` + `onnxruntime`）** 快速跑通，架构上保留后续无痛切换 C++（`libdmc` + ONNX Runtime C++）的清晰边界。
+> - **本仓**（`pikachu_sim2real`）：专注真实硬件驱动（双路普通达妙 USB2CAN + 德晟 DSPower 舵机 + HiPNUC HI13 IMU）、物理辨识对齐、脱离训练框架的独立 ONNX 闭环验收与真机安全部署；首版采用 **Python（串口 USB2CAN 驱动 + `onnxruntime`）** 快速跑通，架构上保留后续升级 USB2CANFD / C++ 的清晰边界。
 
 ---
 
@@ -29,6 +29,7 @@ pikachu_sim2real/
 ├── docs/
 │   ├── images/                       # 4 张定制架构与拓扑配图
 │   ├── hardware/joint_ids.md         # 23-DoF 电机 CAN ID 与舵机接线参考表
+│   ├── hardware/udev.md              # 4 路 USB 串口固定映射 udev 配置指南
 │   ├── checklists/real_deploy_safety.md  # 真机上电与吊装首测安全检查表
 │   ├── references/README.md          # PACE 论文与外部资料链接索引
 │   └── git_workflow.md               # Git 分支命名、Commit 与 Tag 规范
@@ -36,7 +37,7 @@ pikachu_sim2real/
 │   ├── robot_topology.yaml           # 23-DoF 拓扑、双路 USB2CANFD + 舵机映射、零点与方向
 │   ├── actuators/nominal_actuators.yaml  # DM4310P / DM4310 / DM3507 标定电参数与 MIT 量程
 │   ├── actuators/identified_pace.yaml    # Stage 02 PACE CMA-ES 辨识输出的物理参数
-│   └── deploy/deploy_safety.yaml     # 50/500/100 Hz 频率、PD 增益与安全看门狗阈值
+│   ├── configs/deploy/deploy_safety.yaml  # 50/150/50 Hz 频率、PD 增益与安全看门狗阈值
 ├── 01-motors/                        # Stage 01：达妙 SDK、空载标定截图、总线延迟与包络摸底
 ├── 02-real2sim-pace/                 # Stage 02：PACE 悬空 Chirp 激励、CMA-ES 拟合与参数回灌
 ├── 03-model-bridge/                  # Stage 03：接入 mjlab_pikachu 策略并校验 ONNX/关节契约
@@ -52,11 +53,12 @@ pikachu_sim2real/
 
 ### 执行器与总线配置摘要
 
-- **总自由度**：**23 DoF（全身统一由策略联合控制）** = **20 颗达妙 PMSM 电机** + **3 颗舵机**。
-- **双路单通道 USB2CANFD 架构**：
-  - `can_lower`（单路 USB2CANFD #1）：挂载 **腿部 10 颗电机**（左腿 `0x11~0x15 / 0xA1~0xA5`、右腿 `0x21~0x25 / 0xB1~0xB5`）。
-  - `can_upper`（单路 USB2CANFD #2）：挂载 **手臂 8 颗 + 头部 2 颗电机**（左臂 `0x31~0x34`、右臂 `0x41~0x44`、头部 `0x51~0x52`）。
-  - `servo_bus`（独立舵机总线）：挂载 **3 颗舵机**（`servo_joint_1 ~ 3`，具体协议/ID 请在装机后补填入 [`configs/robot_topology.yaml`](configs/robot_topology.yaml) 与 [`docs/hardware/joint_ids.md`](docs/hardware/joint_ids.md)）。
+- **总自由度**：**23 DoF（全身统一由策略联合控制，全关节无外置减速比）** = **20 颗达妙 PMSM 电机** + **3 颗德晟 DSPower 总线舵机**。
+- **双路普通达妙 USB2CAN + 外设串口架构**（均通过 [`docs/hardware/udev.md`](docs/hardware/udev.md) 按物理 USB 口固定）：
+  - `/dev/can_lower`（普通 USB2CAN #1，`921600`）：挂载 **腿部 10 颗电机**（左腿 `0x11~0x15 / 0xA1~0xA5`、右腿 `0x21~0x25 / 0xB1~0xB5`），目标稳定 **150~200 Hz**。
+  - `/dev/can_upper`（普通 USB2CAN #2，`921600`）：挂载 **手臂 8 颗 + 头部 2 颗电机**（左臂 `0x31~0x34`、右臂 `0x41~0x44`、头部 `0x51~0x52`），目标稳定 **150~200 Hz**。
+  - `/dev/ds_ttl`（德晟 DSPower 协议 v4.01，`115200`）：挂载 **3 颗舵机**（`servo_joint_1 ~ 3`，支持 `SYNC WRITE 0x83` 同步下发，具体关节名/ID 待补入 [`configs/robot_topology.yaml`](configs/robot_topology.yaml)）。
+  - `/dev/usb_imu`（HiPNUC HI13，`115200`）：后台线程高频读取机身四元数（`wxyz`）与角速度。
 - **三款达妙电机标定参数（已提取自 `01-motors/calibration/` 空载截图）**：
 
 | 电机型号 | 数量 | 位置 | 相电阻 $R$ | 相电感 $L$ | 磁链 $\lambda$ | 减速比 | MIT 量程 (`PMAX / VMAX / TMAX`) |
@@ -74,19 +76,17 @@ pikachu_sim2real/
 为避免将 1.3 GB 厂商大仓与 39 MB 论文 PDF 塞入 Git 历史，所有外部依赖均已配置在 [`.gitignore`](.gitignore) 中并通过链接维护（详见 [`docs/references/README.md`](docs/references/README.md)）：
 
 ```bash
-# 1. 克隆本仓库
+# 1. 克隆本仓库（内置修复后的普通 USB2CAN 驱动 01-motors/dm_control_python）
 git clone https://github.com/Yueyuanh/pikachu_sim2real.git
 cd pikachu_sim2real
 
-# 2. 拉取运行必需的达妙 SDK（自动检出已验证提交 bbcb903）
-bash scripts/fetch_external_deps.sh
-
-# （可选）如需把上位机工具与三款电机 3D/手册一并拉到本地（约 1.26 GB）
+# 2.（可选）如需把 USB2CANFD SDK、上位机工具与三款电机 3D/手册一并拉到本地（约 1.26 GB）
 bash scripts/fetch_external_deps.sh --all
 ```
 
 常用外部直链：
-- 达妙分层 SDK：[dmBots/dm-motor-sdk](https://github.com/dmBots/dm-motor-sdk)
+- 普通 USB2CAN 驱动上游参考：[cmjang/DM_Control_Python](https://github.com/cmjang/DM_Control_Python)（本仓 [`01-motors/dm_control_python`](01-motors/dm_control_python) 已修复 5 处隐患并直接收编追踪）
+- 达妙 USB2CANFD 分层 SDK（协议与未来升级参考）：[dmBots/dm-motor-sdk](https://github.com/dmBots/dm-motor-sdk)
 - 达妙上位机调试软件：[dmBots/motor-debugging-tool](https://github.com/dmBots/motor-debugging-tool)
 - 电机规格与 3D 模型：[DM-J4310P-2EC](https://github.com/dmBots/DM-J4310P-2EC) · [DM-J4310-2EC](https://github.com/dmBots/DM-J4310-2EC) · [DM-J3507-2EC](https://github.com/dmBots/DM-J3507-2EC)
 - PACE 理论论文：[arXiv:2509.06342](https://arxiv.org/abs/2509.06342)（IJRR 2026, DOI `10.1177/02783649261459628`）
@@ -97,8 +97,8 @@ bash scripts/fetch_external_deps.sh --all
 
 ### Stage 01：电机底层通信、零点标定与总线摸底（`01-motors/`）
 
-1. **绑定两路单通道 USB2CANFD 序列号**：使用 `dm-motor-sdk` 的 `dev_info --backend dmcan` 读出两块 `USB2CANFD_S` 的唯一序列号，分别固化到 [`configs/robot_topology.yaml`](configs/robot_topology.yaml) 的 `can_lower`（腿部 10 电机）和 `can_upper`（上肢+头部 10 电机），杜绝重启或插拔 USB 导致的上下肢串线。
-2. **全总线帧率与往返延迟实测**：在 `01-motors/bench_id/` 中同时轮询单路 10 颗达妙电机 + 3 颗舵机，记录实际可达频率（目标 CAN 500 Hz、舵机 100 Hz）、丢包率与往返延迟分布，确认 `KT_OUT` 与 MIT 量程一致。
+1. **安装 udev 固定串口规则**：按 [`docs/hardware/udev.md`](docs/hardware/udev.md) 将 [`05-real-deploy/launch/99-pikachu-usb.rules`](05-real-deploy/launch/99-pikachu-usb.rules) 绑定到本机真实 USB 物理口，固化 `/dev/can_lower`（腿 10 电机）、`/dev/can_upper`（臂头 10 电机）、`/dev/ds_ttl`（3 舵机）、`/dev/usb_imu`（HI13 IMU），同时确认两条 10 节点 CAN 总线末端已启用 `120 Ω` 终端电阻。
+2. **全总线帧率与往返延迟实测**：在 `01-motors/bench_id/` 中用修复后的线程安全双总线串口驱动轮询 10+10 颗达妙电机 + 3 颗德晟舵机，记录实际可达频率（目标 CAN **150~200 Hz**、舵机 **50 Hz**）、丢包率与往返延迟分布，确认 `KT_OUT` 与 MIT 量程一致。
 3. **23-DoF 零点与正方向逐关节核验**：微幅点动全部 23 个关节，把每个关节的 `direction (+1/-1)`、`zero_offset_rad` 与 `soft_limit_rad` 实测填入 `configs/robot_topology.yaml`。
 4. **PMSM 饱和包络初算**：基于 `configs/actuators/nominal_actuators.yaml` 中的 $(R, L, \lambda, n)$ 和实机母线电压计算三款电机的转矩-转速包络曲线。
 
@@ -148,10 +148,10 @@ bash scripts/fetch_external_deps.sh --all
 
 1. **先用 Python 跑通全链路**：
    - 策略主线程（`50 Hz`）：直接复用 `04-sim2sim-onnx/policy_core/` 完成观测拼接与 ONNX Runtime 推理；
-   - 下肢总线线程（`500 Hz`）：通过 `dm-motor-sdk` (`dmc`) 驱动 `can_lower`（腿部 10 电机 MIT 控制）；
-   - 上肢+头部总线线程（`500 Hz`）：通过 `dmc` 驱动 `can_upper`（手臂 8 + 头部 2 电机 MIT 控制）；
-   - 舵机总线线程（`100 Hz`）：独立线程下发 3 颗舵机目标位置并回读状态；
-   - IMU 与黑匣子录包线程：高频采样姿态与角速度，全程录制 `telemetry/` 用于离线对比。
+   - 下肢总线线程（`150~200 Hz`）：通过重构后的串口 USB2CAN 驱动控制 `/dev/can_lower`（腿部 10 电机 MIT 控制，30B/16B 帧）；
+   - 上肢+头部总线线程（`150~200 Hz`）：并发控制 `/dev/can_upper`（手臂 8 + 头部 2 电机 MIT 控制）；
+   - 舵机总线线程（`50 Hz`）：通过德晟 `DSPower` v4.01（`/dev/ds_ttl`）`SYNC WRITE 0x83` 同步刷新 3 颗舵机目标位置并回读状态；
+   - IMU 与黑匣子录包线程：通过 HiPNUC HI13（`/dev/usb_imu`）高频采样姿态与角速度，全程录制 `telemetry/` 用于离线对比。
 2. **严格执行 6 态安全 FSM 与上机检查表**：
    - 按 [`docs/checklists/real_deploy_safety.md`](docs/checklists/real_deploy_safety.md) 逐项打勾，依次经过 `IDLE → ZERO_CHECK → DAMPING → STAND_UP → RL_POLICY`，并提前验证 `E_STOP` 急停链路；
    - 首次吊装上机将 `initial_torque_scale` 设为 `0.5`，确认动作方向与幅值无误后再逐步放开至 `1.0` 并缓慢放绳落地。
