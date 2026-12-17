@@ -1,0 +1,60 @@
+# ============================================================
+# pikachu_sim2real .gitignore
+# 原则：仓库仅追踪源码、配置、文档、配图与轻量标定截图；
+# 第三方大仓库、论文 PDF、原始录包和大模型二进制统一本地忽略并通过链接管理。
+# ============================================================
+
+# --- 1. 外部第三方仓库（通过链接与 scripts/fetch_external_deps.sh 获取）---
+01-motors/dm-motor-sdk/
+01-motors/motor-debugging-tool/
+01-motors/specs/DM-J3507-2EC/
+01-motors/specs/DM-J4310-2EC/
+01-motors/specs/DM-J4310P-2EC/
+
+# --- 2. 重型参考 PDF 与压缩包（通过 docs/references/README.md 链接获取）---
+docs/references/*.pdf
+*.zip
+*.tar.gz
+*.7z
+
+# --- 3. 原始高频采集数据与真机遥测大文件 ---
+02-real2sim-pace/datasets/*.npz
+02-real2sim-pace/datasets/*.npy
+02-real2sim-pace/datasets/*.h5
+02-real2sim-pace/datasets/*.hdf5
+02-real2sim-pace/datasets/*.csv
+02-real2sim-pace/datasets/*.bag
+02-real2sim-pace/datasets/*.mcap
+05-real-deploy/telemetry/*.npz
+05-real-deploy/telemetry/*.h5
+05-real-deploy/telemetry/*.csv
+05-real-deploy/telemetry/*.mcap
+05-real-deploy/telemetry/*.log
+
+# --- 4. ONNX 策略权重（按需用 Git LFS 或 Release 管理，默认忽略避免膨胀）---
+# 如需直接追踪轻量 (<10MB) 基准模型，可使用 `git add -f`
+03-model-bridge/imported/**/*.onnx
+03-model-bridge/imported/**/*.pt
+03-model-bridge/imported/**/*.pth
+
+# --- 5. Python / C++ / IDE / OS 临时文件 ---
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+*.so
+*.o
+*.a
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*~

@@ -1,0 +1,115 @@
+# =============================================================================
+# Pikachu 23-DoF 全局机器人拓扑配置（Single Source of Truth）
+# 贯穿 Stage 01 ~ Stage 05：电机通信 / PACE辨识 / ONNX契约校验 / Sim2Sim / 真机部署
+# =============================================================================
+
+robot:
+  name: "pikachu"
+  total_dof: 23
+  dm_motor_count: 20
+  servo_count: 3
+  control_scope: "whole_body_23dof"  # 全身 23 DoF 统一由 ONNX 策略联合控制
+
+# -----------------------------------------------------------------------------
+# 通信总线配置
+# 2 路单通道 USB2CANFD（各挂 10 颗达妙电机） + 1 路舵机总线（挂 3 颗舵机）
+# -----------------------------------------------------------------------------
+buses:
+  can_lower:
+    backend: "dmcan"                 # 可选: dmcan | socketcan
+    adapter: "USB2CANFD_S"           # 单路 USB2CANFD #1：负责腿部 10 颗电机
+    device_serial: "TBD_LOWER_SN"    # 用 dm-motor-sdk tools/dev_info 读出后固化，防止插拔串号
+    can_interface: "can0"            # 仅 socketcan 后端使用
+    nominal_bitrate: 1000000         # 1 Mbps
+    data_bitrate: 5000000            # 如开启 CANFD 加速，需与电机固件一致
+    target_rate_hz: 500              # 10 颗电机单路目标轮询频率（阶段 1 实测确认）
+
+  can_upper:
+    backend: "dmcan"                 # 可选: dmcan | socketcan
+    adapter: "USB2CANFD_S"           # 单路 USB2CANFD #2：负责手臂 8 颗 + 头部 2 颗电机
+    device_serial: "TBD_UPPER_SN"    # 用 dev_info 读出后固化，切勿依赖默认顺序
+    can_interface: "can1"
+    nominal_bitrate: 1000000
+    data_bitrate: 5000000
+    target_rate_hz: 500
+
+  servo_bus:
+    protocol: "TBD"                  # 例如: feetech_sts / dynamixel / pwm_serial
+    port: "/dev/ttyUSB0"             # 建议配置 udev 固定为 /dev/pikachu_servo
+    baudrate: 1000000
+    target_rate_hz: 100              # 舵机刷新率（需记录与策略 50Hz 的相位延迟）
+
+# -----------------------------------------------------------------------------
+# 23-DoF 完整执行器列表
+# 字段说明：
+#   - real_idx: 本表顺序（0~22），与硬件驱动内部数组一致
+#   - sim_name: 必须与 mjlab_pikachu 的 MJCF 关节名完全一致（确认后按需更新）
+#   - direction: +1 或 -1（阶段 1 逐关节通电小幅点动确认，确保与 MJCF 正方向严格一致）
+#   - zero_offset_rad: 机械零点偏置（阶段 1 零点标定 + 阶段 2 PACE q_bias 精调）
+#   - default_pos_rad: 默认站立姿态（须与 mjlab_pikachu 训练配置一致）
+# -----------------------------------------------------------------------------
+joints:
+  # === 左腿 5 DoF (can_lower) ===
+  - {real_idx: 0,  name: "left_hip_pitch",    group: "leg_l", bus: "can_lower", actuator: "DM4310P", tx_id: 0x11, rx_id: 0xA1, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-1.5, 1.5]}
+  - {real_idx: 1,  name: "left_hip_roll",     group: "leg_l", bus: "can_lower", actuator: "DM4310",  tx_id: 0x12, rx_id: 0xA2, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-0.8, 0.8]}
+  - {real_idx: 2,  name: "left_hip_yaw",      group: "leg_l", bus: "can_lower", actuator: "DM4310",  tx_id: 0x13, rx_id: 0xA3, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-0.8, 0.8]}
+  - {real_idx: 3,  name: "left_knee",         group: "leg_l", bus: "can_lower", actuator: "DM4310",  tx_id: 0x14, rx_id: 0xA4, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-0.1, 2.0]}
+  - {real_idx: 4,  name: "left_ankle_pitch",  group: "leg_l", bus: "can_lower", actuator: "DM4310",  tx_id: 0x15, rx_id: 0xA5, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-0.8, 0.8]}
+
+  # === 右腿 5 DoF (can_lower) ===
+  - {real_idx: 5,  name: "right_hip_pitch",   group: "leg_r", bus: "can_lower", actuator: "DM4310P", tx_id: 0x21, rx_id: 0xB1, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-1.5, 1.5]}
+  - {real_idx: 6,  name: "right_hip_roll",    group: "leg_r", bus: "can_lower", actuator: "DM4310",  tx_id: 0x22, rx_id: 0xB2, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-0.8, 0.8]}
+  - {real_idx: 7,  name: "right_hip_yaw",     group: "leg_r", bus: "can_lower", actuator: "DM4310",  tx_id: 0x23, rx_id: 0xB3, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-0.8, 0.8]}
+  - {real_idx: 8,  name: "right_knee",        group: "leg_r", bus: "can_lower", actuator: "DM4310",  tx_id: 0x24, rx_id: 0xB4, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-0.1, 2.0]}
+  - {real_idx: 9,  name: "right_ankle_pitch", group: "leg_r", bus: "can_lower", actuator: "DM4310",  tx_id: 0x25, rx_id: 0xB5, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-0.8, 0.8]}
+
+  # === 左臂 4 DoF (can_upper) ===
+  - {real_idx: 10, name: "left_arm_pitch",    group: "arm_l", bus: "can_upper", actuator: "DM4310P", tx_id: 0x31, rx_id: 0xC1, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-2.0, 2.0]}
+  - {real_idx: 11, name: "left_arm_roll",     group: "arm_l", bus: "can_upper", actuator: "DM4310",  tx_id: 0x32, rx_id: 0xC2, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-1.5, 1.5]}
+  - {real_idx: 12, name: "left_arm_yaw",      group: "arm_l", bus: "can_upper", actuator: "DM3507",  tx_id: 0x33, rx_id: 0xC3, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-1.5, 1.5]}
+  - {real_idx: 13, name: "left_elbow",        group: "arm_l", bus: "can_upper", actuator: "DM4310",  tx_id: 0x34, rx_id: 0xC4, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-1.5, 1.5]}
+
+  # === 右臂 4 DoF (can_upper) ===
+  - {real_idx: 14, name: "right_arm_pitch",   group: "arm_r", bus: "can_upper", actuator: "DM4310P", tx_id: 0x41, rx_id: 0xD1, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-2.0, 2.0]}
+  - {real_idx: 15, name: "right_arm_roll",    group: "arm_r", bus: "can_upper", actuator: "DM4310",  tx_id: 0x42, rx_id: 0xD2, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-1.5, 1.5]}
+  - {real_idx: 16, name: "right_arm_yaw",     group: "arm_r", bus: "can_upper", actuator: "DM3507",  tx_id: 0x43, rx_id: 0xD3, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-1.5, 1.5]}
+  - {real_idx: 17, name: "right_elbow",       group: "arm_r", bus: "can_upper", actuator: "DM4310",  tx_id: 0x44, rx_id: 0xD4, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-1.5, 1.5]}
+
+  # === 头部 2 DoF (can_upper) ===
+  - {real_idx: 18, name: "head_pitch",        group: "head",  bus: "can_upper", actuator: "DM4310",  tx_id: 0x51, rx_id: 0xE1, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-0.6, 0.6]}
+  - {real_idx: 19, name: "head_roll",         group: "head",  bus: "can_upper", actuator: "DM4310",  tx_id: 0x52, rx_id: 0xE2, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-0.5, 0.5]}
+
+  # === 舵机关节 3 DoF (servo_bus) —— TODO: 按实际 MJCF 关节名与舵机 ID 替换 ===
+  - {real_idx: 20, name: "servo_joint_1",     group: "servo", bus: "servo_bus", actuator: "SERVO",   servo_id: 1, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-1.0, 1.0]}
+  - {real_idx: 21, name: "servo_joint_2",     group: "servo", bus: "servo_bus", actuator: "SERVO",   servo_id: 2, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-1.0, 1.0]}
+  - {real_idx: 22, name: "servo_joint_3",     group: "servo", bus: "servo_bus", actuator: "SERVO",   servo_id: 3, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-1.0, 1.0]}
+
+# -----------------------------------------------------------------------------
+# mjlab_pikachu 策略顺序映射（Stage 3 接入 ONNX 时自动校验）
+# 若 mjlab_pikachu 的关节排序与上方 real_idx 不同，在此填入 mjlab 精确关节名列表，
+# policy_core 将自动生成 sim_to_real / real_to_sim 置换索引，严禁手写硬编码下标。
+# -----------------------------------------------------------------------------
+policy_joint_order:
+  - "left_hip_pitch"
+  - "left_hip_roll"
+  - "left_hip_yaw"
+  - "left_knee"
+  - "left_ankle_pitch"
+  - "right_hip_pitch"
+  - "right_hip_roll"
+  - "right_hip_yaw"
+  - "right_knee"
+  - "right_ankle_pitch"
+  - "left_arm_pitch"
+  - "left_arm_roll"
+  - "left_arm_yaw"
+  - "left_elbow"
+  - "right_arm_pitch"
+  - "right_arm_roll"
+  - "right_arm_yaw"
+  - "right_elbow"
+  - "head_pitch"
+  - "head_roll"
+  - "servo_joint_1"
+  - "servo_joint_2"
+  - "servo_joint_3"

@@ -1,0 +1,90 @@
+# =============================================================================
+# 达妙电机标定名义电参数 & MIT 编解码量程（提取自 01-motors/calibration 固定空载截图）
+# 用途：
+#   1. dm-motor-sdk MIT 帧编解码参数（尤其是 DM3507 与 DM4310/P 存在差异！）
+#   2. PACE 框架 PMSM 物理能耗与转矩-转速饱和包络初值计算
+# =============================================================================
+
+actuators:
+  DM4310P:
+    model: "DM-J4310P-2EC"
+    count_on_robot: 4                  # left/right hip_pitch, left/right arm_pitch
+    calibration_source: "01-motors/calibration/DM4310P/DM4310P-固定状态空载.png"
+    electrical:
+      phase_resistance_ohm: 0.584646   # 584.646 mR
+      phase_inductance_h: 1.5495e-4    # 154.95 uH
+      flux_linkage_wb: 0.00447778      # lambda [Wb]
+      pole_pairs: 14
+      gear_ratio: 10.0
+      v_bus_nominal_v: 24.0            # TODO: 按实机电池标称电压确认 (如 24V / 6S LiPo)
+    bench_nominal:
+      rotor_inertia_kgm2: 2.22776e-5   # 电机侧转子惯量（折算到输出轴需乘 n^2）
+      viscous_coeff_motor: 2.53839e-4
+    mit_limits:
+      p_max: 12.5
+      v_max: 30.0
+      t_max: 10.0
+      kp_range: [0.0, 500.0]
+      kd_range: [0.0, 5.0]
+    protection:
+      over_temp_c: 100.0
+      over_voltage_v: 32.0
+      under_voltage_v: 15.0
+
+  DM4310:
+    model: "DM-J4310-2EC"
+    count_on_robot: 14                 # 腿部8颗 + 手臂4颗 + 头部2颗
+    calibration_source: "01-motors/calibration/DM4310/DM4310-固定空载.png"
+    electrical:
+      phase_resistance_ohm: 0.63978    # 639.78 mR
+      phase_inductance_h: 1.61041e-4   # 161.041 uH
+      flux_linkage_wb: 0.00452211      # lambda [Wb]
+      pole_pairs: 14
+      gear_ratio: 10.0
+      v_bus_nominal_v: 24.0            # TODO: 按实机电池电压确认
+    bench_nominal:
+      rotor_inertia_kgm2: 2.36201e-5
+      viscous_coeff_motor: 3.46642e-4
+    mit_limits:
+      p_max: 12.5
+      v_max: 30.0
+      t_max: 10.0
+      kp_range: [0.0, 500.0]
+      kd_range: [0.0, 5.0]
+    protection:
+      over_temp_c: 100.0
+      over_voltage_v: 32.0
+      under_voltage_v: 15.0
+
+  DM3507:
+    model: "DM-J3507-2EC"
+    count_on_robot: 2                  # left_arm_yaw, right_arm_yaw
+    calibration_source: "01-motors/calibration/DM3507/DM3507-固定空载.png"
+    electrical:
+      phase_resistance_ohm: 1.05896    # 1058.96 mR
+      phase_inductance_h: 2.40927e-4   # 240.927 uH
+      flux_linkage_wb: 0.00284082      # lambda [Wb]
+      pole_pairs: 14
+      gear_ratio: 7.0
+      v_bus_nominal_v: 24.0            # TODO: 按实机电池电压确认
+    bench_nominal:
+      rotor_inertia_kgm2: 6.42647e-6
+      viscous_coeff_motor: 5.33029e-5
+    mit_limits:                        # 【注意】量程与 DM4310/P 不同！
+      p_max: 12.566
+      v_max: 50.0
+      t_max: 5.0
+      kp_range: [0.0, 500.0]
+      kd_range: [0.0, 5.0]
+    protection:
+      over_temp_c: 100.0
+      over_voltage_v: 32.0
+      under_voltage_v: 15.0
+
+  SERVO:
+    model: "TBD_SERVO_MODEL"           # TODO: 填入 3 颗舵机型号
+    count_on_robot: 3
+    control_mode: "position"           # 位置舵机无底层 MIT 力矩环，需在 PACE 中辨识一阶响应带宽与延迟
+    nominal_speed_rad_s: 5.0           # TODO: 查手册更新空载转速
+    stall_torque_nm: 2.0               # TODO: 查手册更新堵转力矩
+    estimated_delay_s: 0.020           # TODO: Stage 1/2 实测舵机通信+响应总延迟

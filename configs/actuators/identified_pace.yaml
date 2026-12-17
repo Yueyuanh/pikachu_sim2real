@@ -1,0 +1,49 @@
+# =============================================================================
+# PACE Real2Sim 辨识产物模板（Stage 02 CMA-ES 拟合后自动覆写）
+# 对应论文：PACE (Bjelonic et al., IJRR 2026) 最小物理参数集
+# =============================================================================
+
+metadata:
+  status: "TEMPLATE_NOT_YET_IDENTIFIED"
+  dataset_id: "TBD"
+  excitation_signal: "chirp_0.1_to_2.0_hz"
+  identified_date: "TBD"
+  validation_phase_rmse_rad: null
+
+# 全局通信与控制延迟（单路 USB2CANFD 挂 10 电机 + Python 主循环）
+timing:
+  can_lower_delay_s: 0.010    # TODO: Stage 1 实测 + Stage 2 CMA-ES 拟合
+  can_upper_delay_s: 0.010
+  servo_bus_delay_s: 0.020
+
+# 按关节辨识结果（供 02-real2sim-pace/export_to_mjlab 回灌 mjlab_pikachu，及 04-sim2sim-onnx 注入）
+# 参数含义：
+#   armature_kgm2 : 等效输出轴电枢惯量 J_a（含转子惯量 * n^2 与减速器等效惯量）
+#   damping_nms   : 粘滞阻尼 d [N*m*s/rad]
+#   friction_nm   : 库伦干摩擦 f_c [N*m]
+#   bias_rad      : 编码器零偏 q_bias [rad]
+joints:
+  left_hip_pitch:    {armature_kgm2: 0.0022, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
+  left_hip_roll:     {armature_kgm2: 0.0024, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
+  left_hip_yaw:      {armature_kgm2: 0.0024, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
+  left_knee:         {armature_kgm2: 0.0024, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
+  left_ankle_pitch:  {armature_kgm2: 0.0024, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
+  right_hip_pitch:   {armature_kgm2: 0.0022, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
+  right_hip_roll:    {armature_kgm2: 0.0024, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
+  right_hip_yaw:     {armature_kgm2: 0.0024, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
+  right_knee:        {armature_kgm2: 0.0024, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
+  right_ankle_pitch: {armature_kgm2: 0.0024, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
+  left_arm_pitch:    {armature_kgm2: 0.0022, damping_nms: 0.08, friction_nm: 0.10, bias_rad: 0.0}
+  left_arm_roll:     {armature_kgm2: 0.0024, damping_nms: 0.08, friction_nm: 0.10, bias_rad: 0.0}
+  left_arm_yaw:      {armature_kgm2: 0.0004, damping_nms: 0.05, friction_nm: 0.06, bias_rad: 0.0}
+  left_elbow:        {armature_kgm2: 0.0024, damping_nms: 0.08, friction_nm: 0.10, bias_rad: 0.0}
+  right_arm_pitch:   {armature_kgm2: 0.0022, damping_nms: 0.08, friction_nm: 0.10, bias_rad: 0.0}
+  right_arm_roll:    {armature_kgm2: 0.0024, damping_nms: 0.08, friction_nm: 0.10, bias_rad: 0.0}
+  right_arm_yaw:     {armature_kgm2: 0.0004, damping_nms: 0.05, friction_nm: 0.06, bias_rad: 0.0}
+  right_elbow:       {armature_kgm2: 0.0024, damping_nms: 0.08, friction_nm: 0.10, bias_rad: 0.0}
+  head_pitch:        {armature_kgm2: 0.0024, damping_nms: 0.06, friction_nm: 0.08, bias_rad: 0.0}
+  head_roll:         {armature_kgm2: 0.0024, damping_nms: 0.06, friction_nm: 0.08, bias_rad: 0.0}
+  # 舵机等效建模（位置环刚度/阻尼与最大角速度限幅）
+  servo_joint_1:     {armature_kgm2: 0.0005, damping_nms: 0.05, friction_nm: 0.02, bias_rad: 0.0}
+  servo_joint_2:     {armature_kgm2: 0.0005, damping_nms: 0.05, friction_nm: 0.02, bias_rad: 0.0}
+  servo_joint_3:     {armature_kgm2: 0.0005, damping_nms: 0.05, friction_nm: 0.02, bias_rad: 0.0}

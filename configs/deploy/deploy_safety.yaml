@@ -1,0 +1,45 @@
+# =============================================================================
+# 部署与安全运行参数（供 04-sim2sim-onnx 与 05-real-deploy 共用）
+# =============================================================================
+
+runtime:
+  language: "python"                 # 第一阶段以 Python (dmc + onnxruntime) 跑通全链路
+  policy_freq_hz: 50                 # ONNX 策略推理频率 (dt = 20 ms)
+  low_level_freq_hz: 500             # 达妙双路 USB2CANFD MIT 控制帧发送频率
+  servo_freq_hz: 100                 # 3 颗舵机同步刷新频率
+  action_scale: 0.25                 # TODO: 与 mjlab_pikachu policy_meta.yaml 对齐
+  action_clip: 10.0
+
+imu:
+  quaternion_convention: "wxyz"      # 须与 mjlab_pikachu 一致（MuJoCo 默认 wxyz）
+  gravity_vec_local: [0.0, 0.0, -1.0]
+
+# 分组 PD 增益（MIT 模式下发给 20 颗达妙电机，舵机由内部位置环跟踪 q_des）
+pd_gains:
+  stand_up_transition_s: 2.5         # DAMPING -> STAND_UP 平滑插值时间
+  damping_kd:
+    leg: 1.5
+    arm: 0.8
+    head: 0.5
+  rl_policy:                         # TODO: 严格同步 mjlab_pikachu 训练时使用的 stiffness / damping
+    hip_pitch:   {kp: 30.0, kd: 1.5}
+    hip_roll:    {kp: 25.0, kd: 1.2}
+    hip_yaw:     {kp: 20.0, kd: 1.0}
+    knee:        {kp: 30.0, kd: 1.5}
+    ankle_pitch: {kp: 20.0, kd: 1.0}
+    arm_pitch:   {kp: 15.0, kd: 0.8}
+    arm_roll:    {kp: 12.0, kd: 0.6}
+    arm_yaw:     {kp: 8.0,  kd: 0.4}
+    elbow:       {kp: 12.0, kd: 0.6}
+    head:        {kp: 10.0, kd: 0.5}
+
+# 安全保护阈值（触发任意一项立即切入 DAMPING / E_STOP）
+safety:
+  enable_position_saturation: true   # 对应 PACE §2.3.2：软限位位置饱和保护
+  max_tilt_deg: 55.0                 # IMU 机身倾角超限保护
+  max_joint_pos_err_rad: 1.2         # |q_des - q_meas| 跟踪发散保护
+  max_mos_temp_c: 75.0               # 达妙驱动 MOS 温度保护（低于硬件 100°C 阈值）
+  max_rotor_temp_c: 85.0             # 电机线圈温度保护
+  can_timeout_ms: 40.0               # 任一电机超过 40ms 未回帧触发急停
+  servo_timeout_ms: 80.0             # 舵机通信超时保护
+  initial_torque_scale: 0.5          # 首次吊装上机可将输出安全限幅先设 0.5 再逐步放开至 1.0
