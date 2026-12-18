@@ -195,6 +195,9 @@ class TestDigitalTwinOffline(unittest.TestCase):
         self.assertIn("__pikachuTwinPlotConfig", script)
         self.assertIn("lg-chart-dock", script)
         self.assertIn("lg-motor-card", script)
+        self.assertIn("data-lg-select-all", script)
+        self.assertIn("pikachuPinned", script)
+        self.assertNotIn("data-lg-motor-drawer", script)
         self.assertIn("let chartCollapsed = true;", script)
         self.assertIn("Pikachu V038", script)
 

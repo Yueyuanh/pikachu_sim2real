@@ -3,7 +3,7 @@
 > **文档定位**：本文件是 `pikachu_sim2real` 仓库的**实时状态单一真源（Living Handover Doc）**，供人类协作者与任意新接手的 AI Agent 在 1 分钟内掌握：整体 Pipeline 跑到哪一步、已做哪些测试与数据、踩过和修过哪些 Bug、以及下一步该做什么。
 > **维护约定**（已在根目录 [`AGENTS.md`](../AGENTS.md) 设为自动规则）：每次运行完测试、修复 Bug、推进阶段或用户主动要求记录时，均须同步更新本文档。
 
-- **最后更新时间**：`2026-12-18 19:43 (+08:00)`
+- **最后更新时间**：`2026-12-18 19:53 (+08:00)`
 - **当前所处阶段**：**Stage 01 4 通道双适配器联调就绪 + Stage 02 PACE 工程就绪 + 新增 `digital_twin/` 软硬件统一数字孪生中枢（mjlab 后端 + HiPNUC IMU + Apple Liquid Glass Viser UI，离线 4/4 PASS）**
 - **云端仓库**：<https://github.com/Yueyuanh/pikachu_sim2real.git>
 - **上游训练仓**：`/home/finnox/Pikachu/PikachuRobot/pikachu_playground/mjlab_pikachu`（已完成初版 23-DoF 模型训练与同仿真环境 Sim2Sim）
@@ -145,6 +145,9 @@
 ## 七、迭代变更日志（按时间倒序追加）
 
 ### `2026-12-18`
+- **优化 `digital_twin/` 交互布局：左侧电机表原生支持多选曲线 + 右侧「快捷联调与紧急急停」顶部冻结**：
+  - 将底部曲线中的电机多选抽屉移除并直接内嵌至左侧「20 电机实时状态」表（[`liquid_glass.{html,css,js}`](../digital_twin/ui/liquid_glass.js)）：支持点击复选框或整行直接勾选/取消多颗电机、表头按当前通道分组全选、顶部显示已选数量与一键清空。
+  - 在 [`liquid_glass.js`](../digital_twin/ui/liquid_glass.js) 与 [`liquid_glass.css`](../digital_twin/ui/liquid_glass.css) 为右侧栏「快捷联调与紧急急停」面板绑定 `data-pikachu-pinned="true"` 及 `position: sticky; top: 0`（并修正 Mantine ScrollArea 容器 `display: block` 避免 sticky 失效），滚动下方滑块或设零按键时急停与同步按钮始终冻结置顶；4/4 单测 + `node --check` 全通。
 - **完成实机 20 颗达妙电机到数字孪生的方向对齐并新增 `digital_twin/configs/real2twin_mapping.yaml` 参数表**：
   - 按实机 `SYNC_MIRROR` 逐关节手掰结果，在 [`digital_twin/configs/real2twin_mapping.yaml`](../digital_twin/configs/real2twin_mapping.yaml) 固化全部 23-DoF 映射参数表（含索引、MJCF 名、总线/通道/CAN ID、执行器型号、URDF 轴、软硬限位、`direction`、`motor_zero_rad` 与 `sim_zero_offset_deg`）：**仅 `left_elbow` (`0x34/0xC4`) 为 `direction: +1`，其余 19 颗达妙电机均为 `direction: -1`**（3 颗舵机待接入实测）。
   - 在 [`twin_config.yaml`](../digital_twin/configs/twin_config.yaml)、[`hardware_bridge.py`](../digital_twin/core/hardware_bridge.py) 与 [`viser_app.py`](../digital_twin/ui/viser_app.py) 接入 `real2twin_mapping.yaml` 并支持界面「热重载标定」免重启生效；同步将 20 颗电机方向写入 [`02-real2sim-pace/configs/joint_calibration.yaml`](../02-real2sim-pace/configs/joint_calibration.yaml) 保持双仓一致。

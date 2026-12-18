@@ -56,7 +56,11 @@
         <span class="lg-title-sm">20 电机实时状态</span>
         <span class="lg-motor-summary" data-lg-motor-summary>仿真遥测</span>
       </div>
-      <button class="lg-icon-btn" data-lg-motor-min title="折叠/展开电机状态列表">−</button>
+      <div class="lg-motor-hdr-right">
+        <span class="lg-sel-count" data-lg-sel-count>曲线 3</span>
+        <button class="lg-mini-link" data-lg-sel-clear title="清空曲线勾选">清空</button>
+        <button class="lg-icon-btn" data-lg-motor-min title="折叠/展开电机状态列表">−</button>
+      </div>
     </div>
 
     <div class="lg-motor-body" data-lg-motor-body>
@@ -71,6 +75,7 @@
         <table class="lg-motor-table">
           <thead>
             <tr>
+              <th class="lg-col-chk"><input type="checkbox" data-lg-select-all title="全选/取消当前分组电机曲线" /></th>
               <th>ID</th>
               <th>关节</th>
               <th>角度</th>
@@ -106,7 +111,6 @@
     </div>
 
     <div class="lg-chart-actions">
-      <button class="lg-pill-btn" data-lg-motor-toggle title="勾选要叠加显示的电机">电机多选</button>
       <button class="lg-pill-btn" data-lg-norm-btn title="多单位叠加时可切换 0~100% 归一化">原始值</button>
       <select class="lg-mini-select" data-lg-win-sel title="时间窗口">
         <option value="5">5s</option>
@@ -119,19 +123,6 @@
       <button class="lg-pill-btn" data-lg-tall-btn title="切换曲线面板高度">加高</button>
       <button class="lg-icon-btn" data-lg-chart-min title="收起曲线面板">−</button>
     </div>
-  </div>
-
-  <div class="lg-motor-drawer" data-lg-motor-drawer hidden>
-    <div class="lg-drawer-quick">
-      <span>快捷勾选：</span>
-      <button class="lg-qbtn" data-lg-group="leg_l">左腿(5)</button>
-      <button class="lg-qbtn" data-lg-group="leg_r">右腿(5)</button>
-      <button class="lg-qbtn" data-lg-group="arm_l">左臂(4)</button>
-      <button class="lg-qbtn" data-lg-group="upper_r">右臂+头(6)</button>
-      <button class="lg-qbtn" data-lg-group="all">全选20</button>
-      <button class="lg-qbtn" data-lg-group="none">清空电机</button>
-    </div>
-    <div class="lg-motor-grid" data-lg-motor-grid></div>
   </div>
 
   <div class="lg-legend-strip" data-lg-legend></div>

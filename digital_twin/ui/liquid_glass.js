@@ -27,9 +27,6 @@
   const chartDock = root.querySelector('[data-lg-chart-dock]');
   const chartReopen = root.querySelector('[data-lg-chart-reopen]');
   const chartMinBtn = root.querySelector('[data-lg-chart-min]');
-  const motorDrawer = root.querySelector('[data-lg-motor-drawer]');
-  const motorToggleBtn = root.querySelector('[data-lg-motor-toggle]');
-  const motorGrid = root.querySelector('[data-lg-motor-grid]');
   const paramChecksWrap = root.querySelector('[data-lg-param-checks]');
   const legendStrip = root.querySelector('[data-lg-legend]');
   const seriesCountEl = root.querySelector('[data-lg-series-count]');
@@ -42,12 +39,15 @@
   const canvas = root.querySelector('[data-lg-canvas]');
   const tooltip = root.querySelector('[data-lg-tooltip]');
 
-  // Left-panel live 20-motor monitor DOM elements
+  // Left-panel live 20-motor monitor & multi-select DOM elements
   const motorMinBtn = root.querySelector('[data-lg-motor-min]');
   const motorBody = root.querySelector('[data-lg-motor-body]');
   const motorTabs = root.querySelector('[data-lg-motor-tabs]');
   const motorTbody = root.querySelector('[data-lg-motor-tbody]');
   const motorSummaryEl = root.querySelector('[data-lg-motor-summary]');
+  const selectAllCb = root.querySelector('[data-lg-select-all]');
+  const selCountEl = root.querySelector('[data-lg-sel-count]');
+  const selClearBtn = root.querySelector('[data-lg-sel-clear]');
   let motorFilter = 'all';
   let motorCollapsed = false;
   let lastMotorsPayload = null;
@@ -65,6 +65,7 @@
     motorTabs.querySelectorAll('[data-mfilter]').forEach(b => {
       b.dataset.active = b === btn ? 'true' : 'false';
     });
+    updateLeftRowVisibility();
     if (lastMotorsPayload) renderLeftMotorTable(lastMotorsPayload);
   });
 
@@ -113,6 +114,10 @@
       panel.querySelectorAll('.mantine-Paper-root').forEach(section => {
         if (!section.firstElementChild?.classList.contains('mantine-Paper-root')) return;
         section.dataset.pikachuSection = '';
+        const hdrText = (section.firstElementChild.textContent || '').trim();
+        if (hdrText.includes('快捷联调与紧急急停')) {
+          section.dataset.pikachuPinned = 'true';
+        }
         if (section.children.length === 3) {
           section.children[1].dataset.pikachuFolderBody = '';
           section.children[2].dataset.pikachuFolderSpacer = '';
@@ -162,37 +167,47 @@
   let plotNormalized = false;
   let hoverX = null;
 
-  // Build 20-motor multi-select checkboxes
+  // Left-panel motor multi-select state & table sync
   const motorCheckboxes = new Map();
-  if (motorGrid) {
-    motorGrid.innerHTML = '';
-    MOTORS.forEach((m, idx) => {
-      const lbl = document.createElement('label');
-      lbl.className = 'lg-mchk';
-      lbl.title = `${m.port} · ${m.id} ${m.name}`;
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.checked = selectedMotors.has(idx);
-      cb.addEventListener('change', () => {
-        if (cb.checked) selectedMotors.add(idx);
-        else selectedMotors.delete(idx);
-        drawChart();
-      });
-      motorCheckboxes.set(idx, cb);
-      const code = document.createElement('code');
-      code.textContent = m.id;
-      const span = document.createElement('span');
-      span.textContent = m.short || m.name;
-      lbl.append(cb, code, span);
-      motorGrid.append(lbl);
-    });
+  const leftMotorRows = [];
+
+  function isGroupVisible(group) {
+    return (
+      motorFilter === 'all' ||
+      (motorFilter === 'upper_r'
+        ? (group === 'arm_r' || group === 'head')
+        : group === motorFilter)
+    );
   }
 
   function syncMotorCheckboxes() {
-    motorCheckboxes.forEach((cb, idx) => {
-      cb.checked = selectedMotors.has(idx);
+    let visCount = 0;
+    let visChecked = 0;
+    leftMotorRows.forEach((ref) => {
+      const checked = selectedMotors.has(ref.idx);
+      ref.cb.checked = checked;
+      ref.tr.dataset.selected = checked ? 'true' : 'false';
+      if (isGroupVisible(ref.group)) {
+        visCount++;
+        if (checked) visChecked++;
+      }
     });
+    if (selectAllCb) {
+      selectAllCb.checked = visCount > 0 && visChecked === visCount;
+      selectAllCb.indeterminate = visChecked > 0 && visChecked < visCount;
+    }
+    if (selCountEl) {
+      selCountEl.textContent = `曲线 ${selectedMotors.size}`;
+    }
   }
+
+  function updateLeftRowVisibility() {
+    leftMotorRows.forEach((ref) => {
+      ref.tr.hidden = !isGroupVisible(ref.group);
+    });
+    syncMotorCheckboxes();
+  }
+
   function syncParamCheckboxes() {
     if (!paramChecksWrap) return;
     paramChecksWrap.querySelectorAll('input[type="checkbox"]').forEach(cb => {
@@ -200,46 +215,28 @@
     });
   }
 
+  selectAllCb?.addEventListener('change', () => {
+    const targetOn = !!selectAllCb.checked;
+    leftMotorRows.forEach((ref) => {
+      if (!isGroupVisible(ref.group)) return;
+      if (targetOn) selectedMotors.add(ref.idx);
+      else selectedMotors.delete(ref.idx);
+    });
+    syncMotorCheckboxes();
+    drawChart();
+  });
+
+  selClearBtn?.addEventListener('click', () => {
+    selectedMotors.clear();
+    syncMotorCheckboxes();
+    drawChart();
+  });
+
   paramChecksWrap?.addEventListener('change', (ev) => {
     const cb = ev.target;
     if (!cb || cb.tagName !== 'INPUT') return;
     if (cb.checked) selectedParams.add(cb.value);
     else selectedParams.delete(cb.value);
-    drawChart();
-  });
-
-  motorToggleBtn?.addEventListener('click', () => {
-    if (!motorDrawer) return;
-    const open = motorDrawer.hidden;
-    motorDrawer.hidden = !open;
-    motorToggleBtn.dataset.active = open ? 'true' : 'false';
-    motorToggleBtn.textContent = open ? '收起电机多选' : '电机多选';
-  });
-
-  motorDrawer?.addEventListener('click', (ev) => {
-    const btn = ev.target.closest('[data-lg-group]');
-    if (!btn) return;
-    const grp = btn.dataset.lgGroup;
-    if (grp === 'none') {
-      selectedMotors.clear();
-    } else if (grp === 'all') {
-      MOTORS.forEach((_, i) => selectedMotors.add(i));
-    } else {
-      const idxs = [];
-      MOTORS.forEach((m, i) => {
-        if (grp === 'upper_r') {
-          if (m.group === 'arm_r' || m.group === 'head') idxs.push(i);
-        } else if (m.group === grp) {
-          idxs.push(i);
-        }
-      });
-      const allOn = idxs.length > 0 && idxs.every(i => selectedMotors.has(i));
-      idxs.forEach(i => {
-        if (allOn) selectedMotors.delete(i);
-        else selectedMotors.add(i);
-      });
-    }
-    syncMotorCheckboxes();
     drawChart();
   });
 
@@ -350,7 +347,7 @@
     if (legendStrip) {
       const lastPt = pts.length > 0 ? pts[pts.length - 1] : null;
       if (series.length === 0) {
-        legendStrip.innerHTML = '<span style="font-size:10.5px;color:var(--lg-muted)">请勾选上方参数及「电机多选」以叠加显示实时曲线</span>';
+        legendStrip.innerHTML = '<span style="font-size:10.5px;color:var(--lg-muted)">请在左侧「20 电机实时状态」勾选要叠加显示的电机</span>';
       } else {
         const chips = series.slice(0, 24).map(s => {
           const val = lastPt ? s.getter(lastPt) : 0;
@@ -533,14 +530,15 @@
     drawChart();
   };
 
-  // Pre-build 20 rows in left status panel for zero-flicker in-place updates
-  const leftMotorRows = [];
+  // Pre-build 20 selectable rows in left status panel for zero-flicker in-place updates
   if (motorTbody && MOTORS.length > 0) {
     motorTbody.innerHTML = '';
     MOTORS.forEach((m, idx) => {
       const tr = document.createElement('tr');
       tr.dataset.group = m.group || '';
+      tr.title = `点击勾选/取消 ${m.id} ${m.name} 实时曲线`;
       tr.innerHTML =
+        `<td class="lg-col-chk"><input type="checkbox" /></td>` +
         `<td><span class="lg-mdot" data-st="sim"></span>${m.id}</td>` +
         `<td>${m.short || m.name}</td>` +
         `<td>+0.0°</td>` +
@@ -549,17 +547,37 @@
         `<td>-</td>`;
       motorTbody.append(tr);
       const cells = tr.querySelectorAll('td');
+      const cb = cells[0].querySelector('input[type="checkbox"]');
+      motorCheckboxes.set(idx, cb);
+
+      const toggleRow = (checked) => {
+        if (checked) selectedMotors.add(idx);
+        else selectedMotors.delete(idx);
+        syncMotorCheckboxes();
+        drawChart();
+      };
+      cb.addEventListener('change', (ev) => {
+        ev.stopPropagation();
+        toggleRow(cb.checked);
+      });
+      tr.addEventListener('click', (ev) => {
+        if (ev.target === cb) return;
+        toggleRow(!selectedMotors.has(idx));
+      });
+
       leftMotorRows.push({
         idx,
         group: m.group || '',
         tr,
-        dot: cells[0].querySelector('.lg-mdot'),
-        cQ: cells[2],
-        cDq: cells[3],
-        cTau: cells[4],
-        cTemp: cells[5],
+        cb,
+        dot: cells[1].querySelector('.lg-mdot'),
+        cQ: cells[3],
+        cDq: cells[4],
+        cTau: cells[5],
+        cTemp: cells[6],
       });
     });
+    updateLeftRowVisibility();
   }
 
   function renderLeftMotorTable(mData) {
@@ -571,11 +589,7 @@
     const rows = mData.rows || [];
     for (let i = 0; i < leftMotorRows.length; i++) {
       const ref = leftMotorRows[i];
-      const show =
-        motorFilter === 'all' ||
-        (motorFilter === 'upper_r'
-          ? (ref.group === 'arm_r' || ref.group === 'head')
-          : ref.group === motorFilter);
+      const show = isGroupVisible(ref.group);
       ref.tr.hidden = !show;
       if (!show || !rows[i]) continue;
       // Row compact tuple: [status_code ('on'|'off'|'err'|'sim'), q_deg, dq, tau, t_mos, t_rot, err]

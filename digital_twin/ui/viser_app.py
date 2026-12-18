@@ -438,7 +438,7 @@ class PikachuDigitalTwinApp:
             cb_g_lr = gui.add_checkbox("勾选组：右腿 (0x21~0x25)", initial_value=False)
             cb_g_al = gui.add_checkbox("勾选组：左臂 (0x31~0x34)", initial_value=False)
             cb_g_ur = gui.add_checkbox("勾选组：右臂+头 (0x41~0x52)", initial_value=False)
-            gui.add_markdown("提示：还可在底部曲线面板点 **「电机多选」** 精确勾选任意单颗电机叠加。")
+            gui.add_markdown("提示：直接在左侧 **「20 电机实时状态」** 表格中勾选任意多颗电机即可在底部曲线叠加。")
 
             def _push_plot_from_sidebar(_=None) -> None:
                 params = []
