@@ -1976,9 +1976,13 @@ class PikachuDigitalTwinApp:
     def action_pd_stop_batch(self, reason: str = "手动中止") -> dict[str, Any]:
         """Immediately halt active automated batch, save partial data, and disarm real motors."""
         with self.backend._mj_lock:
+            if self.pd_batch.active and not self.pd_batch.stop_event:
+                self.pd_batch.stop_event = {"reason": reason, "joint": self.pd_batch.current_joint,
+                    "phase": self.pd_batch.current_phase_name, "monotonic_s": time.monotonic()}
             if self.pd_recorder.recording:
                 res_p = self.pd_recorder.stop_and_save()
                 if res_p.get("ok") and self.pd_batch.active:
+                    res_p["status"] = "partial"
                     self.pd_batch.results.append(res_p)
             if self.hw_mirror.pd_active:
                 self.hw_mirror.disarm_pd_control(reason=f"自动录测停止: {reason}")
@@ -2000,7 +2004,7 @@ class PikachuDigitalTwinApp:
         if not self.pd_batch.active:
             return
         if self.backend.estop_active:
-            self.action_pd_stop_batch(reason="急停触发自动中止")
+            self.action_pd_stop_batch(reason=self.backend.estop_reason or self.hw_mirror.pd_trip_reason or "急停触发自动中止")
             return
         if self.pd_batch.is_real:
             if self.backend.mode != TwinMode.REAL_PD_TUNE or not self.hw_mirror.pd_active:
@@ -2027,6 +2031,7 @@ class PikachuDigitalTwinApp:
         if self.pd_recorder.recording:
             res = self.pd_recorder.stop_and_save()
             if res.get("ok"):
+                res["status"] = "completed"
                 self.pd_batch.results.append(res)
         if self.pd_batch.is_real and self.hw_mirror.pd_active:
             self.hw_mirror.disarm_pd_control(reason=f"完成 {self.pd_batch.current_joint} 录测，安全失能换下一关节")
@@ -2042,7 +2047,7 @@ class PikachuDigitalTwinApp:
         self.pd_recorder.out_dir = self._pd_recorder_orig_dir
         fin = self.pd_batch.finish(aborted=False)
         msg = (
-            f"整组自动录测完成：**{fin['group_label']}**（{fin['completed']}/{fin['total']} 关节全通）  \n"
+            f"整组自动录测{'完成' if fin['ok'] else '存在缺失记录'}：**{fin['group_label']}**（完整 {fin['completed']}/{fin['total']}）  \n"
             f"整组日志与汇总已保存至：`{fin['run_dir']}`"
         )
         self._pd_status_md.content = msg

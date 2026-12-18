@@ -825,6 +825,7 @@ class PDBatchRunner:
         self.phase_started_s: float = 0.0
         self.run_dir: Path | None = None
         self.results: list[dict[str, Any]] = []
+        self.stop_event: dict[str, Any] = {}
         self._last_progress_msg: str = ""
 
     @property
@@ -858,6 +859,7 @@ class PDBatchRunner:
         self.phase_started_s = float(time.monotonic() if now_s is None else now_s)
         self.run_dir = run_dir
         self.results = []
+        self.stop_event = {}
         self._last_progress_msg = f"开始自动序列：{label}（共 {len(self.joints)} 关节）"
         return run_dir
 
@@ -871,7 +873,9 @@ class PDBatchRunner:
             "mode": "real_pd_tune" if self.is_real else "sim_pd_tune",
             "aborted": bool(aborted),
             "abort_reason": reason,
-            "completed_joints": len(self.results),
+            "completed_joints": sum(r.get("status") == "completed" for r in self.results),
+            "partial_joints": sum(r.get("status") == "partial" for r in self.results),
+            "stop_event": self.stop_event,
             "total_joints": len(self.joints),
             "run_dir": str(self.run_dir),
             "results": self.results,
@@ -883,7 +887,7 @@ class PDBatchRunner:
             f"# PD 自动录测汇总 — {self.group_label} ({'实机' if self.is_real else '仿真'})",
             "",
             f"- 保存目录: `{self.run_dir}`",
-            f"- 完成进度: `{len(self.results)}/{len(self.joints)}`" + (f"（提前中止: {reason}）" if aborted else "（全部完成）"),
+            f"- 完成进度: `{sum(r.get("status") == "completed" for r in self.results)}/{len(self.joints)}`" + (f"（提前中止: {reason}）" if aborted else "（全部完成）"),
             "",
             "| 关节 | 型号 | Kp | Kd | 采样帧 | 采样率 | RMSE (°) | 最大误差 (°) | 峰值力矩 (Nm) | 峰值速度 (r/s) | MOS (°C) |",
             "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
@@ -901,6 +905,10 @@ class PDBatchRunner:
         return md_path
 
     def finish(self, *, aborted: bool = False, reason: str = "") -> dict[str, Any]:
+        completed = sum(r.get("status") == "completed" for r in self.results)
+        if not aborted and completed != len(self.joints):
+            aborted = True
+            reason = f"完整录制 {completed}/{len(self.joints)}，请检查缺失记录"
         md_path = self.write_summary(aborted=aborted, reason=reason)
         out = {
             "ok": not aborted,
@@ -908,7 +916,8 @@ class PDBatchRunner:
             "reason": reason,
             "group_key": self.group_key,
             "group_label": self.group_label,
-            "completed": len(self.results),
+            "completed": sum(r.get("status") == "completed" for r in self.results),
+            "partial": sum(r.get("status") == "partial" for r in self.results),
             "total": len(self.joints),
             "run_dir": str(self.run_dir) if self.run_dir else "",
             "summary_md": str(md_path) if md_path else "",
