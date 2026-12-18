@@ -1036,8 +1036,239 @@ def draw_fig4():
     save_canvas(img, "04_onnx_deploy_and_fsm.png")
 
 
+def draw_fig5():
+    """Large-font, human-friendly 6-step Visual PACE Workflow diagram (2x3 card layout)."""
+    w, h = 1600, 1080
+    img = Image.new("RGB", (s(w), s(h)), C["bg"])
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([0, 0, s(w), s(10)], fill=C["blue"])
+    draw.rectangle([s(w * 0.62), 0, s(w), s(10)], fill=C["teal"])
+    draw.text((s(48), s(28)), "Pikachu V038 · Real2Sim PACE 可视化 6 步全流程", font=font(34, "bold"), fill=C["ink"])
+    draw.text(
+        (s(48), s(78)),
+        "无需敲命令行：在浏览器打开 PACE 平台 (:8088)，先连数字孪生 (:8082) 跑通全流程，再一键切换实机！",
+        font=font(19, "medium"),
+        fill=C["muted"],
+    )
+    draw.line([s(48), s(114), s(w - 48), s(114)], fill=C["border"], width=s(2))
+
+    # Mode Banner
+    rrect(draw, (48, 132, 780, 214), radius=14, fill=C["blue_bg"], outline=C["blue"], width=2.5)
+    draw.text((s(70), s(144)), "模式 1 · 数字孪生仿真联调 (:8082)", font=font(22, "bold"), fill=C["blue"])
+    draw.text((s(70), s(178)), "直连 8082 孪生接口桥，3D 画面实时联动，可注入摩擦/延迟验证拟合精度", font=font(16, "regular"), fill=C["ink"])
+
+    draw.text((s(792), s(156)), "⇄", font=font(32, "bold"), fill=C["muted"])
+
+    rrect(draw, (828, 132, 1552, 214), radius=14, fill=C["amber_bg"], outline=C["amber"], width=2.5)
+    draw.text((s(850), s(144)), "模式 2 · 实机硬件采集 (双 USB2CANFD)", font=font(22, "bold"), fill=C["amber"])
+    draw.text((s(850), s(178)), "复用 100% 相同控制接口与 8 重护栏，网页勾选 7 项现场安全即可执行", font=font(16, "regular"), fill=C["ink"])
+
+    # 2x3 large readable step cards
+    cards = [
+        ("步骤 1 · 连接与标定核对", [
+            "• 填 8082 一键检测数字孪生连通",
+            "• 仿真模式可注入真实摩擦/延迟真值",
+            "• 一键同步孪生方向与零点至 PACE",
+        ], C["blue"], C["blue_bg"]),
+        ("步骤 2 · 方案配置与几何预检", [
+            "• 下拉选分级：L2 单关节 → L3 肢体 → L4 半身",
+            "• 一键扫描真实 STL 表面净空 (≥5 mm)",
+            "• 实机模式网页勾选 7 项安全并签发",
+        ], C["teal"], C["teal_bg"]),
+        ("步骤 3 · 一键采集 (训练 + 验证)", [
+            "• 点「训练集采集」→ 自动慢进→扫频→失能",
+            "• 点「跨增益验证集采集」→ 自动降 Kp 复采",
+            "• 网页实时看目标/实测曲线与 QC 结论",
+        ], C["indigo"], C["indigo_bg"]),
+        ("步骤 4 · PACE 辨识拟合 (CMA-ES)", [
+            "• 选中通过 QC 的训练集录包点击拟合",
+            "• 自动辨识：惯量、阻尼、摩擦、零偏、延迟",
+            "• 网页实时看收敛曲线与 5 参数结果表",
+        ], C["purple"], C["purple_bg"]),
+        ("步骤 5 · 独立跨增益验证门禁", [
+            "• 用另一轮不同增益数据盲测拟合结果",
+            "• 逐关节检查验证误差 ≤ 2.0° (0.035 rad)",
+            "• 曲线叠加对比「实测 vs 预测」是否重合",
+        ], C["emerald"], C["emerald_bg"]),
+        ("步骤 6 · 安全导出与回灌", [
+            "• 仿真结果仅导演练目录 (标 SIMULATED)",
+            "• 实机验收通过后一键回灌 identified_pace",
+            "• 直接喂给 mjlab 重训与 Stage 04 验收",
+        ], C["rose"], C["rose_bg"]),
+    ]
+
+    card_w, card_h = 476, 260
+    gap_x, gap_y = 38, 34
+    start_x, start_y = 48, 246
+    for idx, (title, lines, color, bg) in enumerate(cards):
+        row = idx // 3
+        col = idx % 3
+        x1 = start_x + col * (card_w + gap_x)
+        y1 = start_y + row * (card_h + gap_y)
+        x2, y2 = x1 + card_w, y1 + card_h
+        rrect(draw, (x1, y1, x2, y2), radius=16, fill=C["white"], outline=color, width=2.5, shadow=True)
+        rrect(draw, (x1 + 14, y1 + 14, x2 - 14, y1 + 66), radius=10, fill=bg)
+        draw.text((s(x1 + 26), s(y1 + 25)), title, font=font(23, "bold"), fill=color)
+        draw_text_lines(draw, x1 + 24, y1 + 88, lines, size=18, weight="regular", fill=C["ink"], line_gap=48)
+        if col < 2:
+            draw.text((s(x2 + 6), s(y1 + card_h / 2 - 18)), "→", font=font(28, "bold"), fill=C["subtle"])
+
+    # Bottom Safety & Red-line Box
+    rrect(draw, (48, 842, 1552, 1036), radius=16, fill=C["dark"])
+    draw.text((s(76), s(860)), "三大核心保障（仿真与实机完全一致）", font=font(22, "bold"), fill="#38BDF8")
+    draw_text_lines(
+        draw,
+        76,
+        904,
+        [
+            "1. 全程柔和运动：当前角预写 → 1.5s 渐增上电 → ≥6s 慢进中性位 → Chirp 扫频 → 慢回中性 → 阻尼刹车 → 3×0xFD 失能",
+            "2. 随时可停：8088 平台与 8082 孪生均常驻红色急停按钮；超温、过速、超限、跟踪发散或断联自动秒停失能",
+            "3. 严格防污染：仿真演练数据自动标记 SIMULATED，代码硬拦截禁止覆盖实机 identified_pace.yaml 真源",
+        ],
+        size=18,
+        fill="#F1F5F9",
+        line_gap=40,
+    )
+    save_canvas(img, "05_twin_first_pace.png")
+
+
+def draw_fig8_pace_web_arch():
+    """Large-font dual-mode architecture diagram showing :8088 Web <-> :8082 Twin & Real Hardware."""
+    w, h = 1600, 920
+    img = Image.new("RGB", (s(w), s(h)), C["bg"])
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([0, 0, s(w), s(10)], fill=C["teal"])
+    draw.rectangle([s(w * 0.5), 0, s(w), s(10)], fill=C["blue"])
+    draw.text((s(48), s(28)), "双模式同接口架构：为何仿真跑通后能无缝切到实机？", font=font(34, "bold"), fill=C["ink"])
+    draw.text(
+        (s(48), s(78)),
+        "PACE 平台 (:8088) 只调用一套标准电机接口 (BaseRigInterface)，底层一键切换「8082 数字孪生」或「真实电机」",
+        font=font(19, "medium"),
+        fill=C["muted"],
+    )
+    draw.line([s(48), s(114), s(w - 48), s(114)], fill=C["border"], width=s(2))
+
+    # Left: Browser Web UI (:8088)
+    rrect(draw, (48, 150, 468, 760), radius=18, fill=C["white"], outline=C["blue"], width=3, shadow=True)
+    rrect(draw, (64, 168, 452, 234), radius=12, fill=C["blue"])
+    draw.text((s(86), s(184)), "PACE 可视化平台 (:8088)", font=font(24, "bold"), fill="#FFFFFF")
+    draw_text_lines(
+        draw,
+        74,
+        262,
+        [
+            "用户全程在浏览器点击操作：",
+            "",
+            "• 一键切换 仿真 / 实机 模式",
+            "• 可视化选阶段、分组、扫频参数",
+            "• 网页勾选 7 项实机安全检查",
+            "• 实时看目标/实测跟踪波形",
+            "• 一键运行 CMA-ES 辨识拟合",
+            "• 一键跨增益验证与参数导出",
+            "• 顶部常驻红色 3×0xFD 急停",
+        ],
+        size=19,
+        fill=C["ink"],
+        line_gap=48,
+    )
+
+    # Arrow 1
+    draw.text((s(482), s(425)), "══▶", font=font(30, "bold"), fill=C["blue"])
+
+    # Middle: Shared Core Contract
+    rrect(draw, (550, 150, 1020, 760), radius=18, fill=C["white"], outline=C["purple"], width=3, shadow=True)
+    rrect(draw, (566, 168, 1004, 234), radius=12, fill=C["purple"])
+    draw.text((s(588), s(184)), "唯一共用核心层 (100% 同代码)", font=font(24, "bold"), fill="#FFFFFF")
+    draw_text_lines(
+        draw,
+        578,
+        262,
+        [
+            "同一套控制契约 BaseRigInterface：",
+            "  open / switch_mit_mode",
+            "  enable_joints / send_mit_robot",
+            "  refresh_all / disable_all",
+            "",
+            "同一套安全与采集流水线：",
+            "• STL 真实凹面防干涉预检 (≥5mm)",
+            "• 8 重实时护栏 (温/速/力/差/超时)",
+            "• 200 Hz 重采样 + QC 质检门禁",
+            "• MuJoCo CMA-ES 拟合 + 跨增益验收",
+        ],
+        size=18,
+        fill=C["ink"],
+        line_gap=44,
+    )
+
+    # Arrows right (top & bottom)
+    draw.text((s(1036), s(280)), "══▶", font=font(30, "bold"), fill=C["teal"])
+    draw.text((s(1036), s(580)), "══▶", font=font(30, "bold"), fill=C["amber"])
+
+    # Right Top: Mode 1 Digital Twin (:8082)
+    rrect(draw, (1108, 150, 1552, 434), radius=18, fill=C["teal_bg"], outline=C["teal"], width=3, shadow=True)
+    rrect(draw, (1124, 166, 1536, 224), radius=10, fill=C["teal"])
+    draw.text((s(1144), s(180)), "模式 1 · 数字孪生 (:8082)", font=font(23, "bold"), fill="#FFFFFF")
+    draw_text_lines(
+        draw,
+        1132,
+        244,
+        [
+            "TwinRemotePaceRig → 接口桥 :8083",
+            "• 实时驱动 8082 的 3D 机器人运动",
+            "• 真实 V038 质量/惯量/重力 + 1ms 步长",
+            "• 严格模拟 DM4310P/4310/3507 量程",
+            "• 支持注入自定义摩擦/阻尼/延迟真值",
+        ],
+        size=17,
+        fill=C["ink"],
+        line_gap=36,
+    )
+
+    # Right Bottom: Mode 2 Real Robot (USB2CANFD_D)
+    rrect(draw, (1108, 476, 1552, 760), radius=18, fill=C["amber_bg"], outline=C["amber"], width=3, shadow=True)
+    rrect(draw, (1124, 492, 1536, 550), radius=10, fill=C["amber"])
+    draw.text((s(1144), s(506)), "模式 2 · 实机硬件 (CANFD)", font=font(23, "bold"), fill="#FFFFFF")
+    draw_text_lines(
+        draw,
+        1132,
+        570,
+        [
+            "DMCanFDRig → 双路 USB2CANFD_D",
+            "• lower ch0/1 (双腿 10) + upper (双臂 8)",
+            "• 实测方向与零点偏置双向自动换算",
+            "• 上电前核对固件 PMAX/VMAX/TMAX",
+            "• 验收通过后一键回灌实机参数真源",
+        ],
+        size=17,
+        fill=C["ink"],
+        line_gap=36,
+    )
+
+    # Bottom footer
+    rrect(draw, (48, 796, 1552, 876), radius=12, fill=C["dark"])
+    draw.text(
+        (s(76), s(822)),
+        "启动方式：终端 1 运行 python3 digital_twin/launch.py  (开 :8082)   |   终端 2 运行 python3 02-real2sim-pace/launch_web.py  (开 :8088)",
+        font=font(19, "bold"),
+        fill="#E2E8F0",
+    )
+
+    out_path = ROOT / "02-real2sim-pace" / "docs" / "images" / "08_pace_web_architecture.png"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out = img.resize((img.size[0] // SCALE, img.size[1] // SCALE), Image.Resampling.LANCZOS)
+    out.save(out_path, format="PNG", optimize=True)
+    print(f"[OK] Saved {out_path} ({out.size[0]}x{out.size[1]})")
+
+
 if __name__ == "__main__":
-    draw_fig1()
-    draw_fig2()
-    draw_fig3()
-    draw_fig4()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--figure", choices=("all", "twin-first"), default="all")
+    args = parser.parse_args()
+    if args.figure == "all":
+        draw_fig1()
+        draw_fig2()
+        draw_fig3()
+        draw_fig4()
+    draw_fig5()
+    draw_fig8_pace_web_arch()

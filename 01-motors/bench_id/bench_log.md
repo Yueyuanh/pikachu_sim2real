@@ -219,3 +219,12 @@ OPENBLAS_NUM_THREADS=1 .venv/bin/python run.py fit runs/demo-dm4310-v2/dataset -
 - 新范围以已含余量的 pd_pose_limit_rad 保存在 configs/robot_topology.yaml，整机慢速起点/目标/预检/硬件保护使用同一范围，PACE原安全框保留；头部增益未改。
 - 定向命令：`mjlab_pikachu/.venv/bin/python -m unittest digital_twin.tests.test_pose_transition digital_twin.tests.test_digital_twin.TestDigitalTwinOffline.test_pd_tuning_sim_and_real_safety_workflow -v`，7/7 PASS（4.634s）。虚拟CAN控制器验证：过渡/到位状态多次切换0条失能或重新使能，第一帧目标连续；同键明确停止收到60条模拟0xFD；拒绝切换保持原轨迹，硬件更新失败不自动重启使能，双肩±74°起点接受且未钳回±67°。
 - 测试均离线，真实保持力矩、温度、姿态切换过程与停机时延待现场固定支撑后复测。
+
+
+## 记录 #5 · 2026-12-19 · PACE数字孪生采集接口（纯仿真）
+
+- 对象：四肢18颗DM的V038 MuJoCo模型，未打开USB/CAN；头部与舵机未参与，头部增益保留。
+- 命令：`python3 digital_twin/pace.py smoke`；名义转子惯量，real增益×0.85、幅值×0.70、4s Chirp，0.2–2Hz。
+- 结果：4组、18/18采集与QC通过；200Hz与5ms为仿真时钟。全部曲线及各组摆幅/跟踪误差见 `02-real2sim-pace/docs/TWIN_COLLECTION_ACCEPTANCE.md`。该数字未用作硬件刷新率或停机延迟。
+- 保护：预接入过温、进入阶段过速/非有限值、全组失能异常继续发送与首因记录均做离线定向检查；真实USB带宽和停止响应仍待现场测量。
+- 当前尚无新的实机辨识数据；默认不拟合。前期模拟轨迹仅用于优化器开发检查，用户澄清后已停止扩展，未导出实机参数。
