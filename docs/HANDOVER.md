@@ -3,8 +3,8 @@
 > **文档定位**：本文件是 `pikachu_sim2real` 仓库的**实时状态单一真源（Living Handover Doc）**，供人类协作者与任意新接手的 AI Agent 在 1 分钟内掌握：整体 Pipeline 跑到哪一步、已做哪些测试与数据、踩过和修过哪些 Bug、以及下一步该做什么。
 > **维护约定**（已在根目录 [`AGENTS.md`](../AGENTS.md) 设为自动规则）：每次运行完测试、修复 Bug、推进阶段或用户主动要求记录时，均须同步更新本文档。
 
-- **最后更新时间**：`2026-12-18 14:44 (+08:00)`
-- **当前所处阶段**：**Stage 01 · 双路 `USB2CANFD_D` V2 固件实机跑通（3 电机 `1550.6 Hz` / `max 0.75 ms` 满载 1 Mbps CAN）+ Stage 02 · `mjlab_pikachu` 固定基座 V038 PACE 离线闭环已跑通**
+- **最后更新时间**：`2026-12-18 16:36 (+08:00)`
+- **当前所处阶段**：**Stage 01 · 双路 `USB2CANFD_D` V2 固件实机跑通（`1550.6 Hz`）+ Stage 02 · `02-real2sim-pace` 完整安全标定/分级采集/拟合回灌工程与操作手册已落盘（离线 14/14 PASS）**
 - **云端仓库**：<https://github.com/Yueyuanh/pikachu_sim2real.git>
 - **上游训练仓**：`/home/finnox/Pikachu/PikachuRobot/pikachu_playground/mjlab_pikachu`（已完成初版 23-DoF 模型训练与同仿真环境 Sim2Sim）
 - **历史部署参考仓**：`/home/finnox/Pikachu/PikachuRobot/pikachu_deploy`（上一代 14-DoF 实机部署代码，含 `DSPowerProtocol.py` 与 `HiPNUC HI13` 驱动参考）
@@ -16,7 +16,7 @@
 | 阶段 | 目录 | 状态 | 已完成内容 | 当前阻塞 / 待办 | 下一步验收标准 |
 | :--- | :--- | :---: | :--- | :--- | :--- |
 | **Stage 01** | [`01-motors/`](../01-motors/README.md) | 🟡 **进行中 (约 70%)** | 1. 整理 3 款达妙电机空载标定参数至 `configs/`<br>2. 收编并修复 `dm_control_python/DM_CAN.py` 5 处隐患<br>3. 新增共享纯 Python 双路 `USB2CANFD_D` 驱动 [`01-motors/dmcan_fd/`](../01-motors/dmcan_fd/dmcan_bus.py)（ctypes 绑定 `libdmcan.so`，支持 ch0+ch1 同开、`send_can_batch` 批量发帧、硬件微秒时间戳与低延迟档位）<br>4. 重构 [`01-motors/test/`](../01-motors/test/README.md) 与 [`01-motors/sysid_free/`](../01-motors/sysid_free/README.md)（33/33 离线单测通过）<br>5. 同步更新 `configs/robot_topology.yaml` 与 `99-pikachu-usb.rules`（2 台 `USB2CANFD_D` 按序列号固定）<br>6. **首台 `USB2CANFD_D` 升级 V2 固件并实机跑通 3 颗异构电机（`0x11/0x12/0x33`）压测**：`1550.6 Hz`、`P99=0.71 ms`、`max=0.75 ms`（跑满经典 CAN 1 Mbps 物理带宽） | 1. 复测 `--wait-ms 1.0` 确认 1000 Hz 下 3 电机 100% 完整率，并实测 MIT 正弦与 `sysid_free` 空载辨识<br>2. 后续扩展至单路 5/10 颗与双路 20 颗压测<br>3. 3 颗德晟舵机 MJCF 关节名与 ID 待补全<br>4. 全机 23 关节零点与正方向标定 | 双路 `USB2CANFD_D` 稳定带通全机 20 颗电机 + 3 颗德晟舵机 + HI13 IMU，完成 3 型号实机空载辨识并记录真实频率/延迟基线 |
-| **Stage 02** | [`02-real2sim-pace/`](../02-real2sim-pace/README.md) | 🟡 **进行中 (约 40%)** | 1. 搭建目录骨架、PACE 理论闭环流程图与 `identified_pace.yaml` 模板<br>2. 在 `mjlab_pikachu` 分支 `exp/pikachu-v038-pace-e01-fixed-base-20261217` (`8194305`) 归整至 `src/mjlab/sysid/`（含 `report/` 全景可视化报告与 7 张图）<br>3. 完成 234 对真实凹面 STL 干涉扫描，解决头部/手臂/髋部碰撞（全机 23 关节同时扫频全程最小净空 `7.50 mm`）<br>4. RTX 4060 跑通 `legs_10` 128 并行拟合与跨增益验证（RMSE `0.0045 rad`）并支持 Viser 3D 预览 | 依赖 Stage 01 新双路 CAN 到货与整机/双腿悬空工装就位后接入真机 Chirp 数据 | 悬空 Chirp 采集 + 100–200 轮 CMA-ES 拟合 $(J_a, d, f_c, \Delta t, q_{bias})$ + $\Delta q$-$\Delta dq$ 相图收敛 + 回灌 `mjlab_pikachu` |
+| **Stage 02** | [`02-real2sim-pace/`](../02-real2sim-pace/README.md) | 🟡 **进行中 (约 75%)** | 1. 在 `mjlab_pikachu` 完成 234 对真实凹面 STL 干涉扫描（全机 23 关节同时扫频最小净空 `7.50 mm`）与 RTX 4060 GPU 并行拟合闭环（`RMSE 0.0045 rad`）<br>2. **完整建成 [`02-real2sim-pace/`](../02-real2sim-pace/README.md) 工程**：配置 SSOT（`pace_v038.yaml`、`joint_calibration.yaml`）、核心模块（`common/` 含 Motor↔URDF 双向换算、单/双限位偏置解算、8 重实时护栏、五段式余弦轨迹、双路 `USB2CANFD_D` + 物理 `MockOfflineRig`）、L1 只读巡检与交互式方向/限位零点标定（`calibration/`）、L0~L5 渐进安全采集与 200 Hz 重采样（`excitation/`）、GPU 拟合桥接（`pace_fit/`）、验收门禁（`evaluation/`）与回灌导出（`export_to_mjlab/`）<br>3. 生成 6 张 3D 渲染/原理高清示意图并编写完整现场操作手册 [`OPERATION_MANUAL.md`](../02-real2sim-pace/docs/OPERATION_MANUAL.md)<br>4. 同步修复 `configs/robot_topology.yaml` 23 关节 V038 STL 软限位与 3 舵机真实关节名（`BUG-022`）；全链路离线测试 **14/14 PASS**（含上游 `mjlab.sysid` 校验） | 悬空工装就位后，按手册严格执行 L1 无力矩方向/限位零点标定 → L2 单关节 → L3 单肢体 → L4 半身正式实机采集 | 实机 L4 半身 Chirp 采集 + 120–180 轮 CMA-ES 拟合 + 跨增益盲测验收通过 + 回灌 `mjlab_pikachu` |
 | **Stage 03** | [`03-model-bridge/`](../03-model-bridge/README.md) | ⚪ 未开始 | 已定义 `policy.onnx + policy_meta.yaml + scene.xml` 交付契约 | 待从 `mjlab_pikachu` 导出初版 23-DoF ONNX 与 MJCF 快照，并编写 `verify_contract.py` | 契约脚本 0 报错锁定 23-DoF 关节映射与 IO 签名 |
 | **Stage 04** | [`04-sim2sim-onnx/`](../04-sim2sim-onnx/README.md) | ⚪ 未开始 | 已确定部署同源 `policy_core` 架构（与真机 100% 共享） | 依赖 Stage 03 策略包与 Stage 02 辨识延迟/摩擦 | 原生 MuJoCo + ONNX Runtime 独立验收通过（**上真机前强制红线**） |
 | **Stage 05** | [`05-real-deploy/`](../05-real-deploy/README.md) | ⚪ 未开始 | 已完成安全检查表、6 态 FSM 设计与 `deploy_safety.yaml` 配置模板 | 依赖 Stage 01~04 全部通过；首版用 **Python** 跑通 | 吊装首测 → 轻触地站立 → 23-DoF 全身行走 + 黑匣子录包回流 |
@@ -30,13 +30,13 @@
     - `DM4310P` × 4（`hip_pitch`, `arm_pitch`）：10:1，MIT `12.5 / 30 / 10`
     - `DM4310` × 14（其余腿/臂/头关节）：10:1，MIT `12.5 / 30 / 10`
     - `DM3507` × 2（左右 `arm_yaw` `0x33/0xC3`, `0x43/0xD3`）：7:1，MIT **`12.566 / 50 / 5`** ⚠️
-  - **3 颗舵机**：德晟 **DSPower** 串口总线智能舵机（协议 v4.01，`/dev/ds_ttl`，`115200`，支持 `SYNC WRITE 0x83`），具体关节名与 ID 待按 `mjlab_pikachu` MJCF 补齐。
+  - **3 颗舵机**：德晟 **DSPower** 串口总线智能舵机（协议 v4.01，`/dev/ds_ttl`，`115200`，支持 `SYNC WRITE 0x83`），已对齐 V038 MJCF 关节名 `head_yaw_joint`、`tail_pitch_joint`、`tail_yaw_joint`（实装舵机 ID 1/2/3 待现场核对）。
   - **IMU**：**HiPNUC HI13**（`/dev/usb_imu`，`115200`）。
 - **CAN 适配器现状（重要变更跟踪）**：
-  - 已切换至 **2 台达妙双路 `USB2CANFD_D`**（`34b7:6632`，共 4 路 CANFD，按序列号固定在 `99-pikachu-usb.rules` 与 `configs/robot_topology.yaml`）：
-    - `can_lower`（物理口 `1-2.1.4`）：`SN=987313FA003F94271B301410CE4E9CE7` → `/dev/dmcan_lower` & `/dev/can_lower`
-    - `can_upper`（物理口 `1-2.1.3`）：`SN=B0CA927B448C54187977A7A4D8AA1E98` → `/dev/dmcan_upper` & `/dev/can_upper`
-  - 两台目前出厂均为老版 V1 固件（`BUG-021`），需升级至 V2.0.0+ 固件后启用 `libdmcan v2.1.0`。
+  - 已切换至 **2 台达妙双路 `USB2CANFD_D`**（`34b7:6632`，均已确认 V2 固件可用，共 4 路 CANFD，按序列号固定在 `99-pikachu-usb.rules` 与 `configs/robot_topology.yaml`）：
+    - `can_lower`（Leg 下半身）：`SN=B0CA927B448C54187977A7A4D8AA1E98` → `/dev/dmcan_lower`（`ch0` 左腿 5 颗、`ch1` 右腿 5 颗）
+    - `can_upper`（Arm+Head 上半身）：`SN=987313FA003F94271B301410CE4E9CE7` → `/dev/dmcan_upper`（`ch0` 左臂 4 颗、`ch1` 右臂 4 颗 + 头部 2 颗）
+  - ⚠️ 系统 `/etc/udev/rules.d/99-pikachu-usb.rules` 尚为旧版对调映射，需执行 `sudo cp 05-real-deploy/launch/99-pikachu-usb.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger` 刷新软链。
 
 ---
 
@@ -46,6 +46,8 @@
 
 | 日期 | 测试项 / 脚本 | 测试对象与环境 | 状态 | 实测结果摘要 | 备注 |
 | :--- | :--- | :--- | :---: | :--- | :--- |
+| 2026-12-18 | `test_00_scan_robot.py --readonly` + `test_offline_dmcan_fd.py` (6项) + `test_pace_pipeline.py` (8项) | 实机双台 `USB2CANFD_D` (`B0CA..` lower ch0/1 + `9873..` upper ch0/1，均 V2 固件) 只读 4 路开启校验 + 全离线 14 项单测 | ✅ **适配器 4 路全开 / 14/14 离线 PASS** | 两台双路适配器 4 个通道全部成功打开；检出系统 `/etc/udev/rules.d/99-pikachu-usb.rules` 序列号与现接线对调；当时整机尚未上电（0/20 回包），待用户合闸上电后实跑 `test_00_scan_robot.py` | 全程纯只读不使能；已同步更新 `robot_topology.yaml` 逐关节 `channel: 0/1` 与 `99-pikachu-usb.rules` |
+| 2026-12-18 | `02-real2sim-pace/tests/test_pace_pipeline.py` (8项) + `01-motors/test/test_offline_dmcan_fd.py` (6项) + `run_excitation.py --stage L0_offline --group legs_10 --mock-sim` | 纯离线 `MockOfflineRig` (10 关节含反向+限位偏置+编码器零偏) + `mjlab.sysid.cli.validate_trajectory_data` 跨仓校验 | ✅ **14/14 PASS** | 双限位自动标定精确找回反装方向与零偏（URDF 0° 复核误差 `<=0.03°`）；标定门禁/L2单关节约束/8重护栏/`BUG-017` ID 叠加全覆盖；L4/L0 模拟采集 200 Hz 重采样产物 `chirp_data.pt` 通过上游 `mjlab.sysid` 严格校验，验收与 YAML/JSON 导出闭环全通 | 无实体电机使能；同时验证更新 `robot_topology.yaml` 对 Stage 01 零回归 |
 | 2026-12-18 | `test_04_rate_benchmark.py --motor all --channel 0 --cycles 500` | 实机 `USB2CANFD_D` (V2 固件, `ch0`, 经典 CAN 1 Mbps) + 3 颗异构电机 (`0x11/0x12/0x33`) | ✅ **PASS** | 发帧 **1550.6 Hz**，`mean=0.61 ms`、`P95=0.67 ms`、`P99=0.71 ms`、`max=0.75 ms`；收帧 `443/442/442` (~88.5%，即 `1372 Hz` 跑满经典 CAN 1 Mbps 物理线速上限)；MOS 27–30 °C | 抖动较老串口 (`max 3.93 ms`) 降 5 倍+；`--wait-ms 0.9~1.0` 可 100% 收帧，详记入 `bench_log.md` |
 | 2026-12-18 | `test_01_read_status.py --motor all --channel 0` & `dm-motor-sdk/build/transport_check --backend dmcan --sn B0CA927B448C54187977A7A4D8AA1E98 --channel-mask 0x1` | 实机 `USB2CANFD_D` (`34b7:6632`, `SN=B0CA927B448C54187977A7A4D8AA1E98`) | 🟡 权限已通，**固件版本不匹配 (`BUG-021`)** | USB 权限与设备打开成功，但实测模块出厂为老版 **V1 固件（`app v1.0.0.3`）**，不兼容 `libdmcan v2.1.0`（报 `tx credit sync failed` / `enable_channel dmcan=5`） | 需先用达妙上位机将 `USB2CANFD_D` 升级至 V2.0.0+ 固件；驱动已新增 V1 固件明确报错提示 |
 | 2026-12-18 | `test_offline_dmcan_fd.py` (6项) + `sysid_free/tests/{test_web,test_workflow}.py` (27项) + `test_01_read_status.py --list-devices` | 双路 `USB2CANFD_D` (`34b7:6632`) 离线模拟双通道 + 真实设备枚举 | ✅ **33/33 PASS** | `libdmcan.so` 加载与只读枚举成功识别 `USB2CANFD_D`（2通道，提示 `/dev/bus/usb/001/016` 待装 udev 权限）；双通道 `ch0+ch1` 路由、批量发送、`dmcan://0/ch0` & `ch1` 端到端扫描/检查/采集/失能确认全通过 | 无物理电机使能；装好 `99-pikachu-usb.rules` 后即可实机首测 |
@@ -96,6 +98,7 @@
 | **BUG-019** | 2026-12-17 | `sysid_free/web/*` & `workbench.py` | 标定操作过于繁琐：每次需手填 10 项表单+6 勾选、每条手打 `RUN XX G K`、切标签页或点停止即清空会话踢回第 2 步 | 安全表单无自动回填/记忆、未区分安全确认失能与失能失败、缺少路线导航与快捷工具 | 自动按寄存器解码回填固件/硬件/TIMEOUT 并本地记忆操作员与电压、精简为 3 项确认、新增一键扫描在线电机/`0xFD` 失能/`0xFB` 清故障、快速 4 条/标准 9 条标定路线条、免手打确认与后续免弹窗选项、安全停机保留会话、移除切标签误中止、结果页一键复制 YAML | ✅ 已关闭 |
 | **BUG-020** | 2026-12-17 | `sysid_free/Damiao_SysID_kit/bench.yaml` | 实机 `0x11 DM4310P` 使能成功且 481.4 Hz / 100% 收帧，但电机几乎不转（`q=0.000 rad`, `tau=±0.027 N·m`） | 旧 `bench.yaml` 给 DM4310P/DM4310 设了 `S: kp=1.0, amp=0.02 rad`（最大力矩 `0.02 N·m`），远低于 10:1 行星减速静摩擦（~0.15–0.25 N·m），且力矩限幅仅 `0.15/0.60 N·m` | 调整 `bench.yaml` 激励增益、幅值与限幅（DM4310/P：`S` `kp=6, amp=0.20 rad`，`B/P1/V` `kp=8~15, amp=0.35~0.40 rad`；DM3507：`S` `kp=2.5, amp=0.20 rad`，`B/P1/V` `kp=3~5.5, amp=0.30~0.35 rad`），重建 `manifest.csv`，前端新增 `摆幅/Kp/Kd` 实时调节与未转动告警 | 🟡 已修复，待实机复测 |
 | **BUG-021** | 2026-12-18 | `USB2CANFD_D` 固件 / `01-motors/dmcan_fd/` | 装好 udev 后 `dmcan_device_open` 成功，但 `enable_channel(ch0)` 报 `tx credit sync failed`、`initial tx credit is 0`、`DMCAN_ERR_IO(5)` | `transport_check` 实测新到货 `USB2CANFD_D` 出厂刷的是老版 **V1 固件（`app v1.0.0.3`）**，而 `libdmcan v2.1.0` 仅兼容 **V2.0.0+** 固件 | 用户已将模块刷至 V2 固件，实测 3 电机 `1550.6 Hz / max 0.75 ms` 全通；`dmcan_bus.py` 保留 V1 早期检测提示防错用 | ✅ 已关闭 |
+| **BUG-022** | 2026-12-18 | `configs/robot_topology.yaml` | 旧版 `soft_limit_rad` 与 V038 XML/STL 实际安全范围不符（如 `right_knee` 镜像符号反、`hip_roll` `±0.8 rad` 远超 `±0.26 rad`、`arm_roll` 未防撞头），且 3 颗舵机仍为占位名 `servo_joint_1..3` | 建仓初期沿用粗略对称占位值，尚未与 V038 重新对齐后的 MJCF 和 STL 净空扫描结果同步 | 全面对齐 `pikachu_v038_train.xml` 与 `mjlab/sysid/safety.py`：补全 23 关节 `mjcf_name`、真实舵机名 `head_yaw/tail_pitch/tail_yaw`、`BIPED_JOINT_POS` 默认角与 STL 安全软限位，同步通过 Stage 01+02 全部 14 项离线测试 | ✅ 已关闭 |
 | **BUG-014** | 2026-12-17 | 辨识台启动 | 重复启动报 Errno 98 | 8765 已有工作台监听 | 捕获端口占用，检查本机 /health 并提示地址和当前权限，其他程序占用则提示换端口。实测重复只读启动正常退出 | ✅ 已关闭 |
 | **BUG-015** | 2026-12-17 | 空载辨识报告 | 延迟与扫频只能看静态图片，模型误差缺失 | 原模板未嵌入对应数据 | 内嵌延迟、扫频和残差，统一联动图，保留 PNG 导出。在模拟 B/P1/V 与 B/L 上验证 | ✅ 已关闭 |
 
@@ -137,6 +140,16 @@
 ## 七、迭代变更日志（按时间倒序追加）
 
 ### `2026-12-18`
+- **新增整机 20 电机 4 通道失能/在线扫描脚本并校准双适配器序列号与 udev 映射**：
+  - 按整机实际接线同步更新 [`configs/robot_topology.yaml`](../configs/robot_topology.yaml)（逐关节写入 `channel: 0/1`）、[`05-real-deploy/launch/99-pikachu-usb.rules`](../05-real-deploy/launch/99-pikachu-usb.rules)、[`01-motors/test/_common.py`](../01-motors/test/_common.py)、[`02-real2sim-pace/common/{config,hardware_io}.py`](../02-real2sim-pace/common/hardware_io.py) 与操作手册：`can_lower = B0CA927B448C54187977A7A4D8AA1E98`（`ch0` 左腿 / `ch1` 右腿），`can_upper = 987313FA003F94271B301410CE4E9CE7`（`ch0` 左臂 / `ch1` 右臂+头）。
+  - 新增 [`01-motors/test/test_00_scan_robot.py`](../01-motors/test/test_00_scan_robot.py) 并在 [`01-motors/test/README.md`](../01-motors/test/README.md) 补充 Step 0 整机在线检测说明：全程绝不使能，支持 `0xFD` 失能+`0xCC` 探测、`--readonly` 纯只读、`--check-regs` 量程核对、`--watch` 手掰查线、自动 udev 序列号校验及未登记 CAN ID 异常帧捕获。
+  - 实测两台 `USB2CANFD_D` 均已升级 V2 固件且 4 通道一次性全部打开成功，同时捕获系统 `/etc/udev/rules.d/99-pikachu-usb.rules` 仍为旧对调映射待用户 `sudo cp` 刷新；14/14 离线测试全绿。
+- **完整落盘 Stage 02 `02-real2sim-pace/` 工程、6 张高清示意图与现场安全操作手册（关闭 `BUG-022`）**：
+  - 参考 `reference/pace-sim2real-mjlab` 与 `mjlab_pikachu/src/mjlab/sysid`，完成 [`02-real2sim-pace/`](../02-real2sim-pace/README.md) 全部模块：`configs/{pace_v038.yaml,joint_calibration.yaml}`、`common/{config,kinematics_map,safety_guard,trajectory,hardware_io}.py`、`calibration/{verify_calibration,calibrate_zero_and_dir}.py`、`excitation/{run_excitation,resample_to_pace}.py`、`pace_fit/run_pace_fit.py`、`evaluation/evaluate_run.py`、`export_to_mjlab/export_identified.py`。
+  - 经 MuJoCo V038 FK 逐关节实测校验全部 23 个关节旋转轴与正方向（特别厘清右腿镜像反号、`arm_roll` 零位为水平平举 T-pose、头部防撞禁区）；实现统一 Motor↔URDF 双向换算、单限位偏置零点与双限位自动解算方向+零偏、开机零点合理性自检、标定门禁（`verified=false` 硬拒绝使能）、L0→L5 六级渐进安全测试与 8 重实时护栏（触发即 `3×0xFD` 急停）。
+  - 同步更新 `configs/robot_topology.yaml` 的 23 关节 `mjcf_name`、真实舵机名（`head_yaw/tail_pitch/tail_yaw`）及 V038 STL 安全软限位（`BUG-022`），并在 `.gitignore` 忽略 `02-real2sim-pace/{datasets,pace_fit}/runs/`。
+  - 新增 `02-real2sim-pace/scripts/generate_pace_diagrams.py`（结合 MuJoCo EGL 3D 渲染与 2x 超采样 PIL 矢量标注）生成 6 张高清示意图，编写详尽中文操作手册 [`02-real2sim-pace/docs/OPERATION_MANUAL.md`](../02-real2sim-pace/docs/OPERATION_MANUAL.md)。
+  - 全链路离线测试（`test_pace_pipeline.py` 8 项 + `test_offline_dmcan_fd.py` 6 项 + L0 CLI 冒烟，含上游 `mjlab.sysid` 校验 `chirp_data.pt`）**14/14 全部通过**。
 - **双路 `USB2CANFD_D` V2 固件实机首测通过（关闭 `BUG-021`）**：刷入 V2 固件后，单通道 `ch0` 挂载 3 颗异构电机（`0x11 DM4310P` + `0x12 DM4310` + `0x33 DM3507`）实测 `test_04_rate_benchmark.py` 达到发帧 `1550.6 Hz`、`mean=0.61 ms`、`P99=0.71 ms`、`max=0.75 ms`、有效回包 `1372 Hz`（跑满经典 CAN 1 Mbps 物理线速上限），已记录至 [`bench_log.md`](../01-motors/bench_id/bench_log.md)。
 - **适配 2 台双路 `USB2CANFD_D` udev 与序列号映射**：实测两个物理口已插满两台 `USB2CANFD_D`（`1-2.1.4` `SN=987313FA003F94271B301410CE4E9CE7` → `can_lower`；`1-2.1.3` `SN=B0CA927B448C54187977A7A4D8AA1E98` → `can_upper`），按序列号更新 [`05-real-deploy/launch/99-pikachu-usb.rules`](../05-real-deploy/launch/99-pikachu-usb.rules) 与 [`configs/robot_topology.yaml`](../configs/robot_topology.yaml)（换口不漂移）；实测两台均需升级 V2 固件（`BUG-021`）。
 - **定位新购 `USB2CANFD_D` 实机 `enable_channel` 失败根因（`BUG-021`）**：通过官方 `transport_check` 确认 USB 权限已就绪且能正常打开设备（`SN=B0CA927B448C54187977A7A4D8AA1E98`），但模块出厂固件为老版 **V1（`app v1.0.0.3`）**，与 `libdmcan v2.1.0`（要求 V2.0.0+ 固件）协议不兼容导致 `tx credit sync failed`；已在 `dmcan_bus.py` 增加早期 V1 固件检测与明确中文提示，待用户用达妙上位机升级至 V2 固件后复测。

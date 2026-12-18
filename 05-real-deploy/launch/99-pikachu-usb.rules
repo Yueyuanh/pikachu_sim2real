@@ -13,11 +13,11 @@
 SUBSYSTEM=="usb", ATTR{idVendor}=="34b7", ATTR{idProduct}=="6632", MODE="0666"
 SUBSYSTEM=="usb", ATTR{idVendor}=="34b7", ATTR{idProduct}=="6877", MODE="0666"
 
-# 1. 达妙双路 USB2CANFD_D #1：下半身 can_lower（按序列号固定，换口不漂移）
-SUBSYSTEM=="usb", ATTR{idVendor}=="34b7", ATTR{idProduct}=="6632", ATTR{serial}=="987313FA003F94271B301410CE4E9CE7", SYMLINK+="dmcan_lower", MODE="0666"
+# 1. 达妙双路 USB2CANFD_D #1：下半身 can_lower（Leg：ch0=左腿5颗, ch1=右腿5颗，按序列号固定）
+SUBSYSTEM=="usb", ATTR{idVendor}=="34b7", ATTR{idProduct}=="6632", ATTR{serial}=="B0CA927B448C54187977A7A4D8AA1E98", SYMLINK+="dmcan_lower", MODE="0666"
 
-# 2. 达妙双路 USB2CANFD_D #2：上半身 can_upper（按序列号固定，换口不漂移）
-SUBSYSTEM=="usb", ATTR{idVendor}=="34b7", ATTR{idProduct}=="6632", ATTR{serial}=="B0CA927B448C54187977A7A4D8AA1E98", SYMLINK+="dmcan_upper", MODE="0666"
+# 2. 达妙双路 USB2CANFD_D #2：上半身 can_upper（Arm+Head：ch0=左臂4颗, ch1=右臂4颗+头2颗，按序列号固定）
+SUBSYSTEM=="usb", ATTR{idVendor}=="34b7", ATTR{idProduct}=="6632", ATTR{serial}=="987313FA003F94271B301410CE4E9CE7", SYMLINK+="dmcan_upper", MODE="0666"
 
 # 3. 德晟 DSPower 总线舵机 USB-TTL：3 颗舵机 (ds_ttl, 115200)
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", KERNELS=="1-2.1.2", SYMLINK+="ds_ttl", MODE="0666"

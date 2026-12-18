@@ -185,7 +185,10 @@ def _make_entry(j: dict, buses: dict, channel_override: int | None) -> MotorEntr
     mtype = getattr(DM_Motor_Type, actuator)
     bus_name = j["bus"]
     bus_cfg = buses.get(bus_name, {})
-    default_ch = int(bus_cfg.get("channel", 0 if bus_name == "can_lower" else 1))
+    if "channel" in j:
+        default_ch = int(j["channel"])
+    else:
+        default_ch = int(bus_cfg.get("channel", 0 if bus_name == "can_lower" else 1))
     ch = default_ch if channel_override is None else channel_override
     is_3507 = mtype == DM_Motor_Type.DM3507
     return MotorEntry(
