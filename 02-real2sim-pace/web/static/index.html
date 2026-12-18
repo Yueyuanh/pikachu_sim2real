@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pikachu V038 · Real2Sim PACE 可视化辨识平台</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body data-mode="twin_remote">
+  <!-- ============ TOP BAR ============ -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-dot"></div>
+      <div>
+        <div class="brand-title">Real2Sim PACE 辨识工作台</div>
+        <div class="brand-sub">Pikachu V038 · 先孪生跑通，再切实机</div>
+      </div>
+    </div>
+
+    <div class="mode-switch" role="tablist" aria-label="运行模式">
+      <button id="btn-mode-twin" class="mode-btn active" onclick="switchMode('twin_remote')">
+        <span class="mode-ico">◆</span> 数字孪生
+      </button>
+      <button id="btn-mode-hw" class="mode-btn" onclick="switchMode('hardware')">
+        <span class="mode-ico">◈</span> 实机硬件
+      </button>
+    </div>
+
+    <div class="top-actions">
+      <span id="conn-badge" class="badge badge-muted"><span class="dot"></span><span id="conn-badge-text">检测中…</span></span>
+      <a id="link-viser" class="btn btn-ghost btn-sm" href="http://127.0.0.1:8082" target="_blank" rel="noopener" title="打开数字孪生 3D 视图">3D 视图 ↗</a>
+      <button id="btn-toggle-guide" class="btn btn-ghost btn-sm" onclick="toggleGuide()" title="显示/隐藏本步操作说明">说明</button>
+      <button class="btn btn-estop" onclick="triggerEstop()" title="立即中止所有任务并连发 3×0xFD 失能">■ 急停</button>
+    </div>
+  </header>
+
+  <!-- ============ JOB BAR ============ -->
+  <div id="job-bar-wrap" class="jobbar idle">
+    <div class="jobbar-inner">
+      <span id="job-state-ico" class="job-ico">●</span>
+      <span id="job-title" class="job-title">就绪</span>
+      <span id="job-msg" class="job-msg">按左侧步骤 1 → 6 依次操作。</span>
+      <span id="job-pct" class="job-pct"></span>
+      <button id="btn-job-goto" class="btn btn-xs btn-ghost hidden" onclick="gotoJobStep()">查看</button>
+      <button id="btn-job-stop" class="btn btn-xs btn-danger-soft hidden" onclick="triggerEstop()">中止</button>
+    </div>
+    <div class="progress-track"><div id="job-progress" class="progress-bar"></div></div>
+  </div>
+
+  <div id="hw-mode-ribbon" class="hw-ribbon hidden">实机硬件模式：所有采集都会真实驱动电机，请确保现场安全、急停在手边。</div>
+
+  <div class="layout">
+    <!-- ============ LEFT STEPPER ============ -->
+    <aside class="stepper">
+      <ol id="stepper-list" class="stepper-list">
+        <li data-step="1" onclick="gotoStep(1)"><span class="st-num">1</span><div><div class="st-title">连接与标定</div><div class="st-note" id="st-note-1">—</div></div></li>
+        <li data-step="2" onclick="gotoStep(2)"><span class="st-num">2</span><div><div class="st-title">方案与预检</div><div class="st-note" id="st-note-2">—</div></div></li>
+        <li data-step="3" onclick="gotoStep(3)"><span class="st-num">3</span><div><div class="st-title">采集数据</div><div class="st-note" id="st-note-3">—</div></div></li>
+        <li data-step="4" onclick="gotoStep(4)"><span class="st-num">4</span><div><div class="st-title">PACE 拟合</div><div class="st-note" id="st-note-4">—</div></div></li>
+        <li data-step="5" onclick="gotoStep(5)"><span class="st-num">5</span><div><div class="st-title">独立验证</div><div class="st-note" id="st-note-5">—</div></div></li>
+        <li data-step="6" onclick="gotoStep(6)"><span class="st-num">6</span><div><div class="st-title">导出回灌</div><div class="st-note" id="st-note-6">—</div></div></li>
+      </ol>
+
+      <div class="session-card">
+        <div class="session-title">当前工作上下文</div>
+        <dl class="session-dl">
+          <dt>模式</dt><dd id="ctx-mode">—</dd>
+          <dt>采集对象</dt><dd id="ctx-target">—</dd>
+          <dt>训练集</dt><dd id="ctx-train">—</dd>
+          <dt>验证集</dt><dd id="ctx-val">—</dd>
+          <dt>拟合结果</dt><dd id="ctx-fit">—</dd>
+        </dl>
+      </div>
+    </aside>
+
+    <!-- ============ MAIN PANELS ============ -->
+    <main class="panels">
+
+      <!-- STEP 1 -->
+      <section class="panel" data-panel="1">
+        <div class="panel-head">
+          <div>
+            <div class="panel-kicker">步骤 1 / 6</div>
+            <h2>连接通道与标定核对</h2>
+            <p class="hint twin-only">通过 PACE 接口桥直连数字孪生（与实机完全一致的 MIT 电机协议），3D 画面实时联动。</p>
+            <p class="hint hw-only">只读枚举双路 USB2CANFD_D（不使能电机），并核对 18 颗四肢电机的方向 / 零点标定。</p>
+          </div>
+          <button class="btn btn-primary" data-busy-lock onclick="checkConnection(this)">重新检测连接</button>
+        </div>
+
+        <div class="grid-2">
+          <div class="subcard">
+            <h3>连接状态</h3>
+            <div id="conn-detail" class="status-box">等待检测…</div>
+            <div class="form-row mt-10">
+              <label for="input-twin-target">孪生端口 / 地址</label>
+              <input id="input-twin-target" type="text" value="8082" class="w-120" />
+              <button class="btn btn-secondary btn-sm" data-busy-lock onclick="applyTwinTarget(this)">应用</button>
+            </div>
+          </div>
+
+          <div class="subcard twin-only" id="sim-truth-box">
+            <h3>仿真真值注入 <span class="tag">仅孪生</span></h3>
+            <p class="hint-sm">给孪生注入已知的摩擦 / 阻尼 / 零偏 / 延迟，跑完 3–5 步即可检验 PACE 能否找回真值。</p>
+            <div class="preset-cards" id="preset-cards">
+              <button class="preset-card" data-preset="nominal" onclick="applySimPreset('nominal')"><b>名义轻摩擦</b><small>0 延迟 · 低阻尼</small></button>
+              <button class="preset-card" data-preset="realistic_real" onclick="applySimPreset('realistic_real')"><b>贴近实机</b><small>推荐 · 10 ms 延迟</small></button>
+              <button class="preset-card" data-preset="heavy_challenge" onclick="applySimPreset('heavy_challenge')"><b>高摩擦挑战</b><small>20 ms 延迟 · 1.5° 零偏</small></button>
+            </div>
+            <details class="adv mt-10">
+              <summary>自定义真值</summary>
+              <div class="grid-3 mt-8">
+                <label class="field">惯量倍率<input id="sim-arm" type="number" step="0.05" value="1.35" /></label>
+                <label class="field">粘性阻尼 (Nms/rad)<input id="sim-damp" type="number" step="0.02" value="0.28" /></label>
+                <label class="field">库仑摩擦 (Nm)<input id="sim-fric" type="number" step="0.02" value="0.16" /></label>
+                <label class="field">零偏 (rad)<input id="sim-bias" type="number" step="0.002" value="0.012" /></label>
+                <label class="field">延迟 (帧 × 5 ms)<input id="sim-delay" type="number" step="1" min="0" max="10" value="2" /></label>
+                <div class="field-btn"><button class="btn btn-secondary btn-sm" onclick="pushCustomSimParams()">应用自定义</button></div>
+              </div>
+            </details>
+            <div id="sim-current" class="kv-line mt-8"></div>
+          </div>
+
+          <div class="subcard hw-only">
+            <h3>实机前置条件</h3>
+            <ul class="req-list" id="hw-req-list"></ul>
+          </div>
+        </div>
+
+        <div class="subcard mt-14">
+          <div class="subcard-head">
+            <h3>四肢 18 颗达妙电机 · 标定与增益总览 <span class="muted">(头部暂排除)</span></h3>
+            <div class="row-gap">
+              <label class="check-inline small"><input id="cb-cal-only-issues" type="checkbox" onchange="renderCalibrationTable(gState?.calibration, true)" /> 只看待处理</label>
+              <button class="btn btn-xs btn-secondary" onclick="syncCalibration(false)">同步孪生方向/零点</button>
+              <button class="btn btn-xs btn-ghost" onclick="syncCalibration(true)">同步并标记零点已验</button>
+            </div>
+          </div>
+          <div id="cal-summary" class="status-box mb-8">正在读取标定配置…</div>
+          <div class="table-wrap max-h-300">
+            <table id="cal-table">
+              <thead><tr><th>关节</th><th>ID</th><th>型号</th><th>方向</th><th>零偏</th><th>实机 Kp / Kd</th><th>扫频幅值</th><th>零点</th><th>映射</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel-foot">
+          <span></span>
+          <button class="btn btn-primary" onclick="gotoStep(2)">下一步：方案与预检 →</button>
+        </div>
+      </section>
+
+      <!-- STEP 2 -->
+      <section class="panel" data-panel="2">
+        <div class="panel-head">
+          <div>
+            <div class="panel-kicker">步骤 2 / 6</div>
+            <h2>采集方案配置与安全预检</h2>
+            <p class="hint">按渐进安全流程选择 单关节 (L2) → 单肢体 (L3) → 半身 (L4)。预检会在发指令前扫描整段轨迹的真实 STL 表面净空。</p>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="subcard">
+            <h3>① 测试分级</h3>
+            <div id="stage-cards" class="stage-cards"></div>
+
+            <label class="field mt-12">② 测试对象
+              <select id="sel-target" onchange="onPlanChanged()"></select>
+            </label>
+            <div id="target-joints" class="chip-row mt-8"></div>
+
+            <label class="field mt-12">③ Chirp 扫频时长 <span class="muted" id="duration-hint">(正式建议 12~20 s)</span>
+              <div class="range-row">
+                <input id="in-duration-range" type="range" min="2" max="20" step="0.5" value="12" oninput="syncDuration(this.value)" />
+                <input id="in-duration" type="number" step="0.5" min="2" max="20" value="12.0" class="w-90" oninput="syncDuration(this.value, true)" />
+                <span class="unit">s</span>
+              </div>
+            </label>
+
+            <details class="adv mt-10">
+              <summary>高级参数（默认随分级自动设定，一般无需修改）</summary>
+              <div class="grid-3 mt-8">
+                <label class="field">最高扫频 (Hz)<input id="in-max-freq" type="number" step="0.1" min="0.5" max="2.5" value="2.0" oninput="onPlanChanged()" /></label>
+                <label class="field">幅值缩放<input id="in-amp-scale" type="number" step="0.05" min="0.2" max="1.0" value="0.70" oninput="onPlanChanged()" /></label>
+                <label class="field">增益缩放 Kp<input id="in-kp-scale" type="number" step="0.05" min="0.3" max="1.0" value="0.85" oninput="onPlanChanged()" /></label>
+              </div>
+              <p class="hint-sm mt-8">注：服务端会将幅值 / 频率钳位到所选分级上限；跨增益验证集会自动在此基础上降 Kp 0.72×、幅值 0.72×、频率 0.75×。</p>
+            </details>
+
+            <label class="check-inline mt-12 twin-only" id="wrap-realtime">
+              <input id="cb-realtime" type="checkbox" checked />
+              <span>按真实 200 Hz 节拍运行（可在 3D 视图实时观看；取消则极速采集）</span>
+            </label>
+          </div>
+
+          <div class="col-stack">
+            <div class="subcard">
+              <div class="subcard-head">
+                <h3>STL 几何防干涉预检</h3>
+                <button id="btn-preflight" class="btn btn-primary btn-sm" data-busy-lock onclick="runPreflight(this)">运行预检</button>
+              </div>
+              <div id="preflight-box" class="status-box">尚未对当前方案运行预检。</div>
+              <p class="hint-sm mt-8">要求最小净空 ≥ 5.0 mm。修改分级 / 对象 / 参数后需重新预检。</p>
+            </div>
+
+            <div class="subcard" id="safety-card">
+              <div class="subcard-head">
+                <h3>现场安全检查记录 <span class="tag tag-hw">实机必填</span></h3>
+              </div>
+              <p class="hint-sm twin-only">孪生模式不强制，可在切换实机前提前填写。</p>
+              <p class="hint-sm hw-only">请逐项现场核实后勾选，签发后 24 小时有效。</p>
+              <div id="safety-checklist" class="checklist"></div>
+              <div class="form-row mt-10">
+                <label for="in-operator">操作人</label>
+                <input id="in-operator" type="text" placeholder="例如：Finnox" class="w-160" />
+                <button id="btn-sign-safety" class="btn btn-secondary btn-sm" onclick="saveSafetyRecord()">签发记录</button>
+                <span id="safety-count" class="muted small"></span>
+              </div>
+              <div id="safety-status" class="status-box mt-8">加载中…</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-foot">
+          <button class="btn btn-ghost" onclick="gotoStep(1)">← 上一步</button>
+          <button class="btn btn-primary" onclick="gotoStep(3)">下一步：采集数据 →</button>
+        </div>
+      </section>
+
+      <!-- STEP 3 -->
+      <section class="panel" data-panel="3">
+        <div class="panel-head">
+          <div>
+            <div class="panel-kicker">步骤 3 / 6</div>
+            <h2>采集训练集 + 跨增益验证集</h2>
+            <p class="hint">动作顺序：预写当前角 → 1.5 s 柔和接入 → 慢进中性位 → 保持 → Chirp 扫频 → 慢回中性 → 阻尼刹车 → 三次失能。同一分组需各采 1 轮训练集与验证集。</p>
+          </div>
+        </div>
+
+        <div class="collect-top">
+          <div class="subcard">
+            <h3>采集前检查</h3>
+            <ul id="collect-readiness" class="req-list"></ul>
+            <div id="collect-plan" class="kv-line mt-8"></div>
+          </div>
+
+          <div class="subcard">
+            <h3>本分组采集进度</h3>
+            <div class="pair-status" id="pair-status"></div>
+
+            <div id="hw-final-confirm-bar" class="warn-bar hw-only mt-10">
+              <label class="check-inline">
+                <input id="cb-hw-enable-confirm" type="checkbox" onchange="renderCollectPanel(gState); refreshButtons()" />
+                <span><strong>最终使能确认：</strong>躯干已牢固离地固定、非测试关节已固定在中性角、急停在手边，允许本次向实体电机下发使能。<em>（每次采集后自动复位）</em></span>
+              </label>
+              <label class="check-inline mt-8">
+                <input id="cb-hw-allow-zero-timeout" type="checkbox" />
+                <span><strong>出厂 TIMEOUT=0 放行确认（可选）：</strong>已知达妙电机出厂看门狗为 0，现场已由实体急停开关保障断电，允许跳过 TIMEOUT 拦截（PMAX / VMAX / TMAX 仍强制核对）。</span>
+              </label>
+            </div>
+
+            <div class="action-bar mt-12">
+              <button id="btn-collect-train" class="btn btn-primary btn-lg" data-busy-lock onclick="startCollection('train')">采集训练集</button>
+              <button id="btn-collect-val" class="btn btn-teal btn-lg" data-busy-lock onclick="startCollection('cross_gain_val')">采集验证集 <small>(降 Kp 0.72×)</small></button>
+            </div>
+            <button id="btn-collect-both" class="btn btn-outline mt-8 twin-only w-full" data-busy-lock onclick="runTwinCollectPair()">◆ 孪生连续采集：训练集 → 验证集（自动衔接）</button>
+            <div id="collect-live-status" class="status-box hidden mt-10"></div>
+          </div>
+        </div>
+
+        <div class="grid-2 mt-14">
+          <div class="subcard">
+            <div class="subcard-head">
+              <h3 id="trace-title">跟踪波形 <span class="muted">(虚线 = 指令，实线 = 反馈)</span></h3>
+              <select id="sel-trace-joint" onchange="redrawTraceChart()" class="w-180"></select>
+            </div>
+            <div class="chart-box"><canvas id="chart-trace"></canvas></div>
+          </div>
+
+          <div class="subcard">
+            <div class="subcard-head">
+              <h3>已录制数据集</h3>
+              <div class="row-gap">
+                <div class="seg-mini" id="ds-filter">
+                  <button data-f="group" class="active" onclick="setDatasetFilter('group')">当前分组</button>
+                  <button data-f="all" onclick="setDatasetFilter('all')">全部</button>
+                </div>
+                <button class="btn btn-xs btn-danger-soft" data-busy-lock onclick="deleteFailedDatasets()" title="一键清理所有 QC FAIL 的录包">清理 FAIL</button>
+              </div>
+            </div>
+            <div class="table-wrap max-h-320">
+              <table id="datasets-table">
+                <thead><tr><th>时间</th><th>分组</th><th>类型</th><th>来源</th><th>QC</th><th class="ta-r">操作</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-foot">
+          <button class="btn btn-ghost" onclick="gotoStep(2)">← 上一步</button>
+          <button class="btn btn-primary" onclick="gotoStep(4)">下一步：PACE 拟合 →</button>
+        </div>
+      </section>
+
+      <!-- STEP 4 -->
+      <section class="panel" data-panel="4">
+        <div class="panel-head">
+          <div>
+            <div class="panel-kicker">步骤 4 / 6</div>
+            <h2>PACE 参数辨识拟合 (CMA-ES)</h2>
+            <p class="hint">在 MuJoCo 中反复回放录下的指令，搜索每颗关节的转子惯量、粘性阻尼、库仑摩擦、零偏与系统延迟，使仿真曲线贴合实测。</p>
+          </div>
+        </div>
+
+        <div class="subcard">
+          <div class="grid-fit">
+            <label class="field">训练集录包 <span class="muted">(仅 QC PASS，已隐藏 _val 验证集)</span>
+              <select id="sel-fit-dataset" onchange="onFitDatasetChanged()"></select>
+            </label>
+            <div class="field">拟合强度
+              <div class="seg-mini" id="fit-presets">
+                <button data-p="quick" onclick="applyFitPreset('quick')">快速试跑</button>
+                <button data-p="standard" onclick="applyFitPreset('standard')">标准</button>
+                <button data-p="fine" onclick="applyFitPreset('fine')">实机精细</button>
+              </div>
+            </div>
+          </div>
+          <div class="grid-4 mt-10">
+            <label class="field">种群数<input id="in-fit-pop" type="number" min="4" max="64" step="2" value="16" oninput="markFitPreset()" /></label>
+            <label class="field">迭代轮数<input id="in-fit-iters" type="number" min="5" max="200" step="5" value="25" oninput="markFitPreset()" /></label>
+            <label class="field">最大延迟搜索 (帧 × 5 ms)<input id="in-fit-delay" type="number" min="0" max="20" step="1" value="6" /></label>
+            <div class="field">预计评估次数<div id="fit-cost" class="kv-strong">—</div></div>
+          </div>
+          <div class="row-between mt-12">
+            <label class="check-inline"><input id="cb-auto-validate" type="checkbox" checked /> <span>拟合完成后自动用同分组 <code>_val</code> 验证集执行独立验证</span></label>
+            <button id="btn-start-fit" class="btn btn-primary btn-lg" data-busy-lock onclick="startFit()">开始拟合</button>
+          </div>
+        </div>
+
+        <div class="grid-2 mt-14">
+          <div class="subcard">
+            <h3>收敛曲线 <span class="muted">(最优平均 RMSE ° / 迭代)</span></h3>
+            <div class="chart-box short"><canvas id="chart-conv"></canvas></div>
+          </div>
+          <div class="subcard">
+            <div class="subcard-head">
+              <h3>辨识参数</h3>
+              <select id="sel-fit-view" onchange="previewFitPath(this.value, false)" class="w-220"></select>
+            </div>
+            <div id="fit-summary" class="status-box mb-8">尚无拟合结果。</div>
+            <div class="table-wrap max-h-240">
+              <table id="params-table">
+                <thead><tr><th>关节</th><th>惯量 (kg·m²)</th><th>阻尼</th><th>摩擦 (Nm)</th><th>零偏</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-foot">
+          <button class="btn btn-ghost" onclick="gotoStep(3)">← 上一步</button>
+          <button class="btn btn-primary" onclick="gotoStep(5)">下一步：独立验证 →</button>
+        </div>
+      </section>
+
+      <!-- STEP 5 -->
+      <section class="panel" data-panel="5">
+        <div class="panel-head">
+          <div>
+            <div class="panel-kicker">步骤 5 / 6</div>
+            <h2>独立跨增益验证与验收门禁</h2>
+            <p class="hint">用另一轮不同增益的录包检验辨识参数是否真正泛化。全部关节验证 RMSE ≤ 0.035 rad（≈ 2.0°）且确为跨增益，才允许导出。</p>
+          </div>
+        </div>
+
+        <div class="subcard">
+          <div class="grid-val">
+            <label class="field">拟合结果<select id="sel-val-run" onchange="onValRunChanged()"></select></label>
+            <label class="field">独立验证集录包<select id="sel-val-dataset" onchange="checkValPairing()"></select></label>
+            <div class="field-btn"><button id="btn-validate" class="btn btn-primary btn-lg" data-busy-lock onclick="runValidation(this)">执行验证</button></div>
+          </div>
+          <div id="val-pair-hint" class="hint-sm mt-8"></div>
+        </div>
+
+        <div id="val-verdict" class="verdict hidden mt-14"></div>
+
+        <div class="grid-2 mt-14">
+          <div class="subcard">
+            <div class="subcard-head">
+              <h3>验证曲线 <span class="muted">(实线 = 实测，虚线 = PACE 预测)</span></h3>
+              <select id="sel-val-joint" onchange="redrawValChart()" class="w-180"></select>
+            </div>
+            <div class="chart-box"><canvas id="chart-val"></canvas></div>
+          </div>
+          <div class="subcard">
+            <div class="subcard-head">
+              <h3>误差相图 <span class="muted">(Δq vs Δq̇ · 名义 → PACE)</span></h3>
+              <span id="phase-improvement" class="badge badge-muted">待载入</span>
+            </div>
+            <div class="chart-box"><canvas id="chart-phase"></canvas></div>
+            <div class="hint-sm mt-8">越聚拢在原点 (0, 0) 越好：左右偏 = 零偏，展开成大圆环 = 延迟/阻尼未对上，零速裂瓣 = 静摩擦未建准。</div>
+          </div>
+        </div>
+
+        <div class="subcard mt-14">
+          <h3>逐关节门禁</h3>
+          <div class="table-wrap max-h-300">
+            <table id="val-table">
+              <thead><tr><th>关节</th><th>RMSE</th><th class="w-40p">相对门限 2.0°</th><th>结果</th></tr></thead>
+              <tbody><tr><td colspan="4" class="empty">尚未执行独立验证</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel-foot">
+          <button class="btn btn-ghost" onclick="gotoStep(4)">← 上一步</button>
+          <button class="btn btn-primary" onclick="gotoStep(6)">下一步：导出回灌 →</button>
+        </div>
+      </section>
+
+      <!-- STEP 6 -->
+      <section class="panel" data-panel="6">
+        <div class="panel-head">
+          <div>
+            <div class="panel-kicker">步骤 6 / 6</div>
+            <h2>合并导出与参数回灌</h2>
+            <p class="hint">勾选各分组验收通过的拟合结果合并导出。仿真结果只能写入演练目录（SIMULATED 标记），绝不覆盖实机真源 <code>configs/actuators/identified_pace.yaml</code>。</p>
+          </div>
+        </div>
+
+        <div class="subcard">
+          <div class="subcard-head">
+            <h3>拟合结果</h3>
+            <div class="row-gap">
+              <label class="check-inline small"><input id="cb-fits-only-passed" type="checkbox" checked onchange="renderFitRunsTable(gState?.fit_runs || [], true)" /> 只看验收通过</label>
+              <button class="btn btn-xs btn-ghost" onclick="selectLatestPerGroup()">每组自动选最新通过</button>
+            </div>
+          </div>
+          <div class="table-wrap max-h-320">
+            <table id="fits-table">
+              <thead><tr><th class="w-36"></th><th>时间</th><th>分组</th><th>来源</th><th>训练 RMSE</th><th>延迟</th><th>独立验收</th><th class="ta-r">操作</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div id="export-coverage" class="coverage mt-10"></div>
+        </div>
+
+        <div class="action-bar mt-14">
+          <button id="btn-export-demo" class="btn btn-secondary btn-lg" onclick="exportSelected('demo')">导出至演练目录 <small>(SIMULATED)</small></button>
+          <button id="btn-export-official" class="btn btn-success btn-lg" onclick="exportSelected('official')">正式回灌实机真源</button>
+          <span id="export-official-hint" class="hint-sm"></span>
+        </div>
+        <div id="export-box" class="status-box mt-10">勾选上方验收通过的拟合结果后点击导出。</div>
+
+        <div class="subcard mt-14">
+          <div class="subcard-head">
+            <h3>合并参数总览 <span class="muted">(18 颗四肢达妙电机)</span></h3>
+            <div class="seg-mini" id="export-view-tabs">
+              <button data-v="preview" class="active" onclick="setExportViewTab('preview')">本次勾选合并预览</button>
+              <button data-v="official" onclick="setExportViewTab('official')">当前实机真源 YAML</button>
+            </div>
+          </div>
+          <div id="merged-meta" class="status-box mb-8">勾选上方拟合结果即可实时预览合并后的 18 关节参数。</div>
+          <div class="table-wrap max-h-320">
+            <table id="merged-params-table">
+              <thead><tr><th>关节</th><th>状态 / 来源</th><th>惯量 (kg·m²)</th><th>粘性阻尼</th><th>库仑摩擦 (Nm)</th><th>零偏 (°)</th><th>延迟</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel-foot">
+          <button class="btn btn-ghost" onclick="gotoStep(5)">← 上一步</button>
+          <span></span>
+        </div>
+      </section>
+    </main>
+
+    <!-- ============ RIGHT CONTEXT GUIDE ============ -->
+    <aside id="guide" class="guide">
+      <div class="guide-head">
+        <div>
+          <div class="guide-title" id="guide-title">操作说明</div>
+          <div class="guide-sub">干什么 · 点哪里 · 怎么看正常</div>
+        </div>
+        <button class="btn btn-xs btn-ghost" onclick="toggleGuide()">✕</button>
+      </div>
+      <div class="guide-body" id="guide-body"></div>
+      <div class="guide-foot">
+        <strong>总思路：</strong>先在「数字孪生」模式把 1→6 完整跑通并看懂曲线，再切「实机硬件」按同样步骤做真机辨识。急停随时可用。
+      </div>
+    </aside>
+  </div>
+
+  <!-- ============ LOG DOCK ============ -->
+  <div id="log-dock" class="log-dock">
+    <div class="log-dock-head" onclick="toggleLogDock()">
+      <span class="log-dock-title">运行日志</span>
+      <span id="log-last" class="log-last"></span>
+      <span id="log-toggle-ico" class="log-toggle">▲</span>
+    </div>
+    <div id="log-box" class="log-box"></div>
+  </div>
+
+  <div id="toasts" class="toasts"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
