@@ -13,6 +13,10 @@
 > - **上游训练仓**（`pikachu_playground/mjlab_pikachu`）：已完成初版全身 RL 策略训练与同仿真环境 Sim2Sim；后续接收本仓回灌的 PACE 校准物理参数进行重训，并向本仓交付 `policy.onnx`、`policy_meta.yaml` 与 MJCF 快照。
 > - **本仓**（`pikachu_sim2real`）：专注真实硬件驱动（双路普通达妙 USB2CAN + 德晟 DSPower 舵机 + HiPNUC HI13 IMU）、物理辨识对齐、脱离训练框架的独立 ONNX 闭环验收与真机安全部署；首版采用 **Python（串口 USB2CAN 驱动 + `onnxruntime`）** 快速跑通，架构上保留后续升级 USB2CANFD / C++ 的清晰边界。
 
+当前 PACE 操作入口：[`digital_twin/pace.py`](digital_twin/pace.py)，默认纯仿真；[先孪生、再现场采集的完整流程](02-real2sim-pace/docs/TWIN_FIRST_WORKFLOW.md)。
+
+![孪生优先的 PACE 流程](docs/images/05_twin_first_pace.png)
+
 ---
 
 ## 一、全链路部署架构总览

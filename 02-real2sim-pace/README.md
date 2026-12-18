@@ -1,70 +1,25 @@
-# Stage 02 · `02-real2sim-pace`（Pikachu V038 悬空安全激励与 Real2Sim PACE 闭环）
+# Stage 02 · PACE Real2Sim
 
-> 📖 **现场操作必读**：完整的摆放要求、23 关节限位总表、方向与机械硬限位偏置零点标定教程、6 级渐进安全测试 SOP 及全部 6 张高清示意图，请直接打开 [**`docs/OPERATION_MANUAL.md`**](docs/OPERATION_MANUAL.md)！
+本目录已接入 `reference/pace-sim2real-mjlab` 的 PACE 搜索与回放流程，新增与实机同接口的 MuJoCo 数字孪生后端。默认使用数字孪生，仿真冒烟只检查采集和轨迹，不执行拟合；头部和舵机暂不参与采集。
 
-![Pikachu V038 Real2Sim PACE 端到端架构](docs/images/06_pace_real2sim_architecture.png)
-
-## 目录结构
-
-```text
-02-real2sim-pace/
-├── README.md                                 # 本总览与命令速查
-├── docs/
-│   ├── OPERATION_MANUAL.md                   # 详细现场安全操作手册（含 6 张高清示意图）
-│   └── images/                               # 01~06 号 3D 渲染与工程原理图
-├── configs/
-│   ├── pace_v038.yaml                        # V038 23 关节 STL 安全限位、扫频框、增益与 L0~L5 分级配置
-│   └── joint_calibration.yaml                # 23 关节方向(direction)与机械限位偏置零点档案（标定门禁）
-├── common/
-│   ├── config.py                             # 4 份 SSOT YAML 联合加载与交叉校验
-│   ├── kinematics_map.py                     # Motor <-> Robot URDF 双向换算、双/单限位偏置解算、开机自检
-│   ├── safety_guard.py                       # 200 Hz 实时 8 重安全护栏 & 达妙故障码精准解码
-│   ├── trajectory.py                         # 五段式无冲击余弦缓启停 + V038 无干涉 Chirp 生成器
-│   └── hardware_io.py                        # 双路 USB2CANFD_D 驱动封装 + 离线二阶物理 MockOfflineRig
-├── calibration/
-│   ├── verify_calibration.py                 # L1 上电无力矩只读巡检 & 零点健康检查（绝不使能）
-│   └── calibrate_zero_and_dir.py             # L1 交互式安全方向 + 机械硬限位偏置零点标定工具
-├── excitation/
-│   ├── run_excitation.py                     # L0/L2/L3/L4/L5 分级安全悬空扫频采集主程序
-│   └── resample_to_pace.py                   # 原始录包 -> 严格 200 Hz 均匀网格 PACE chirp_data.pt 转换与质检
-├── pace_fit/
-│   └── run_pace_fit.py                       # 桥接 mjlab_pikachu GPU CMA-ES 拟合（兼容 pace-sim2real-mjlab）
-├── evaluation/
-│   └── evaluate_run.py                       # 拟合残差 RMSE、延迟与参数贴界验收门禁
-├── export_to_mjlab/
-│   └── export_identified.py                  # 回写 configs/actuators/identified_pace.yaml 与 mjlab JSON
-├── datasets/
-│   └── index.yaml                            # 采集数据集索引表（原始录包在本地 runs/ 中 .gitignore）
-├── scripts/
-│   └── generate_pace_diagrams.py             # 一键重绘 docs/images/ 下全部 6 张高清示意图
-└── tests/
-    └── test_pace_pipeline.py                 # 全链路离线自动化单元测试
-```
-
-## 快速命令速查（严格按 L0 → L5 顺序执行）
+**从[孪生优先操作流程](docs/TWIN_FIRST_WORKFLOW.md)开始**：环境、仿真验收、现场固定/标定/停机条件、分级采集、拟合、跨增益验证与导出步骤均在其中。
 
 ```bash
-# 0) L0 纯离线验证（零硬件，跑通单元测试与模拟采集）
-python3 -m unittest discover -s 02-real2sim-pace/tests -v
-python3 02-real2sim-pace/excitation/run_excitation.py --stage L0_offline --group legs_10 --mock-sim --duration 4.0
-
-# 1) L1 上电无力矩只读巡检 + 方向与限位偏置零点标定
-python3 02-real2sim-pace/calibration/verify_calibration.py --group leg_l
-python3 02-real2sim-pace/calibration/calibrate_zero_and_dir.py --joints left_knee --jog-verify
-python3 02-real2sim-pace/calibration/calibrate_zero_and_dir.py --group leg_l --sync-topology
-
-# 2) L2 单关节 40% 幅值首动（严禁一上来就多关节！）
-python3 02-real2sim-pace/excitation/run_excitation.py --stage L2_single --joints left_ankle_pitch --duration 4.0
-
-# 3) L3 单肢体 70% 幅值分组扫频
-python3 02-real2sim-pace/excitation/run_excitation.py --stage L3_limb --group leg_l --duration 5.0
-
-# 4) L4 半身正式 100% Chirp Box 采集（推荐主力辨识粒度）
-python3 02-real2sim-pace/excitation/run_excitation.py --stage L4_half --group legs_10 --duration 6.0
-
-# 5) GPU CMA-ES 拟合 + 验收评估 + 回灌导出
-python3 02-real2sim-pace/pace_fit/run_pace_fit.py \
-  --data 02-real2sim-pace/datasets/runs/<run_dir> --num-envs 256 --max-iterations 150 --delay-mode command
-python3 02-real2sim-pace/evaluation/evaluate_run.py --run-dir 02-real2sim-pace/pace_fit/runs/<fit_run>
-python3 02-real2sim-pace/export_to_mjlab/export_identified.py --run-dirs 02-real2sim-pace/pace_fit/runs/<fit_run>
+python3 digital_twin/pace.py smoke --geometry
+python3 digital_twin/pace.py collect --backend twin --stage L2_single --joints left_knee --duration 5
+python3 digital_twin/pace.py fit --data <采集目录> --max-iterations 120
 ```
+
+核心目录：
+
+- `common/`：SSOT、坐标换算、轨迹、控制契约、硬件接口、现场门禁与保护。
+- `calibration/`：方向/零点标定、只读巡检、已验证标定同步。
+- `excitation/`：仿真/实机共用采集、重采样与离线验收。
+- `pace_fit/`：本地 MuJoCo CPU CMA-ES 与独立数据验证。
+- `evaluation/`、`export_to_mjlab/`：跨增益验收和来源受限的导出。
+- `third_party/pace/`：参考迁移说明、原始 NOTICE 与 Apache 许可。
+- `tests/`：接口、故障退出、数据完整性与既有流水线定向测试。
+
+当前数据格式为 v2：冻结 Kp/Kd、零速度目标约定、关节顺序、工装条件和模型快照。旧调参 CSV 用于响应分析；正式辨识使用新入口录制的 Chirp 数据。仿真与实机数据分开标记，演练产物不会覆盖实机参数。
+
+[早期图文手册](docs/OPERATION_MANUAL.md)保留机械结构与标定原理说明；当前命令和验收门禁以新流程为准。参考源记录见[迁移说明](third_party/pace/MIGRATION.md)。

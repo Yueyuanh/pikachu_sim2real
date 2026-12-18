@@ -1036,8 +1036,42 @@ def draw_fig4():
     save_canvas(img, "04_onnx_deploy_and_fsm.png")
 
 
+def draw_fig5():
+    img, draw = new_canvas(1600, 660, "PACE · 先数字孪生，后现场采集", "四肢 18 DM · 头部与舵机暂排除 · 同接口、同控制约定、独立录包验证")
+    cards = [
+        ("1  孪生演练", ["MuJoCo 固定躯干", "采集 / 故障退出 / 曲线", "默认只测动作与采集"], C["blue"]),
+        ("2  现场准备", ["工装支撑及被动关节固定", "方向 / 零点 / MIT 量程", "急停与电机停发看门狗"], C["teal"]),
+        ("3  渐进采集", ["单关节 → 单肢体", "预检后现场输入 ENABLE", "慢速进入 / Chirp / 退出"], C["indigo"]),
+        ("4  数据门禁", ["时间 / 新帧 / 温度 / 故障", "冻结 Kp、Kd、模型和工装", "中止数据保留供排查"], C["amber"]),
+        ("5  PACE 拟合", ["惯量 / 阻尼 / 摩擦", "编码器偏差 / 命令延迟", "保存最佳候选及对应回放"], C["purple"]),
+        ("6  独立验证", ["另一段动作 + 另一组增益", "逐关节 RMSE 与参数检查", "实机来源通过后再回灌"], C["emerald"]),
+    ]
+    for i, (title, lines, color) in enumerate(cards):
+        x = 48 + 254*i
+        rrect(draw, (x, 140, x+234, 338), fill=C["white"], outline=color, width=2, shadow=True)
+        draw.text((s(x+14), s(157)), title, font=font(18, "bold"), fill=color)
+        draw_text_lines(draw, x+14, 207, lines, size=12, fill=C["ink"], line_gap=33)
+        if i < 5:
+            draw.text((s(x+236), s(222)), "→", font=font(17, "bold"), fill=C["muted"])
+    rrect(draw, (48, 378, 1552, 600), fill=C["dark"])
+    lines = [
+        "接口：关节名 → (Kp, Kd, q_des, dq_des, tau_ff)，rad / rad/s / Nm；本轮请求 dq_des = 0、tau_ff = 0",
+        "运行保护：当前角预写 → 1.5s 增益接入 → ≥6s、≤8°/s 进入中性位 → 扫频 → 缓慢退出 → 阻尼与失能",
+        "工装条件：躯干刚性固定，非测试关节固定在中性角；失能后工装持续承重",
+        "数据出口：仿真标记 SIMULATED，禁止覆盖实机参数；正式导出要求实机来源和跨增益独立验收",
+    ]
+    draw_text_lines(draw, 72, 405, lines, size=15, fill="#E2E8F0", line_gap=43)
+    save_canvas(img, "05_twin_first_pace.png")
+
+
 if __name__ == "__main__":
-    draw_fig1()
-    draw_fig2()
-    draw_fig3()
-    draw_fig4()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--figure", choices=("all", "twin-first"), default="all")
+    args = parser.parse_args()
+    if args.figure == "all":
+        draw_fig1()
+        draw_fig2()
+        draw_fig3()
+        draw_fig4()
+    draw_fig5()
