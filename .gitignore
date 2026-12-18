@@ -73,3 +73,6 @@ Thumbs.db
 01-motors/sysid_free/results/
 01-motors/sysid_free/safety.local.yaml
 digital_twin/logs/
+
+02-real2sim-pace/configs/*.local.yaml
+*.local.bak

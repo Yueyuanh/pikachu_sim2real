@@ -1,0 +1,10 @@
+# 复制为 operator_safety.local.yaml，现场检查后逐项填写。禁止替他人签字。
+operator: ""
+checked_at: ""  # ISO 时间，带时区，例如 2026-12-19T12:00:00+08:00；24h 内有效
+torso_rigidly_supported: false
+passive_joints_fixed_at_chirp_centers: false
+physical_estop_tested: false
+motor_watchdog_tested: false
+normal_disable_supported: false
+workspace_and_cables_clear: false
+digital_twin_acceptance_reviewed: false

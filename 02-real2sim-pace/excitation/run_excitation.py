@@ -1,32 +1,18 @@
 #!/usr/bin/env python3
-"""Pikachu V038 分级安全悬空 PACE 扫频激励采集主程序。
+"""V038 staged acquisition shared by MuJoCo twin and physical DM motors.
 
-核心安全设计（绝不跳过低级别直接整机乱动）：
-  - L0_offline : 纯离线物理仿真演练（--mock-sim），不连接实体电机
-  - L2_single  : 单关节小幅温和扫频（40% 幅值, 60% Kp, <=1.5 Hz, 严格限 1 颗活动关节）
-  - L3_limb    : 单肢体温和扫频（70% 幅值, 85% Kp, <=2.0 Hz, <=5 关节）
-  - L4_half    : 半身正式 PACE 采集（legs_10 / arms_head_10, 100% Chirp Box, <=10 关节）
-  - L5_full    : 全机联动正式采集（dm_20, 100% Chirp Box, 实测 0% 碰撞）
+Default: twin backend; no physical device is opened. Hardware mode requires a
+fresh on-site safety record, verified direction/zero, firmware limit/watchdog
+checks, sampled geometry preflight and the operator's ENABLE confirmation.
+Only limb DM motors participate while the head is uninstalled.
 
-全流程自动执行：
-  1. 强制标定门禁检查（verified_direction & verified_zero 必须为 true）
-  2. 上电无力矩只读巡检 + 开机零点合理性校验 + 硬件故障/温度检查
-  3. 平滑余弦过渡到悬空中性态（绝不阶跃跳变！） -> 保持 0.5 s -> 安全 Chirp -> 平滑回中性 -> 纯阻尼刹车 -> 3x 0xFD 失能确认
-  4. 实时 SafetyGuard 逐帧守护 + Ctrl+C/SIGTERM 急停捕获
-  5. 保存完整原始录包 raw_hardware_log.npz + 自动 200 Hz 重采样生成标准 PACE chirp_data.pt
+Examples (repository root):
+  python3 digital_twin/pace.py collect --backend twin --stage L2_single --joints left_knee
+  python3 digital_twin/pace.py collect --backend twin --stage L3_limb --group leg_l
 
-示例：
-  # L0 离线演练双腿 10 关节
-  python3 02-real2sim-pace/excitation/run_excitation.py --stage L0_offline --group legs_10 --mock-sim
-
-  # L2 单关节首动（仅使能左膝 1 颗关节，40% 幅值）
-  python3 02-real2sim-pace/excitation/run_excitation.py --stage L2_single --joints left_knee
-
-  # L3 单肢体左腿 5 关节（70% 幅值）
-  python3 02-real2sim-pace/excitation/run_excitation.py --stage L3_limb --group leg_l
-
-  # L4 下半身 10 关节正式 PACE 采集
-  python3 02-real2sim-pace/excitation/run_excitation.py --stage L4_half --group legs_10 --duration 6.0
+For on-site steps see docs/TWIN_FIRST_WORKFLOW.md. Current commands, feedback,
+controller gains, model snapshot, phase and first stop reason are recorded;
+aborted captures are kept for diagnosis and rejected by fitting tools.
 """
 
 from __future__ import annotations
@@ -40,6 +26,7 @@ from pathlib import Path
 import signal
 import sys
 import time
+import xml.etree.ElementTree as ET
 from typing import Sequence
 
 import numpy as np
@@ -50,6 +37,7 @@ if str(_PACE_DIR) not in sys.path:
     sys.path.insert(0, str(_PACE_DIR))
 
 from common.config import CALIBRATION_PATH, JointRecord, PaceWorkspaceConfig, load_pace_config  # noqa: E402
+from common.experiment_contract import SCHEMA_VERSION, assert_mapping_matches, experiment_joints
 from common.hardware_io import BaseRigInterface, DMCanFDRig, MockOfflineRig  # noqa: E402
 from common.kinematics_map import check_boot_zero_sanity, clamp_robot_position  # noqa: E402
 from common.safety_guard import GuardLimits, SafetyGuard, SafetyTripError, describe_motor_err  # noqa: E402
@@ -99,6 +87,11 @@ def run_excitation_session(
             "请遵守渐进安全流程，勿跨级直接测试过多关节。"
         )
 
+    if not joints or any(not j.is_dm_motor or j.group == "head" for j in joints):
+        raise ValueError("当前仅开放四肢 DM 电机采集；头部和舵机保持排除")
+    if not is_mock:
+        assert_mapping_matches(list(joints))
+
     # 1. Calibration gate check (strict on real hardware)
     if cfg.safety.get("require_verified_calibration", True) and not (is_mock and allow_unverified_mock):
         unverified = [j.name for j in joints if not j.calibration.is_verified]
@@ -107,6 +100,14 @@ def run_excitation_session(
                 f"标定门禁拦截：以下关节尚未完成方向/零点验证，禁止使能！{unverified}\n"
                 f"请先运行: python3 02-real2sim-pace/calibration/calibrate_zero_and_dir.py --joints {' '.join(unverified)}"
             )
+
+    # Freeze the nominal CAD/inertial model used by this capture. Meshes remain
+    # an external asset dependency; fitted actuator values are never injected here.
+    source_xml = Path(cfg.pace_cfg["mjlab"]["repo_path"]) / cfg.pace_cfg["mjlab"]["v038_xml_rel"]
+    model_root = ET.fromstring(source_xml.read_text())
+    compiler = model_root.find("compiler")
+    compiler.set("meshdir", str((source_xml.parent / compiler.get("meshdir", ".")).resolve()))
+    frozen_model_xml = ET.tostring(model_root, encoding="unicode")
 
     dt = float(cfg.runtime["pace_dt_s"])
     amp_scale = float(
@@ -127,6 +128,12 @@ def run_excitation_session(
         else stage_max_freq
     )
 
+    for label, value, ceiling in (("kp_scale", kp_scale, stage_cfg.get("kp_scale", 1)), ("kd_scale", kd_scale, stage_cfg.get("kd_scale", 1))):
+        if not math.isfinite(value) or not 0 < value <= float(ceiling):
+            raise ValueError(f"{label} 必须在 (0, {ceiling}] 内")
+    if not math.isfinite(chirp_dur) or chirp_dur <= 0 or not math.isfinite(max_freq) or max_freq <= 0:
+        raise ValueError("扫频时长和频率必须为有限正数")
+
     if not (0.0 < amp_scale <= float(stage_cfg.get("amp_scale", 1.0)) + 1e-9):
         raise ValueError(
             f"阶段 {stage} 最大允许 amp_scale={stage_cfg.get('amp_scale')}，收到 {amp_scale}"
@@ -144,6 +151,22 @@ def run_excitation_session(
     if boot_issues:
         raise RuntimeError("上电零点自检失败，禁止使能：\n  - " + "\n  - ".join(boot_issues))
 
+    pre_guard = SafetyGuard(joints, GuardLimits(check_tracking_err=False))
+    pre_guard.check_step(fb_init, active_names=set())
+    if set(q_init_map) != {j.name for j in joints}:
+        raise RuntimeError("预检缺少关节反馈")
+    if not all(fb_init[j.name].fresh for j in joints):
+        raise RuntimeError("预检含旧反馈，禁止使能")
+    if not is_mock:
+        for j in joints:
+            registers = rig.read_registers(j.name)
+            for key, expected, tolerance in (("PMAX", j.mit_limits.p_max, 0.05), ("VMAX", j.mit_limits.v_max, 0.2), ("TMAX", j.mit_limits.t_max, 0.2)):
+                value = registers.get(key)
+                if value is None or not math.isfinite(float(value)) or abs(float(value)-expected) > tolerance:
+                    raise RuntimeError(f"{j.name} 固件 {key} 与 SSOT 不一致或未读到，禁止使能")
+            timeout = registers.get("TIMEOUT")
+            if timeout is None or not math.isfinite(float(timeout)) or float(timeout) <= 0:
+                raise RuntimeError(f"{j.name} 电机 TIMEOUT 看门狗未配置/未读到；先在固定支撑下人工配置并实测停发保护")
     q_init_vec = [q_init_map[j.name] for j in joints]
 
     # 3. Build complete collision-free schedule
@@ -164,9 +187,18 @@ def run_excitation_session(
     kp_vec = [j.test_kp * kp_scale for j in joints]
     kd_vec = [j.test_kd * kd_scale for j in joints]
 
+    geometry_report = None
+    if not is_mock:
+        from common.geometry_preflight import check_schedule_geometry
+        geometry_report = check_schedule_geometry(cfg, joints, schedule)
+        refreshed = rig.refresh_all(wait_ms=4.0)
+        pre_guard.check_step(refreshed, active_names=set())
+        if any(abs(refreshed[j.name].q_robot - q_init_vec[i]) > math.radians(0.5) for i, j in enumerate(joints)):
+            raise RuntimeError("净空检查期间关节位置改变超过 0.5°，请固定后重新运行")
+
     print("\n" + "=" * 78)
     print(f"Pikachu V038 PACE 安全激励预检  |  阶段: {stage} ({stage_cfg['label']})")
-    print(f"对象: {group_label} ({len(joints)} 关节)  |  模式: {'离线Mock仿真' if is_mock else '⚠️ 真机硬件'}")
+    print(f"对象: {group_label} ({len(joints)} 关节)  |  后端: {getattr(rig, 'backend_name', 'mock' if is_mock else 'hardware')}")
     print(
         f"参数: dt={dt*1000:.1f}ms ({1/dt:.0f}Hz)  Chirp={chirp_dur:.1f}s  "
         f"总时长={schedule.total_duration_s:.1f}s  amp_scale={amp_scale:.2f}  "
@@ -209,8 +241,9 @@ def run_excitation_session(
     stop_requested = {"flag": False, "reason": ""}
 
     def _on_signal(signum, _frame):
-        stop_requested["flag"] = True
-        stop_requested["reason"] = f"收到终止信号 ({signum})"
+        if not stop_requested["flag"]:
+            stop_requested["flag"] = True
+            stop_requested["reason"] = f"收到终止信号 ({signum})"
 
     prev_sigint = signal.getsignal(signal.SIGINT)
     prev_sigterm = signal.getsignal(signal.SIGTERM)
@@ -230,15 +263,37 @@ def run_excitation_session(
     t_mos_log = np.zeros((T, J), dtype=np.float64)
     t_rotor_log = np.zeros((T, J), dtype=np.float64)
     err_log = np.zeros((T, J), dtype=np.int32)
+    age_log = np.zeros((T, J), dtype=np.float64)
+    fresh_log = np.zeros((T, J), dtype=bool)
+    sent_q_log = np.zeros((T, J), dtype=np.float64)
+    dq_sent_log = np.zeros((T, J), dtype=np.float64)
 
     aborted = False
     abort_reason = ""
     executed_steps = 0
+    stop_error = ""
     wait_ms = 0.0 if is_mock else float(cfg.runtime.get("can_wait_ms", 1.0))
 
     try:
-        rig.switch_mit_mode([j.name for j in joints])
+        modes = rig.switch_mit_mode([j.name for j in joints])
+        if not all(modes.get(j.name, False) for j in joints):
+            raise RuntimeError("MIT 模式切换未全部确认，禁止使能")
+        # Remove cached commands before enable. The fixture supports the robot.
+        rig.send_mit_robot({j.name: (0., 0., q_init_vec[i], 0., 0.) for i, j in enumerate(joints)}, wait_ms=wait_ms)
         rig.enable_joints([j.name for j in joints])
+        # Capture the measured angle with a gradual gain ramp before motion.
+        capture_steps = max(1, math.ceil(1.5 / dt))
+        for capture in range(capture_steps):
+            if stop_requested["flag"]:
+                raise SafetyTripError(stop_requested["reason"], code="USER_STOP")
+            alpha = (capture + 1) / capture_steps
+            hold = {j.name: (kp_vec[i]*alpha, kd_vec[i]*alpha, q_init_vec[i], 0., 0.) for i, j in enumerate(joints)}
+            guard.check_step(rig.send_mit_robot(hold, wait_ms=wait_ms), dict(zip([j.name for j in joints], q_init_vec)), active_names=set())
+            if not is_mock:
+                time.sleep(dt)
+        initial_feedback = rig.refresh_all(wait_ms=wait_ms)
+        initial_q = [initial_feedback[j.name].q_robot for j in joints]
+        initial_dq = [initial_feedback[j.name].dq_robot for j in joints]
         t0 = time.monotonic()
 
         for k in range(T):
@@ -249,21 +304,27 @@ def run_excitation_session(
 
             loop_start = time.monotonic()
             t_host_s[k] = (k * dt) if is_mock else (loop_start - t0)
+            if not is_mock and k and (t_host_s[k] - t_host_s[k-1]) * 1000 > float(cfg.safety["can_timeout_ms"]):
+                raise SafetyTripError("采集主循环停顿超时", code="HOST_TIMEOUT")
 
             cmd_dict: dict[str, tuple[float, float, float, float, float]] = {}
             target_map: dict[str, float] = {}
             for i, j in enumerate(joints):
                 q_des, _ = clamp_robot_position(float(schedule.q_des_robot[k, i]), j)
-                dq_des = float(schedule.dq_des_robot[k, i])
+                dq_des = 0.0  # Same position-PD convention as the tuning workbench
                 # During goto_neutral allow starting slightly outside safe_range before entering safe box
                 if schedule.phase_labels[k] == "goto_neutral":
                     q_des = float(schedule.q_des_robot[k, i])
                 cmd_dict[j.name] = (kp_vec[i], kd_vec[i], q_des, dq_des, 0.0)
                 target_map[j.name] = q_des
+                sent_q_log[k, i] = q_des
+                dq_sent_log[k, i] = dq_des
 
             fb_map = rig.send_mit_robot(cmd_dict, wait_ms=wait_ms)
             for i, j in enumerate(joints):
                 fb = fb_map[j.name]
+                age_log[k, i] = fb.age_ms
+                fresh_log[k, i] = fb.fresh
                 q_motor_log[k, i] = fb.q_motor
                 dq_motor_log[k, i] = fb.dq_motor
                 tau_motor_log[k, i] = fb.tau_motor
@@ -275,15 +336,9 @@ def run_excitation_session(
                 err_log[k, i] = fb.err
 
             executed_steps = k + 1
-            # Relax soft-limit check only on the very first goto_neutral step if initial pose is at stop
-            guard.limits.check_tracking_err = True
-            active_for_guard = (
-                None if schedule.phase_labels[k] != "goto_neutral" else set()
-            )
-            guard.check_step(fb_map, target_map, active_names=active_for_guard)
-
+            guard.check_step(fb_map, target_map, active_names=set() if schedule.phase_labels[k] == "goto_neutral" else None)
             if not is_mock:
-                target_next = t0 + (k + 1) * dt
+                target_next = loop_start + dt
                 rem = target_next - time.monotonic()
                 if rem > 0.0002:
                     time.sleep(rem)
@@ -293,7 +348,9 @@ def run_excitation_session(
             brake_steps = max(1, int(round(float(cfg.runtime.get("damping_before_disable_s", 0.4)) / dt)))
             for _ in range(brake_steps):
                 damp_cmd = {j.name: (0.0, kd_vec[i], 0.0, 0.0, 0.0) for i, j in enumerate(joints)}
-                rig.send_mit_robot(damp_cmd, wait_ms=wait_ms)
+                if stop_requested["flag"]:
+                    raise SafetyTripError(stop_requested["reason"], code="USER_STOP")
+                guard.check_step(rig.send_mit_robot(damp_cmd, wait_ms=wait_ms), active_names=set())
                 if not is_mock:
                     time.sleep(dt)
 
@@ -306,27 +363,37 @@ def run_excitation_session(
         abort_reason = f"{type(exc).__name__}: {exc}"
         print(f"\n🛑 采集异常急停：{abort_reason}")
     finally:
-        fb_end = rig.disable_all(repeats=int(cfg.runtime.get("disable_repeats", 3)))
-        signal.signal(signal.SIGINT, prev_sigint)
-        signal.signal(signal.SIGTERM, prev_sigterm)
+        try:
+            fb_end = rig.disable_all(repeats=int(cfg.runtime.get("disable_repeats", 3)))
+        except Exception as exc:
+            aborted = True
+            stop_error = f"失能发送/回读异常：{exc}"
+            abort_reason = abort_reason or stop_error
+            print(f"🛑 {stop_error}；请现场使用实体急停并确认工装支撑")
+            fb_end = {}
+        finally:
+            signal.signal(signal.SIGINT, prev_sigint)
+            signal.signal(signal.SIGTERM, prev_sigterm)
         still_fault = [
             f"{j.name}={describe_motor_err(fb_end[j.name].err, j.tx_id or 0)}"
             for j in joints
             if j.name in fb_end and fb_end[j.name].err >= 0x8
         ]
         print(
-            f"🔒 已发送 3x 0xFD 安全失能。"
-            + (f" 存在故障码: {still_fault}" if still_fault else " 全部关节已回读确认安全。")
+            ("🛑 失能请求出现异常。" if stop_error else "🔒 三轮失能请求已发送。")
+            + (f" 存在故障码: {still_fault}" if still_fault else " 请由现场人员确认支撑和失能状态。")
         )
 
     # 5. Save raw hardware log & resample to 200 Hz PACE format
     out_root = output_root or (_PACE_DIR / "datasets" / "runs")
-    stamp = datetime.now(timezone.utc).astimezone().strftime("%Y%m%d_%H%M%S")
-    run_dir = out_root / f"{stamp}_{stage}_{group_label}"
+    stamp = datetime.now(timezone.utc).astimezone().strftime("%Y%m%d_%H%M%S_%f")
+    backend_label = getattr(rig, "backend_name", "mock" if is_mock else "hardware")
+    run_dir = out_root / f"{stamp}_{backend_label}_{stage}_{group_label}"
     run_dir.mkdir(parents=True, exist_ok=True)
 
+    (run_dir / "model_snapshot.xml").write_text(frozen_model_xml)
     raw_npz_path = run_dir / "raw_hardware_log.npz"
-    n_save = max(1, executed_steps)
+    n_save = executed_steps
     np.savez(
         raw_npz_path,
         joint_names=np.asarray([j.name for j in joints]),
@@ -338,8 +405,17 @@ def run_excitation_session(
         q_robot=q_robot_log[:n_save],
         dq_robot=dq_robot_log[:n_save],
         tau_robot=tau_robot_log[:n_save],
-        q_des_robot=schedule.q_des_robot[:n_save],
-        dq_des_robot=schedule.dq_des_robot[:n_save],
+        q_des_robot=sent_q_log[:n_save],
+        dq_des_robot=dq_sent_log[:n_save],
+        feedback_age_ms=age_log[:n_save],
+        feedback_fresh=fresh_log[:n_save],
+        aborted=np.bool_(aborted),
+        abort_reason=np.asarray(abort_reason),
+        schema_version=np.int64(SCHEMA_VERSION),
+        source_backend=np.asarray(getattr(rig, "backend_name", "mock" if is_mock else "hardware")),
+        sample_phase=np.asarray("after_step" if getattr(rig, "backend_name", "mock") == "mock" else "before_step"),
+        initial_q=np.asarray(locals().get("initial_q", q_init_vec)),
+        initial_dq=np.asarray(locals().get("initial_dq", np.zeros(J))),
         t_mos=t_mos_log[:n_save],
         t_rotor=t_rotor_log[:n_save],
         err=err_log[:n_save],
@@ -364,19 +440,22 @@ def run_excitation_session(
         "stage": stage,
         "group": group_label,
         "is_mock": is_mock,
+        "source_backend": backend_label,
         "aborted": aborted,
         "abort_reason": abort_reason,
+        "stop_error": stop_error,
         "executed_steps": executed_steps,
         "planned_steps": T,
         "amp_scale": amp_scale,
         "kp_scale": kp_scale,
         "kd_scale": kd_scale,
         "max_freq_hz": max_freq,
-        "max_mos_temp_c": round(float(np.max(t_mos_log[:n_save])), 1),
-        "max_rotor_temp_c": round(float(np.max(t_rotor_log[:n_save])), 1),
+        "max_mos_temp_c": round(float(np.max(t_mos_log[:n_save])), 1) if n_save else None,
+        "max_rotor_temp_c": round(float(np.max(t_rotor_log[:n_save])), 1) if n_save else None,
         "joint_names": [j.name for j in joints],
         "mjcf_names": [j.mjcf_name for j in joints],
         "calibration_snapshot": {j.name: j.calibration.to_dict() for j in joints},
+        "geometry_preflight": geometry_report,
         "resample_qc": asdict(resample_report) if resample_report is not None else None,
         "run_dir": str(run_dir),
     }
@@ -432,6 +511,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--channel", type=int, default=None)
     p.add_argument("--serial", type=str, default=None)
     p.add_argument("--out-root", type=Path, default=None, help="自定义输出根目录")
+    p.add_argument("--backend", choices=("twin", "hardware", "mock"), default="twin", help="默认 MuJoCo 数字孪生；hardware 需现场确认")
+    p.add_argument("--safety-record", type=Path, help="现场安全检查记录，仅 hardware 使用")
     p.add_argument("--mock-sim", action="store_true", help="使用离线物理模拟台架（不使能实体电机）")
     return p
 
@@ -448,11 +529,21 @@ def main(argv: list[str] | None = None) -> int:
         print("未匹配到任何达妙电机关节。")
         return 2
 
+    joints = experiment_joints(joints)
     group_label = args.group if args.group else "_".join(j.name for j in joints[:3])
-    is_mock = bool(args.mock_sim or args.stage == "L0_offline")
+    is_mock = args.backend != "hardware" or args.mock_sim
+    if args.backend == "hardware" and args.stage == "L0_offline":
+        raise ValueError("L0 仅开放离线后端")
+    if not is_mock:
+        from common.operator_gate import validate_operator_record
+        validate_operator_record(args.safety_record)
 
-    if is_mock:
-        rig: BaseRigInterface = MockOfflineRig(joints, dt=float(cfg.runtime["pace_dt_s"]))
+    if is_mock and not args.mock_sim and args.backend == "twin":
+        sys.path.insert(0, str(_PACE_DIR.parent))
+        from digital_twin.core.pace_rig import MujocoPaceRig
+        rig: BaseRigInterface = MujocoPaceRig(cfg, joints, dt=float(cfg.runtime["pace_dt_s"]))
+    elif is_mock:
+        rig = MockOfflineRig(joints, dt=float(cfg.runtime["pace_dt_s"]))
     else:
         rig = DMCanFDRig(
             cfg,
@@ -478,7 +569,7 @@ def main(argv: list[str] | None = None) -> int:
             is_mock=is_mock,
             allow_unverified_mock=is_mock,
         )
-    return 1 if meta["aborted"] else 0
+    return 1 if meta["aborted"] or not (meta.get("resample_qc") or {}).get("passed") else 0
 
 
 if __name__ == "__main__":

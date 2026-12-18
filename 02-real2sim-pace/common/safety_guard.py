@@ -120,6 +120,14 @@ class SafetyGuard:
             else:
                 self._miss_streak[j.name] = 0
 
+            if not all(math.isfinite(v) for v in (fb.q_robot, fb.dq_robot, fb.tau_robot, fb.t_mos, fb.t_rotor, fb.age_ms)):
+                self._trip("NONFINITE_FEEDBACK", f"{j.name} 反馈含 NaN/Inf")
+            # These protections also apply while entering the safe box.
+            if abs(fb.dq_robot) > j.test_vel_rad_s * 1.35:
+                self._trip("OVER_SPEED", f"{j.name} 角速度 {fb.dq_robot:+.2f} rad/s 超限")
+            if abs(fb.tau_robot) > j.test_torque_nm * 1.35:
+                self._trip("OVER_TORQUE", f"{j.name} 力矩 {fb.tau_robot:+.2f} N·m 超限")
+
             if fb.age_ms > self.limits.can_timeout_ms:
                 self._trip(
                     "CAN_TIMEOUT",
@@ -161,31 +169,10 @@ class SafetyGuard:
                         f"超出安全范围 [{math.degrees(lo):+.1f}°, {math.degrees(hi):+.1f}°]±{self.limits.soft_limit_margin_deg:.1f}°",
                     )
 
-                if abs(fb.dq_robot) > j.test_vel_rad_s * 1.35:
-                    self._trip(
-                        "OVER_SPEED",
-                        f"{j.name} [{j.id_label}] 角速度 {fb.dq_robot:+.2f} rad/s 超出保护上限 {j.test_vel_rad_s * 1.35:.2f} rad/s",
-                    )
-
-                if abs(fb.tau_robot) > j.test_torque_nm * 1.35:
-                    self._trip(
-                        "OVER_TORQUE",
-                        f"{j.name} [{j.id_label}] 力矩 {fb.tau_robot:+.2f} N·m 超出保护上限 {j.test_torque_nm * 1.35:.2f} N·m",
-                    )
-
-                if (
-                    self.limits.check_tracking_err
-                    and targets_robot is not None
-                    and j.name in targets_robot
-                ):
-                    err_rad = abs(float(targets_robot[j.name]) - fb.q_robot)
-                    if err_rad > max_err_rad:
-                        self._trip(
-                            "TRACKING_DIVERGENCE",
-                            f"{j.name} [{j.id_label}] 跟踪误差 {math.degrees(err_rad):.1f}° "
-                            f"(目标 {math.degrees(targets_robot[j.name]):+.1f}°, 实测 {math.degrees(fb.q_robot):+.1f}°) "
-                            f"> {self.limits.max_tracking_err_deg:.1f}°（疑似方向反号或卡阻！）",
-                        )
+            if self.limits.check_tracking_err and targets_robot is not None and j.name in targets_robot:
+                error = abs(float(targets_robot[j.name]) - fb.q_robot)
+                if not math.isfinite(error) or error > max_err_rad:
+                    self._trip("TRACKING_DIVERGENCE", f"{j.name} 跟踪误差 {math.degrees(error):.1f}° > {self.limits.max_tracking_err_deg:.1f}°")
 
         if self.limits.coupled_head_check and q_map:
             coupled = check_coupled_interference(q_map)

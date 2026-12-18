@@ -19,10 +19,10 @@ mjlab:
 runtime:
   control_freq_hz: 200.0            # 推荐采集与 PACE 拟合统一频率（dt = 0.005 s）
   pace_dt_s: 0.005                  # 输出给 mjlab.sysid 的严格均匀时间步长
-  goto_neutral_duration_s: 3.0      # 上电使能后从当前角平滑过渡到悬空中性态的最短时长
-  goto_neutral_max_vel_rad_s: 0.6   # 平滑过渡最大角速度（rad/s ≈ 34°/s）
+  goto_neutral_duration_s: 6.0      # 上电使能后从当前角平滑过渡到悬空中性态的最短时长
+  goto_neutral_max_vel_rad_s: 0.13962634015954636   # 平滑过渡最大角速度（rad/s = 8°/s）
   chirp_ramp_s: 0.5                 # Chirp 首尾余弦缓启停窗
-  return_neutral_duration_s: 2.0    # 扫频结束后平滑回到中性态再失能
+  return_neutral_duration_s: 6.0    # 扫频结束后平滑回到中性态再失能
   damping_before_disable_s: 0.5     # 失能前纯阻尼刹车时长
   disable_repeats: 3                # 停机/急停连续发送 0xFD 次数
   can_wait_ms: 1.0                  # 每周期发完批量帧后等待回帧窗口（实测 1.0 ms 100% 收帧）
@@ -107,6 +107,8 @@ stages:
 
 # 预定义关节组（与 mjlab.sysid 及单肢体分级完全一致）
 groups:
+  arms_8: ["left_arm_pitch", "left_arm_roll", "left_arm_yaw", "left_elbow", "right_arm_pitch", "right_arm_roll", "right_arm_yaw", "right_elbow"]
+  limbs_18: ["left_arm_pitch", "left_arm_roll", "left_arm_yaw", "left_elbow", "right_arm_pitch", "right_arm_roll", "right_arm_yaw", "right_elbow", "left_hip_pitch", "left_hip_roll", "left_hip_yaw", "left_knee", "left_ankle_pitch", "right_hip_pitch", "right_hip_roll", "right_hip_yaw", "right_knee", "right_ankle_pitch"]
   leg_l:        ["left_hip_pitch", "left_hip_roll", "left_hip_yaw", "left_knee", "left_ankle_pitch"]
   leg_r:        ["right_hip_pitch", "right_hip_roll", "right_hip_yaw", "right_knee", "right_ankle_pitch"]
   arm_l:        ["left_arm_pitch", "left_arm_roll", "left_arm_yaw", "left_elbow"]
