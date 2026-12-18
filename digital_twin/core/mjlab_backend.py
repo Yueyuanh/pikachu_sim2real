@@ -383,10 +383,15 @@ class MjlabDigitalTwinBackend:
         self._replay_accum_s: float = 0.0
         self._pending_push = np.zeros(3, dtype=np.float64)
 
+        # Global limit policy: sync safety limits to real URDF/XML mechanical limits across all modes
+        init_use_xml = bool(twin_cfg.get("safety", {}).get("use_xml_limits", False)) or bool(
+            self.pace_cfg.pace_cfg.get("safety", {}).get("sync_safe_limits_to_xml", False)
+        )
         # Per-joint PD controller tuner (SIM_PD_TUNE -> REAL_PD_TUNE)
         self.pd_tuner = PDTuningManager(
             self.pace_cfg,
             safety_margin_deg=float(twin_cfg.get("safety", {}).get("soft_limit_margin_deg", 3.0)),
+            use_xml_limits=init_use_xml,
         )
         self._check_mj_data = mujoco.MjData(self.mj_model)
         self.last_interference_ok: bool = True
@@ -402,6 +407,18 @@ class MjlabDigitalTwinBackend:
         self._pulse_joint_idx: int = -1
         self._pulse_tau_nm: float = 0.0
         self._pulse_until_s: float = 0.0
+        # Remote PACE identification mode (supports both twin_sim in PACE_REMOTE and real hardware in SYNC_MIRROR)
+        self._pace_remote_rig: Any = None
+        self._pace_remote_backend: str = "twin_sim"  # "twin_sim" | "hardware"
+        self._pace_remote_joints: list[Any] = []
+        self._pace_remote_q_target: np.ndarray = self.presets["hanging_neutral"][0].copy()
+        self._pace_remote_tau: np.ndarray = np.zeros(NUM_DOF, dtype=np.float64)
+        self._pace_remote_sim_params: dict[str, Any] | None = None
+        self._pace_remote_step_count: int = 0
+        self._pace_remote_label: str = "idle"
+        self._pace_hw_resume_mirror: bool = False
+        self._pace_hw_io_lock = threading.Lock()
+        self._pace_hw_last_fb: dict[str, Any] = {}
         # Map each joint mjcf_name to its child body id & list of draggable limb bodies
         self._joint_child_body_id: dict[str, int] = {}
         self._draggable_body_ids: list[int] = []
@@ -439,8 +456,8 @@ class MjlabDigitalTwinBackend:
         }
 
     def set_mode(self, new_mode: TwinMode) -> None:
-        # Leaving REAL_PD_TUNE MUST always disarm any active hardware MIT PD output!
-        if self.mode == TwinMode.REAL_PD_TUNE and new_mode != TwinMode.REAL_PD_TUNE:
+        # Leaving any hardware-armed mode (REAL_PD_TUNE or SYNC_MIRROR jog) MUST always disarm!
+        if new_mode != self.mode:
             if self.hw_mirror is not None and self.hw_mirror.pd_active:
                 self.hw_mirror.disarm_pd_control(reason="切换运行模式自动失能")
         with self._mj_lock:
@@ -470,6 +487,14 @@ class MjlabDigitalTwinBackend:
             elif new_mode == TwinMode.REAL_PD_TUNE:
                 self._place_floating_base(np.array([0.0, 0.0, self.mount_height]), np.array([1.0, 0.0, 0.0, 0.0]))
                 self.pd_tuner.waveform_t0 = time.monotonic()
+                mujoco.mj_forward(self.mj_model, self.mj_data)
+            elif new_mode == TwinMode.PACE_REMOTE:
+                self._place_floating_base(np.array([0.0, 0.0, self.mount_height]), np.array([1.0, 0.0, 0.0, 0.0]))
+                if self._pace_remote_rig is not None:
+                    self._sync_pace_remote_to_mjdata()
+                else:
+                    self.mj_data.qpos[self._qpos_adrs] = self.presets["hanging_neutral"][0]
+                    self.mj_data.qvel[:] = 0.0
                 mujoco.mj_forward(self.mj_model, self.mj_data)
 
     def _snap_feet_to_ground(self, base_quat: np.ndarray | None = None) -> None:
@@ -505,6 +530,7 @@ class MjlabDigitalTwinBackend:
                     TwinMode.REPLAY,
                     TwinMode.SIM_PD_TUNE,
                     TwinMode.REAL_PD_TUNE,
+                    TwinMode.PACE_REMOTE,
                 )
                 else z_ground
             )
@@ -526,10 +552,30 @@ class MjlabDigitalTwinBackend:
             self.active_experiment = exp
             self.active_experiment.on_start(self.mj_data.qpos[self._qpos_adrs].copy())
 
+    @property
+    def use_xml_limits(self) -> bool:
+        """Global flag: True syncs all safety/clamp/PD limits to real URDF/XML mechanical limits."""
+        return bool(self.pd_tuner.use_xml_limits)
+
+    @use_xml_limits.setter
+    def use_xml_limits(self, enabled: bool) -> None:
+        self.set_use_xml_limits(enabled)
+
+    def set_use_xml_limits(self, enabled: bool) -> None:
+        """Synchronize global safety limits to URDF/XML mechanical limits across all modes."""
+        with self._mj_lock:
+            flag = bool(enabled)
+            self.pd_tuner.use_xml_limits = flag
+            self.twin_cfg.setdefault("safety", {})["use_xml_limits"] = flag
+
+    def get_joint_bounds_rad(self, jrec: Any) -> tuple[float, float]:
+        """Active global joint limits in radians (XML mechanical range when global switch is enabled)."""
+        return jrec.xml_range_rad if self.use_xml_limits else jrec.safe_range_rad
+
     def set_manual_joint(self, mjcf_name: str, angle_rad: float) -> None:
         idx = MJCF_TO_IDX[mjcf_name]
         if self.enforce_safe_clamp:
-            lo, hi = self.pace_cfg.by_mjcf[mjcf_name].safe_range_rad
+            lo, hi = self.get_joint_bounds_rad(self.pace_cfg.by_mjcf[mjcf_name])
             angle_rad = max(lo, min(hi, float(angle_rad)))
         self.manual_target_q[idx] = float(angle_rad)
         if not isinstance(self.active_experiment, HoldPoseExperiment):
@@ -667,23 +713,23 @@ class MjlabDigitalTwinBackend:
         q_rad: np.ndarray,
         *,
         active_mjcf_names: set[str] | None = None,
-        use_xml_limits: bool = False,
+        use_xml_limits: bool | None = None,
         whole_pose: bool = False,
     ) -> tuple[bool, float, str]:
         """Real-time V038 self-interference & active-joint limit check using MuJoCo FK.
 
         When `active_mjcf_names` is provided, unpowered/non-enabled joints are ignored for
         joint-limit checks (e.g. hanging unpowered arms at -82 deg while tuning legs).
-        When `use_xml_limits` is True, real URDF/XML mechanical limits are checked instead
-        of the conservative STL safe-box.
+        When `use_xml_limits` is None, follows global `self.use_xml_limits`.
 
         Returns `(is_safe, min_clearance_mm, reason)`.
         """
         with self._mj_lock:
+            resolved_xml = self.use_xml_limits if use_xml_limits is None else bool(use_xml_limits)
             return self._check_pose_interference_unlocked(
                 q_rad,
                 active_mjcf_names=active_mjcf_names,
-                use_xml_limits=use_xml_limits,
+                use_xml_limits=resolved_xml,
                 whole_pose=whole_pose,
             )
 
@@ -692,20 +738,21 @@ class MjlabDigitalTwinBackend:
         q_rad: np.ndarray,
         *,
         active_mjcf_names: set[str] | None = None,
-        use_xml_limits: bool = False,
+        use_xml_limits: bool | None = None,
         whole_pose: bool = False,
     ) -> tuple[bool, float, str]:
         q = np.asarray(q_rad, dtype=np.float64).reshape(NUM_DOF)
+        use_xml = self.use_xml_limits if use_xml_limits is None else bool(use_xml_limits)
         # 1. Per-joint limit check (ONLY enabled joints when active_mjcf_names is specified!)
         tol = math.radians(2.5)
-        lim_label = "真实机械限位" if use_xml_limits else "安全防干涉限位"
+        lim_label = "真实机械限位" if use_xml else "安全防干涉限位"
         for i, mjcf_name in enumerate(CANONICAL_MJCF_JOINTS):
             if active_mjcf_names is not None and mjcf_name not in active_mjcf_names:
                 continue
             jrec = self.pace_cfg.by_mjcf[mjcf_name]
             lo, hi = (
-                pose_command_bounds_rad(self.pace_cfg, jrec.name, use_xml_limits=use_xml_limits)
-                if whole_pose else (jrec.xml_range_rad if use_xml_limits else jrec.safe_range_rad)
+                pose_command_bounds_rad(self.pace_cfg, jrec.name, use_xml_limits=use_xml)
+                if whole_pose else (jrec.xml_range_rad if use_xml else jrec.safe_range_rad)
             )
             if float(q[i]) < lo - tol or float(q[i]) > hi + tol:
                 return (
@@ -766,6 +813,11 @@ class MjlabDigitalTwinBackend:
         """Immediately halt simulation/experiments and broadcast 3x 0xFD disable to hardware."""
         with self._mj_lock:
             self.pd_tuner.cancel_pose()
+            if self._pace_remote_rig is not None:
+                try:
+                    self._pace_remote_rig.disable_all(repeats=3)
+                except Exception:
+                    pass
             self.estop_active = True
             self.paused = True
             self.clear_drag_force()
@@ -813,11 +865,11 @@ class MjlabDigitalTwinBackend:
             tone = "trip"
             warnings.extend(coupled)
 
-        # In PD tuning modes, only check limits on participating joints (ignore unpowered hanging limbs)
+        # Global limit mode applies to ALL modes (SYNC_MIRROR / IN_AIR / ON_GROUND / REPLAY / PD_TUNE);
+        # in PD tuning modes, additionally restrict limit checks to participating joints only.
         pd_active_mjcf: set[str] | None = None
-        use_xml_lim = False
+        use_xml_lim = bool(self.use_xml_limits)
         if self.mode in (TwinMode.SIM_PD_TUNE, TwinMode.REAL_PD_TUNE):
-            use_xml_lim = bool(self.pd_tuner.use_xml_limits)
             plan_now = self.pd_tuner.build_control_plan(
                 time.monotonic() if self.mode == TwinMode.REAL_PD_TUNE else float(self.mj_data.time),
                 is_real=(self.mode == TwinMode.REAL_PD_TUNE),
@@ -874,25 +926,69 @@ class MjlabDigitalTwinBackend:
         exp_name = self.active_experiment.name
 
         if self.mode == TwinMode.SYNC_MIRROR:
-            exp_name = "live_hardware_mirror(paused)" if self.sync_paused else "live_hardware_mirror"
-            if not self.sync_paused:
+            if self._pace_remote_rig is not None and self._pace_remote_backend == "hardware":
+                exp_name = f"live_hardware_mirror(pace_hw:{self._pace_remote_label})"
                 base_quat = (
                     imu_read.quat_wxyz
                     if (self.use_imu_in_mirror and imu_read.connected)
                     else np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
                 )
                 self._place_floating_base(np.array([0.0, 0.0, self.mount_height]), base_quat)
-                if hw_snap is not None and hw_snap["summary"].connected:
-                    # Mirror online joints; keep offline joints (e.g. servos) at neutral/last
-                    q_cur = self.mj_data.qpos[self._qpos_adrs].copy()
-                    on_mask = hw_snap["joint_online"]
-                    q_cur[on_mask] = hw_snap["joint_pos"][on_mask]
-                    self.mj_data.qpos[self._qpos_adrs] = q_cur
-                    self.mj_data.qvel[self._qvel_adrs] = hw_snap["joint_vel"]
-                    q_target = q_cur.copy()
+                self._sync_pace_feedback_to_mjdata(self._pace_hw_last_fb)
+                q_target = self._pace_remote_q_target.copy()
                 mujoco.mj_forward(self.mj_model, self.mj_data)
             else:
-                q_target = self.mj_data.qpos[self._qpos_adrs].copy()
+                exp_name = "live_hardware_mirror(paused)" if self.sync_paused else "live_hardware_mirror"
+                if not self.sync_paused:
+                    base_quat = (
+                        imu_read.quat_wxyz
+                        if (self.use_imu_in_mirror and imu_read.connected)
+                        else np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
+                    )
+                    self._place_floating_base(np.array([0.0, 0.0, self.mount_height]), base_quat)
+                    if hw_snap is not None and hw_snap["summary"].connected:
+                        # Mirror online joints; keep offline joints (e.g. servos) at neutral/last
+                        q_cur = self.mj_data.qpos[self._qpos_adrs].copy()
+                        on_mask = hw_snap["joint_online"]
+                        q_cur[on_mask] = hw_snap["joint_pos"][on_mask]
+                        self.mj_data.qpos[self._qpos_adrs] = q_cur
+                        self.mj_data.qvel[self._qvel_adrs] = hw_snap["joint_vel"]
+                        q_target = q_cur.copy()
+                    mujoco.mj_forward(self.mj_model, self.mj_data)
+                else:
+                    q_target = self.mj_data.qpos[self._qpos_adrs].copy()
+
+            if self.hw_mirror is not None and self.hw_mirror.pd_active:
+                exp_name = "live_hardware_mirror(jog_armed)"
+                pd_cmds = self.hw_mirror.get_pd_commands()
+                if pd_cmds:
+                    q_target = self.mj_data.qpos[self._qpos_adrs].copy()
+                    active_mjcf: set[str] = set()
+                    for cmd in pd_cmds.values():
+                        q_target[cmd.idx] = cmd.q_des_rad
+                        active_mjcf.add(cmd.mjcf_name)
+                    ok_meas, clr_m, msg_m = self.check_pose_interference(
+                        self.mj_data.qpos[self._qpos_adrs],
+                        active_mjcf_names=active_mjcf,
+                        use_xml_limits=bool(self.use_xml_limits),
+                    )
+                    ok_des, clr_d, msg_d = self.check_pose_interference(
+                        q_target,
+                        active_mjcf_names=active_mjcf,
+                        use_xml_limits=bool(self.use_xml_limits),
+                    )
+                    self.last_interference_ok = ok_meas and ok_des
+                    self.last_interference_mm = min(clr_m, clr_d)
+                    self.last_interference_msg = msg_m if not ok_meas else (msg_d if not ok_des else msg_m)
+                    if not self.last_interference_ok:
+                        self.trigger_estop(reason=f"镜像控制干涉拦截: {self.last_interference_msg}")
+            elif (
+                self.hw_mirror is not None
+                and self.hw_mirror.pd_trip_reason.startswith("PD 保护触发:")
+                and not self.estop_active
+            ):
+                self.estop_active = True
+                self.estop_reason = self.hw_mirror.pd_trip_reason
 
         elif self.mode == TwinMode.IN_AIR:
             base_quat = (
@@ -908,7 +1004,7 @@ class MjlabDigitalTwinBackend:
                     q_des = cmd.q_des.copy()
                     if self.enforce_safe_clamp:
                         for i, name in enumerate(CANONICAL_MJCF_JOINTS):
-                            lo, hi = self.pace_cfg.by_mjcf[name].safe_range_rad
+                            lo, hi = self.get_joint_bounds_rad(self.pace_cfg.by_mjcf[name])
                             q_des[i] = max(lo, min(hi, float(q_des[i])))
                     q_target = q_des
                     # Kinematic direct tracking in IN_AIR with smooth first-order response
@@ -930,7 +1026,7 @@ class MjlabDigitalTwinBackend:
                         q_des = cmd.q_des.copy()
                         if self.enforce_safe_clamp:
                             for i, name in enumerate(CANONICAL_MJCF_JOINTS):
-                                lo, hi = self.pace_cfg.by_mjcf[name].safe_range_rad
+                                lo, hi = self.get_joint_bounds_rad(self.pace_cfg.by_mjcf[name])
                                 q_des[i] = max(lo, min(hi, float(q_des[i])))
                         q_target = q_des
                         q_now = self.mj_data.qpos[self._qpos_adrs]
@@ -1120,9 +1216,413 @@ class MjlabDigitalTwinBackend:
                 self.estop_active = True
                 self.estop_reason = self.hw_mirror.pd_trip_reason
 
+        elif self.mode == TwinMode.PACE_REMOTE:
+            exp_name = f"pace_remote:{self._pace_remote_label}"
+            self._place_floating_base(np.array([0.0, 0.0, self.mount_height]), np.array([1.0, 0.0, 0.0, 0.0]))
+            if self._pace_remote_rig is not None:
+                self._sync_pace_remote_to_mjdata()
+                q_target = self._pace_remote_q_target.copy()
+                self.mj_data.qfrc_applied[self._qvel_adrs] = self._pace_remote_tau
+            else:
+                q_target = self.mj_data.qpos[self._qpos_adrs].copy()
+            mujoco.mj_forward(self.mj_model, self.mj_data)
+
         snap = self._pack_snapshot(now, imu_read, hw_snap, q_target, exp_name)
+        if self.mode == TwinMode.PACE_REMOTE and self._pace_remote_rig is not None:
+            snap.joint_tau = self._pace_remote_tau.copy()
+        elif self.mode == TwinMode.SYNC_MIRROR and self._pace_remote_rig is not None and self._pace_remote_backend == "hardware":
+            snap.joint_tau = self._pace_remote_tau.copy()
+            if self._pace_hw_last_fb:
+                max_mos = 0.0
+                max_rot = 0.0
+                for jname, fb in self._pace_hw_last_fb.items():
+                    j = self.pace_cfg.by_name.get(jname)
+                    if j is None:
+                        continue
+                    idx = MJCF_TO_IDX[j.mjcf_name]
+                    snap.joint_online[idx] = bool(fb.fresh)
+                    snap.joint_temp_mos[idx] = float(fb.t_mos)
+                    snap.joint_temp_rotor[idx] = float(fb.t_rotor)
+                    snap.joint_err[idx] = int(fb.err)
+                    max_mos = max(max_mos, float(fb.t_mos))
+                    max_rot = max(max_rot, float(fb.t_rotor))
+                snap.hw_summary.connected = True
+                snap.hw_summary.source = "dmcan_fd(pace_sync)"
+                snap.hw_summary.poll_hz = 200.0
+                snap.hw_summary.online_total = len(self._pace_hw_last_fb)
+                snap.hw_summary.max_mos_temp_c = max_mos
+                snap.hw_summary.max_rotor_temp_c = max_rot
         self._last_snapshot = snap
         return snap
+
+    # ------------------------------------------------------------------
+    # Remote PACE Identification Interface (supports both Twin Sim & Real Hardware in SYNC_MIRROR)
+    # ------------------------------------------------------------------
+    def _sync_pace_feedback_to_mjdata(self, fb_map: dict[str, Any]) -> None:
+        """Mirror real hardware MotorFeedback map directly onto live 3D MjData."""
+        if not fb_map:
+            return
+        q_full = self.mj_data.qpos[self._qpos_adrs].copy()
+        dq_full = self.mj_data.qvel[self._qvel_adrs].copy()
+        tau_full = self._pace_remote_tau.copy()
+        for jname, fb in fb_map.items():
+            j = self.pace_cfg.by_name.get(jname)
+            if j is None:
+                continue
+            idx = MJCF_TO_IDX[j.mjcf_name]
+            q_full[idx] = float(fb.q_robot)
+            dq_full[idx] = float(fb.dq_robot)
+            tau_full[idx] = float(fb.tau_robot)
+        self.mj_data.qpos[self._qpos_adrs] = q_full
+        self.mj_data.qvel[self._qvel_adrs] = dq_full
+        self._pace_remote_tau = tau_full
+
+    def _sync_pace_remote_to_mjdata(self) -> None:
+        """Mirror internal MujocoPaceRig state onto the live 3D Digital Twin MjData."""
+        rig = self._pace_remote_rig
+        if rig is None:
+            return
+        if self._pace_remote_backend == "hardware":
+            self._sync_pace_feedback_to_mjdata(self._pace_hw_last_fb)
+            return
+        q_full = self.presets["hanging_neutral"][0].copy()
+        dq_full = np.zeros(NUM_DOF, dtype=np.float64)
+        tau_full = np.zeros(NUM_DOF, dtype=np.float64)
+        for i, j in enumerate(rig.joints):
+            idx = MJCF_TO_IDX[j.mjcf_name]
+            q_full[idx] = float(rig.data.qpos[rig.qadr[i]] - rig.bias[i])
+            dq_full[idx] = float(rig.data.qvel[rig.vadr[i]])
+            tau_full[idx] = float(rig.last_torque[i])
+        self.mj_data.qpos[self._qpos_adrs] = q_full
+        self.mj_data.qvel[self._qvel_adrs] = dq_full
+        self._pace_remote_tau = tau_full
+
+    @staticmethod
+    def _feedback_to_dict(fb_map: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        return {
+            name: {
+                "joint_name": fb.joint_name,
+                "q_motor": float(fb.q_motor),
+                "dq_motor": float(fb.dq_motor),
+                "tau_motor": float(fb.tau_motor),
+                "q_robot": float(fb.q_robot),
+                "dq_robot": float(fb.dq_robot),
+                "tau_robot": float(fb.tau_robot),
+                "err": int(fb.err),
+                "t_mos": float(fb.t_mos),
+                "t_rotor": float(fb.t_rotor),
+                "age_ms": float(fb.age_ms),
+                "fresh": bool(fb.fresh),
+            }
+            for name, fb in fb_map.items()
+        }
+
+    def pace_remote_set_sim_params(self, params: dict[str, Any] | None) -> dict[str, Any]:
+        """Configure simulated ground-truth actuator parameters for PACE verification on Digital Twin."""
+        with self._mj_lock:
+            self._pace_remote_sim_params = dict(params) if params is not None else None
+            if self._pace_remote_rig is not None and self._pace_remote_sim_params is not None:
+                self._apply_pace_sim_params_to_rig(self._pace_remote_rig, self._pace_remote_sim_params)
+            return self.pace_remote_status()
+
+    @staticmethod
+    def _apply_pace_sim_params_to_rig(rig: Any, spec: dict[str, Any]) -> None:
+        n = len(rig.joints)
+        def _expand(key: str, default_val: float) -> list[float]:
+            val = spec.get(key, default_val)
+            if isinstance(val, (list, tuple)):
+                if len(val) == n:
+                    return [float(x) for x in val]
+                return [float(val[0]) if val else default_val] * n
+            if isinstance(val, dict):
+                return [float(val.get(j.name, val.get(j.mjcf_name, default_val))) for j in rig.joints]
+            return [float(val)] * n
+
+        # Support either explicit parameter vectors or scalar/scale presets
+        if "armature" in spec or "damping" in spec or "friction" in spec or "bias" in spec or "delay_steps" in spec:
+            defaults_arm = [float(rig.model.dof_armature[rig.vadr[i]]) for i in range(n)]
+            arm = [
+                float(spec["armature"][i]) if isinstance(spec.get("armature"), list) and len(spec["armature"]) == n
+                else float(spec.get("armature_scale", 1.0)) * defaults_arm[i]
+                if "armature" not in spec else float(spec["armature"])
+                for i in range(n)
+            ]
+            params = {
+                "armature": arm,
+                "damping": _expand("damping", 0.12),
+                "friction": _expand("friction", 0.10),
+                "bias": _expand("bias", 0.0),
+                "delay_steps": int(spec.get("delay_steps", 2)),
+            }
+            rig.set_parameters(params)
+
+    def pace_remote_open(
+        self,
+        joint_names: list[str],
+        *,
+        backend: str = "twin_sim",
+        dt: float = 0.005,
+        physics_dt: float = 0.001,
+        sim_params: dict[str, Any] | None = None,
+        label: str = "",
+    ) -> dict[str, Any]:
+        """Open a remote PACE session (either `twin_sim` in PACE_REMOTE or real `hardware` in SYNC_MIRROR)."""
+        from .pace_rig import MujocoPaceRig
+
+        backend_key = str(backend or "twin_sim").strip()
+        if backend_key not in ("twin_sim", "hardware"):
+            raise ValueError(f"未知 PACE 远程后端: {backend_key}")
+
+        with self._mj_lock:
+            if self._pace_remote_rig is not None:
+                self.pace_remote_close()
+            if self.hw_mirror is not None and self.hw_mirror.pd_active:
+                self.hw_mirror.disarm_pd_control(reason="进入 PACE 远程控制前自动失能原有控制")
+            self.clear_estop()
+            self.pd_tuner.cancel_pose()
+            joints = [self.pace_cfg.get_joint(n) for n in joint_names]
+
+            if backend_key == "hardware":
+                # Pause Digital Twin's background CAN mirror so DMCanFDRig claims USB2CANFD_D cleanly without conflict
+                was_conn = bool(self.hw_mirror is not None and self.hw_mirror.get_snapshot()["summary"].connected)
+                if was_conn and self.hw_mirror is not None:
+                    self.hw_mirror.stop()
+                from common.hardware_io import DMCanFDRig  # type: ignore
+
+                rig = DMCanFDRig(self.pace_cfg, joints)
+                try:
+                    rig.open()
+                except Exception:
+                    if was_conn and self.hw_mirror is not None:
+                        try:
+                            self.hw_mirror.start()
+                        except Exception:
+                            pass
+                    raise
+                self._pace_hw_resume_mirror = was_conn
+                self._pace_remote_backend = "hardware"
+                self._pace_remote_rig = rig
+                self._pace_remote_joints = joints
+                self._pace_remote_step_count = 0
+                self._pace_remote_label = label or f"{len(joints)}dof"
+                self.sync_paused = False
+                self.mode = TwinMode.SYNC_MIRROR
+                fb = rig.refresh_all(wait_ms=4.0)
+                self._pace_hw_last_fb = fb
+                self._pace_remote_q_target = self.mj_data.qpos[self._qpos_adrs].copy()
+                self._sync_pace_feedback_to_mjdata(fb)
+                for j in joints:
+                    if j.name in fb:
+                        self._pace_remote_q_target[MJCF_TO_IDX[j.mjcf_name]] = float(fb[j.name].q_robot)
+                mujoco.mj_forward(self.mj_model, self.mj_data)
+                return {
+                    "ok": True,
+                    "backend_name": "hardware",
+                    "mode": self.mode.value,
+                    "joints": [j.name for j in joints],
+                    "dt": float(dt),
+                    "feedback": self._feedback_to_dict(fb),
+                }
+
+            rig = MujocoPaceRig(self.pace_cfg, joints, dt=float(dt), physics_dt=float(physics_dt))
+            active_params = sim_params if sim_params is not None else self._pace_remote_sim_params
+            if active_params is not None:
+                self._apply_pace_sim_params_to_rig(rig, active_params)
+                rig.reset()
+            rig.open()
+            self._pace_hw_resume_mirror = False
+            self._pace_hw_last_fb = {}
+            self._pace_remote_backend = "twin_sim"
+            self._pace_remote_rig = rig
+            self._pace_remote_joints = joints
+            self._pace_remote_q_target = self.presets["hanging_neutral"][0].copy()
+            for j in joints:
+                self._pace_remote_q_target[MJCF_TO_IDX[j.mjcf_name]] = float(j.chirp_center_rad)
+            self._pace_remote_step_count = 0
+            self._pace_remote_label = label or f"{len(joints)}dof"
+            self.mode = TwinMode.PACE_REMOTE
+            self._sync_pace_remote_to_mjdata()
+            mujoco.mj_forward(self.mj_model, self.mj_data)
+            return {
+                "ok": True,
+                "backend_name": "mujoco_twin_remote",
+                "mode": self.mode.value,
+                "joints": [j.name for j in joints],
+                "dt": float(dt),
+                "feedback": self._feedback_to_dict(rig.refresh_all()),
+            }
+
+    def pace_remote_refresh_all(self, wait_ms: float = 0.0) -> dict[str, Any]:
+        with self._mj_lock:
+            if self._pace_remote_rig is None:
+                raise RuntimeError("PACE 远程会话尚未打开，请先调用 /api/pace/open")
+            fb = self._pace_remote_rig.refresh_all(wait_ms=wait_ms)
+            if self._pace_remote_backend == "hardware":
+                self._pace_hw_last_fb = fb
+            self._sync_pace_remote_to_mjdata()
+            return {"ok": True, "feedback": self._feedback_to_dict(fb)}
+
+    def pace_remote_switch_mit_mode(self, joint_names: list[str] | None = None) -> dict[str, Any]:
+        with self._mj_lock:
+            if self._pace_remote_rig is None:
+                raise RuntimeError("PACE 远程会话尚未打开")
+            res = self._pace_remote_rig.switch_mit_mode(joint_names)
+            return {"ok": True, "switched": res}
+
+    def pace_remote_enable_joints(self, joint_names: list[str] | None = None) -> dict[str, Any]:
+        with self._mj_lock:
+            if self._pace_remote_rig is None:
+                raise RuntimeError("PACE 远程会话尚未打开")
+            if self.estop_active:
+                raise RuntimeError(f"数字孪生处于急停状态: {self.estop_reason}")
+            self._pace_remote_rig.enable_joints(joint_names)
+            enabled = sorted(getattr(self._pace_remote_rig, "enabled", joint_names or [j.name for j in self._pace_remote_joints]))
+            return {"ok": True, "enabled": enabled}
+
+    def pace_remote_send_mit_robot(self, commands: dict[str, list[float]], wait_ms: float = 0.0) -> dict[str, Any]:
+        # Fast lock-free-of-Viser path for real hardware: NEVER block 200 Hz CAN I/O
+        # on self._mj_lock (which Viser's 60 Hz 3D scene update holds for ~15-25 ms).
+        if self._pace_remote_backend == "hardware":
+            with self._pace_hw_io_lock:
+                rig = self._pace_remote_rig
+                if rig is None:
+                    raise RuntimeError("PACE 远程会话尚未打开")
+                if self.estop_active:
+                    rig.disable_all(repeats=3)
+                    raise RuntimeError(f"数字孪生急停已触发: {self.estop_reason}")
+                parsed = {
+                    name: (float(v[0]), float(v[1]), float(v[2]), float(v[3]), float(v[4]))
+                    for name, v in commands.items()
+                }
+                fb = rig.send_mit_robot(parsed, wait_ms=float(wait_ms))
+                self._pace_hw_last_fb = fb
+                for name, (_, _, q_des, _, _) in parsed.items():
+                    j = self.pace_cfg.by_name.get(name)
+                    if j is not None:
+                        self._pace_remote_q_target[MJCF_TO_IDX[j.mjcf_name]] = q_des
+                self._pace_remote_step_count += 1
+                step_now = self._pace_remote_step_count
+            if self._mj_lock.acquire(blocking=False):
+                try:
+                    self._sync_pace_remote_to_mjdata()
+                finally:
+                    self._mj_lock.release()
+            return {"ok": True, "step": step_now, "feedback": self._feedback_to_dict(fb)}
+
+        with self._mj_lock:
+            if self._pace_remote_rig is None:
+                raise RuntimeError("PACE 远程会话尚未打开")
+            if self.estop_active:
+                self._pace_remote_rig.disable_all(repeats=3)
+                raise RuntimeError(f"数字孪生急停已触发: {self.estop_reason}")
+            parsed = {
+                name: (float(v[0]), float(v[1]), float(v[2]), float(v[3]), float(v[4]))
+                for name, v in commands.items()
+            }
+            for name, (_, _, q_des, _, _) in parsed.items():
+                j = self.pace_cfg.by_name.get(name)
+                if j is not None:
+                    self._pace_remote_q_target[MJCF_TO_IDX[j.mjcf_name]] = q_des
+            fb = self._pace_remote_rig.send_mit_robot(parsed, wait_ms=float(wait_ms))
+            self._pace_remote_step_count += 1
+            self._sync_pace_remote_to_mjdata()
+            return {"ok": True, "step": self._pace_remote_step_count, "feedback": self._feedback_to_dict(fb)}
+
+    def pace_remote_disable_all(self, repeats: int = 3) -> dict[str, Any]:
+        if self._pace_remote_backend == "hardware":
+            with self._pace_hw_io_lock:
+                rig = self._pace_remote_rig
+                if rig is None:
+                    return {"ok": True, "feedback": {}}
+                fb = rig.disable_all(repeats=repeats)
+                self._pace_hw_last_fb = fb
+            if self._mj_lock.acquire(blocking=False):
+                try:
+                    self._sync_pace_remote_to_mjdata()
+                finally:
+                    self._mj_lock.release()
+            return {"ok": True, "feedback": self._feedback_to_dict(fb)}
+        with self._mj_lock:
+            if self._pace_remote_rig is None:
+                return {"ok": True, "feedback": {}}
+            fb = self._pace_remote_rig.disable_all(repeats=repeats)
+            self._sync_pace_remote_to_mjdata()
+            return {"ok": True, "feedback": self._feedback_to_dict(fb)}
+
+    def pace_remote_clear_faults(self, joint_names: list[str] | None = None) -> dict[str, Any]:
+        with self._mj_lock:
+            if self._pace_remote_rig is not None:
+                self._pace_remote_rig.clear_faults(joint_names)
+            return {"ok": True}
+
+    def pace_remote_read_registers(self, joint_name: str) -> dict[str, Any]:
+        with self._mj_lock:
+            if self._pace_remote_rig is not None and self._pace_remote_backend == "hardware":
+                regs = self._pace_remote_rig.read_registers(joint_name)
+                return {"ok": True, "registers": regs}
+            j = self.pace_cfg.get_joint(joint_name)
+            lim = j.mit_limits
+            regs = {
+                "CTRL_MODE": 1,
+                "PMAX": lim.p_max if lim else 12.5,
+                "VMAX": lim.v_max if lim else 30.0,
+                "TMAX": lim.t_max if lim else 10.0,
+                "TIMEOUT": 500,
+            }
+            return {"ok": True, "registers": regs}
+
+    def pace_remote_close(self) -> dict[str, Any]:
+        with self._mj_lock:
+            resume_hw = self._pace_hw_resume_mirror
+            self._pace_hw_resume_mirror = False
+            if self._pace_remote_rig is not None:
+                try:
+                    self._pace_remote_rig.disable_all(repeats=3)
+                    self._pace_remote_rig.close()
+                except Exception:
+                    pass
+                self._pace_remote_rig = None
+                self._pace_remote_joints = []
+            self._pace_hw_last_fb = {}
+            self._pace_remote_backend = "twin_sim"
+            self._pace_remote_label = "idle"
+            if resume_hw and self.hw_mirror is not None:
+                try:
+                    self.hw_mirror.start()
+                except Exception:
+                    pass
+            return {"ok": True}
+
+    def pace_remote_status(self) -> dict[str, Any]:
+        with self._mj_lock:
+            rig = self._pace_remote_rig
+            applied = None
+            if rig is not None and self._pace_remote_backend == "twin_sim" and hasattr(rig, "model"):
+                applied = {
+                    "armature": [round(float(rig.model.dof_armature[rig.vadr[i]]), 6) for i in range(len(rig.joints))],
+                    "damping": [round(float(rig.model.dof_damping[rig.vadr[i]]), 5) for i in range(len(rig.joints))],
+                    "friction": [round(float(rig.model.dof_frictionloss[rig.vadr[i]]), 5) for i in range(len(rig.joints))],
+                    "bias": [round(float(rig.bias[i]), 5) for i in range(len(rig.joints))],
+                    "delay_steps": int(rig.delay_steps),
+                }
+            hw_summary = self.hw_mirror.get_snapshot()["summary"] if self.hw_mirror is not None else None
+            return {
+                "ok": True,
+                "mode": self.mode.value,
+                "mode_label": self.mode.label_zh,
+                "remote_backend": self._pace_remote_backend,
+                "session_open": rig is not None,
+                "joints": [j.name for j in self._pace_remote_joints],
+                "enabled_joints": sorted(getattr(rig, "enabled", [])) if rig is not None else [],
+                "step_count": self._pace_remote_step_count,
+                "estop_active": bool(self.estop_active),
+                "estop_reason": self.estop_reason,
+                "use_xml_limits": bool(self.use_xml_limits),
+                "hw_mirror_connected": bool(hw_summary.connected) if hw_summary is not None else False,
+                "hw_mirror_online_total": int(hw_summary.online_total) if hw_summary is not None else 0,
+                "sim_params_configured": self._pace_remote_sim_params,
+                "sim_params_applied": applied,
+            }
 
     def get_latest_snapshot(self) -> RobotStateSnapshot | None:
         return self._last_snapshot

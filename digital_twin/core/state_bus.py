@@ -57,6 +57,7 @@ class TwinMode(str, Enum):
     REPLAY = "replay"             # Playback recorded raw_hardware_log.npz / chirp_data.pt with shadow target
     SIM_PD_TUNE = "sim_pd_tune"   # Hanging fixed-base MuJoCo PD tuning + mouse-drag disturbance
     REAL_PD_TUNE = "real_pd_tune" # Real-hardware per-joint PD tuning with 8-layer safety & interference guard
+    PACE_REMOTE = "pace_remote"   # Remote PACE identification mode (exposes real-equivalent MIT motor API over bridge)
 
     @property
     def label_zh(self) -> str:
@@ -67,6 +68,7 @@ class TwinMode(str, Enum):
             TwinMode.REPLAY: "轨迹回放 · Replay",
             TwinMode.SIM_PD_TUNE: "仿真 PD 调试 · Sim PD",
             TwinMode.REAL_PD_TUNE: "实机 PD 调试 · Real PD",
+            TwinMode.PACE_REMOTE: "PACE 辨识受控 · Twin Sim",
         }[self]
 
 

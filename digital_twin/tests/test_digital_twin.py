@@ -653,8 +653,8 @@ class TestDigitalTwinOffline(unittest.TestCase):
                 ok_unlk_b, _ = app.action_pd_apply_preset("biped_stand")
                 self.assertTrue(ok_unlk_b)
 
-                # 5) Real-time interference check:
-                # 5a) Unpowered hanging arms (-82.3 deg / +76.3 deg) MUST be ignored when tuning leg joints!
+                # 5) Real-time interference check & updated arm_roll safe box [-85, 27] / [-27, 85] + global XML switch:
+                # 5a) Unpowered hanging arms (-82.3 deg / +76.3 deg) are valid under both leg tuning and updated arm_roll safe box!
                 hanging_arm_q = np.zeros(NUM_DOF, dtype=np.float64)
                 l_ar_idx = app.backend.pace_cfg.by_name["left_arm_roll"].mjcf_name
                 r_ar_idx = app.backend.pace_cfg.by_name["right_arm_roll"].mjcf_name
@@ -666,27 +666,52 @@ class TestDigitalTwinOffline(unittest.TestCase):
                     use_xml_limits=False,
                 )
                 self.assertTrue(ok_leg)
-                # 5b) When tuning left_arm_roll itself: blocked under safe-box [-70, 30], allowed under XML real limit [-90, 90]!
-                ok_arm_safe, _, msg_arm_safe = app.backend.check_pose_interference(
+                ok_arm_within, _, _ = app.backend.check_pose_interference(
                     hanging_arm_q,
+                    active_mjcf_names={l_ar_idx, r_ar_idx},
+                    use_xml_limits=False,
+                )
+                self.assertTrue(ok_arm_within)
+                # 5b) Exceeding updated left_arm_roll safe box [-85, 27] (e.g. -88.5 deg): blocked under safe box, allowed under XML [-90, 90]!
+                extreme_arm_q = np.zeros(NUM_DOF, dtype=np.float64)
+                extreme_arm_q[CANONICAL_MJCF_JOINTS.index(l_ar_idx)] = math.radians(-88.5)
+                ok_arm_safe, _, msg_arm_safe = app.backend.check_pose_interference(
+                    extreme_arm_q,
                     active_mjcf_names={l_ar_idx},
                     use_xml_limits=False,
                 )
                 self.assertFalse(ok_arm_safe)
                 self.assertIn("安全防干涉限位", msg_arm_safe)
                 ok_arm_xml, _, _ = app.backend.check_pose_interference(
-                    hanging_arm_q,
+                    extreme_arm_q,
                     active_mjcf_names={l_ar_idx},
                     use_xml_limits=True,
                 )
                 self.assertTrue(ok_arm_xml)
-                # 5c) Toggle XML real-limits switch expands safe_bounds_deg cleanly
+                # 5c) Global XML limit toggle synchronizes backend, PD tuner, interference default, and all 23 manual sliders!
                 lo_safe, hi_safe = tuner.safe_bounds_deg("left_arm_roll")
-                tuner.use_xml_limits = True
+                self.assertAlmostEqual(app._slider_handles[l_ar_idx].min, -85.0, places=1)
+                self.assertAlmostEqual(app._slider_handles[l_ar_idx].max, 27.0, places=1)
+                self.assertAlmostEqual(app._slider_handles[r_ar_idx].min, -27.0, places=1)
+                self.assertAlmostEqual(app._slider_handles[r_ar_idx].max, 85.0, places=1)
+                app.action_set_global_xml_limits(True)
+                self.assertTrue(app.backend.use_xml_limits)
+                self.assertTrue(tuner.use_xml_limits)
+                self.assertTrue(bool(app.twin_cfg["safety"]["use_xml_limits"]))
+                self.assertAlmostEqual(app._slider_handles[l_ar_idx].min, -90.0, places=1)
+                self.assertAlmostEqual(app._slider_handles[l_ar_idx].max, 90.0, places=1)
+                ok_arm_global_xml, _, _ = app.backend.check_pose_interference(
+                    extreme_arm_q,
+                    active_mjcf_names={l_ar_idx},
+                )
+                self.assertTrue(ok_arm_global_xml)
                 lo_xml, hi_xml = tuner.safe_bounds_deg("left_arm_roll")
                 self.assertLess(lo_xml, lo_safe)
                 self.assertGreater(hi_xml, hi_safe)
-                tuner.use_xml_limits = False
+                app.action_set_global_xml_limits(False)
+                self.assertFalse(app.backend.use_xml_limits)
+                self.assertAlmostEqual(app._slider_handles[l_ar_idx].min, -85.0, places=1)
+                self.assertAlmostEqual(app._slider_handles[l_ar_idx].max, 27.0, places=1)
 
                 bad_q = np.zeros(NUM_DOF, dtype=np.float64)
                 bad_q[0] = math.radians(135.0)  # exceeds left_arm_pitch safe limit 120 deg
@@ -796,6 +821,113 @@ class TestDigitalTwinOffline(unittest.TestCase):
                 self.assertEqual(len(csvs), 2)
             finally:
                 app.close()
+
+    def test_mirror_mode_23dof_step_jog_and_limit_guards(self) -> None:
+        cfg = yaml.safe_load((REPO_ROOT / "digital_twin" / "configs" / "twin_config.yaml").read_text(encoding="utf-8"))
+        app = PikachuDigitalTwinApp(
+            cfg,
+            host="127.0.0.1",
+            port=0,
+            use_mock_hw=True,
+            use_mock_imu=True,
+        )
+        try:
+            # 1) All 23 sliders are disabled (read-only) and every joint has a ±5° step button group
+            self.assertEqual(len(app._slider_handles), NUM_DOF)
+            self.assertEqual(len(app._jog_btn_handles), NUM_DOF)
+            for h in app._slider_handles.values():
+                self.assertTrue(h.disabled)
+
+            # 2) Arming outside SYNC_MIRROR is rejected
+            ok_out, msg_out = app.action_mirror_jog_toggle_arm(safety_confirmed=True)
+            self.assertFalse(ok_out)
+            self.assertIn("实机镜像映射", msg_out)
+
+            # 3) Enter SYNC_MIRROR -> jog before arming is rejected; arm without safety checkbox is rejected
+            app.action_one_click_sync()
+            ok_unarmed, msg_unarmed = app.action_joint_jog_step("left_hip_pitch_joint", +5.0)
+            self.assertFalse(ok_unarmed)
+            self.assertIn("未使能", msg_unarmed)
+
+            ok_nocb, msg_nocb = app.action_mirror_jog_toggle_arm(safety_confirmed=False)
+            self.assertFalse(ok_nocb)
+            self.assertIn("勾选", msg_nocb)
+
+            # 4) Arm all 20 DM motors in SYNC_MIRROR with safety confirmed -> holds current angle cleanly
+            ok_arm, _ = app.action_mirror_jog_toggle_arm(safety_confirmed=True)
+            self.assertTrue(ok_arm)
+            self.assertTrue(app._mirror_jog_active)
+            self.assertTrue(app.hw_mirror.pd_active)
+            self.assertEqual(len(app.hw_mirror.pd_armed_joints), 20)
+            self.assertEqual(app._mirror_jog_arm_btn.color, "red")
+
+            # 5) ±5° step on left_hip_pitch updates real motor target by exact +5.0° / -5.0°
+            q0_deg = math.degrees(app._mirror_jog_targets_rad["left_hip_pitch"])
+            ok_p, _ = app.action_joint_jog_step("left_hip_pitch_joint", +5.0)
+            self.assertTrue(ok_p)
+            self.assertAlmostEqual(math.degrees(app._mirror_jog_targets_rad["left_hip_pitch"]), q0_deg + 5.0, places=1)
+            self.assertAlmostEqual(
+                math.degrees(app.hw_mirror.get_pd_commands()["left_hip_pitch"].q_des_rad),
+                q0_deg + 5.0,
+                places=1,
+            )
+            ok_m, _ = app.action_joint_jog_step("left_hip_pitch_joint", -5.0)
+            self.assertTrue(ok_m)
+            self.assertAlmostEqual(math.degrees(app._mirror_jog_targets_rad["left_hip_pitch"]), q0_deg, places=1)
+
+            # 6) Strict global SAFE limit enforcement: left_hip_pitch safe [-45°, +115°], xml [-139.8°, +139.8°]
+            app._mirror_jog_targets_rad["left_hip_pitch"] = math.radians(113.0)
+            ok_over_safe, msg_over_safe = app.action_joint_jog_step("left_hip_pitch_joint", +5.0)
+            self.assertFalse(ok_over_safe)
+            self.assertIn("限位拦截", msg_over_safe)
+            self.assertAlmostEqual(math.degrees(app._mirror_jog_targets_rad["left_hip_pitch"]), 113.0, places=2)
+
+            # 7) Switch global parameter to XML limits -> +5° to 118° is now ALLOWED, while exceeding XML 139.8° is REJECTED!
+            app.action_set_global_xml_limits(True)
+            ok_xml_step, _ = app.action_joint_jog_step("left_hip_pitch_joint", +5.0)
+            self.assertTrue(ok_xml_step)
+            self.assertAlmostEqual(math.degrees(app._mirror_jog_targets_rad["left_hip_pitch"]), 118.0, places=1)
+            # Tightening global XML -> safe limits while armed & holding at 118° (>115°) MUST be blocked (no snap!)
+            msg_tight = app.action_set_global_xml_limits(False)
+            self.assertIn("已拦截", msg_tight)
+            self.assertTrue(app.backend.use_xml_limits)
+            # Stepping past XML upper limit 139.8° MUST be rejected
+            app._mirror_jog_targets_rad["left_hip_pitch"] = math.radians(137.0)
+            ok_over_xml, msg_over_xml = app.action_joint_jog_step("left_hip_pitch_joint", +5.0)
+            self.assertFalse(ok_over_xml)
+            self.assertIn("限位拦截", msg_over_xml)
+            self.assertAlmostEqual(math.degrees(app._mirror_jog_targets_rad["left_hip_pitch"]), 137.0, places=2)
+
+            # 8) Servo joint in SYNC_MIRROR real mode is cleanly refused (DM-only hardware)
+            ok_sv, msg_sv = app.action_joint_jog_step("head_yaw_joint", +5.0)
+            self.assertFalse(ok_sv)
+            self.assertIn("舵机", msg_sv)
+
+            # 9) Stepping SYNC_MIRROR backend reflects jog target and sets active_experiment="live_hardware_mirror(jog_armed)"
+            snap = app.backend.step(substeps=1)
+            self.assertEqual(snap.active_experiment, "live_hardware_mirror(jog_armed)")
+
+            # 10) Leaving SYNC_MIRROR automatically disarms all 20 motors!
+            app.backend.set_mode(TwinMode.IN_AIR)
+            app._refresh_top_bar_buttons()
+            self.assertFalse(app.hw_mirror.pd_active)
+            self.assertFalse(app._mirror_jog_active)
+
+            # 11) IN_AIR simulation mode ±5° step obeys the exact same global limit rejection
+            app.action_set_global_xml_limits(False)
+            app.backend.set_manual_joint("left_arm_roll_joint", math.radians(24.0))
+            ok_sim_over, msg_sim_over = app.action_joint_jog_step("left_arm_roll_joint", +5.0)
+            self.assertFalse(ok_sim_over)
+            self.assertIn("限位拦截", msg_sim_over)
+            ok_sim_ok, _ = app.action_joint_jog_step("left_arm_roll_joint", -5.0)
+            self.assertTrue(ok_sim_ok)
+            self.assertAlmostEqual(
+                math.degrees(float(app.backend.manual_target_q[CANONICAL_MJCF_JOINTS.index("left_arm_roll_joint")])),
+                19.0,
+                places=1,
+            )
+        finally:
+            app.close()
 
 
 if __name__ == "__main__":

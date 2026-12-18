@@ -104,3 +104,7 @@ class MyOnnxPolicyExperiment(TwinExperiment):
         q_des = ...
         return RobotCommand(q_des=q_des)
 ```
+
+## PACE 采集与辨识
+
+新增与实机 `BaseRigInterface` 同接口的 `core/pace_rig.py`，使用真实 V038 MuJoCo 动力学。运行 `python3 digital_twin/pace.py smoke --geometry` 演练四肢采集与轨迹检查，默认不拟合。完整流程见 [孪生优先操作手册](../02-real2sim-pace/docs/TWIN_FIRST_WORKFLOW.md)。头部增益保持原值，当前不采头部或舵机。

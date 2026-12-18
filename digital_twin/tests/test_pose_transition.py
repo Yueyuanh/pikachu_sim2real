@@ -227,8 +227,10 @@ class TestWholePoseTransition(unittest.TestCase):
         for name, bounds in expected.items():
             actual = tuple(map(math.degrees, pose_command_bounds_rad(self.tuner.pace_cfg, name)))
             np.testing.assert_allclose(actual, bounds, atol=1e-8)
-        # The general PACE safe box is preserved; the new limits apply to whole-pose entry.
-        self.assertAlmostEqual(math.degrees(self.tuner.pace_cfg.by_name['right_arm_roll'].safe_range_rad[1]), 70.0)
+            safe_actual = tuple(map(math.degrees, self.tuner.pace_cfg.by_name[name].safe_range_rad))
+            np.testing.assert_allclose(safe_actual, bounds, atol=1e-6)
+            xml_actual = tuple(map(math.degrees, pose_command_bounds_rad(self.tuner.pace_cfg, name, use_xml_limits=True)))
+            np.testing.assert_allclose(xml_actual, (-88.5, 88.5), atol=1e-6)
 
 
 if __name__ == '__main__':

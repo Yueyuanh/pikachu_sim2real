@@ -455,6 +455,8 @@ class DualUSB2CANFDMirror(BaseHardwareMirror):
             if cmd.role == "pose":
                 lo_r, hi_r = pose_command_bounds_rad(self.cfg, jname, use_xml_limits=cmd.use_xml_limits)
                 base_rng = (lo_r, hi_r)
+            elif cmd.role == "mirror_jog":
+                lo_r, hi_r = float(base_rng[0]), float(base_rng[1])
             q_des_c = max(lo_r, min(hi_r, float(cmd.q_des_rad)))
             q_meas = float(snap["joint_pos"][idx])
             lim_tag = "真实机械限位" if cmd.use_xml_limits else "安全范围"
@@ -523,6 +525,8 @@ class DualUSB2CANFDMirror(BaseHardwareMirror):
                 hi_r = float(base_rng[1]) - margin_r
                 if cmd.role == "pose":
                     lo_r, hi_r = pose_command_bounds_rad(self.cfg, jname, use_xml_limits=cmd.use_xml_limits)
+                elif cmd.role == "mirror_jog":
+                    lo_r, hi_r = float(base_rng[0]), float(base_rng[1])
                 q_des_c = max(lo_r, min(hi_r, float(cmd.q_des_rad)))
                 self._pd_commands[jname] = JointPDCommand(
                     name=cmd.name,

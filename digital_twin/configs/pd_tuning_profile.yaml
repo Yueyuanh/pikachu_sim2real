@@ -29,7 +29,7 @@ joints:
     real_kd: 0.95
     center_deg: 5.0
     step_amp_deg: 2.8
-    sine_amp_deg: 3.5
+    sine_amp_deg: 5.5
     sine_freq_hz: 0.5
     hold_target_deg: 5.0
     sim_recorded: false
@@ -109,7 +109,7 @@ joints:
     real_kd: 0.95
     center_deg: -5.0
     step_amp_deg: 2.8
-    sine_amp_deg: 3.5
+    sine_amp_deg: 5.5
     sine_freq_hz: 0.5
     hold_target_deg: -5.0
     sim_recorded: false

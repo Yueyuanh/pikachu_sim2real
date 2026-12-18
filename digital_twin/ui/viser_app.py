@@ -29,7 +29,14 @@ from ..core.experiment_hooks import (
 from ..core.hardware_bridge import BaseHardwareMirror, DualUSB2CANFDMirror, MockHardwareMirror
 from ..core.imu_driver import BaseImuSource, HipnucSerialImuDriver, MockImuDriver
 from ..core.mjlab_backend import MjlabDigitalTwinBackend
-from ..core.pd_tuner import PDBatchRunner, PDTestRecorder, pose_command_bounds_rad
+from ..core.pace_bridge_server import TwinPaceBridgeServer
+from ..core.pd_tuner import (
+    ACTUATOR_PD_LIMITS,
+    JointPDCommand,
+    PDBatchRunner,
+    PDTestRecorder,
+    pose_command_bounds_rad,
+)
 from ..core.state_bus import CANONICAL_MJCF_JOINTS, MJCF_TO_IDX, RobotStateSnapshot, TwinMode
 
 UI_DIR = Path(__file__).resolve().parent
@@ -150,11 +157,16 @@ def format_hud_payload(
             else "安全监看正常 · 23-DoF 无干涉 / 无故障"
         )
     idxs = motor_indices if motor_indices is not None else list(range(min(20, len(snap.joint_pos))))
-    show_des = snap.mode in (
-        TwinMode.SIM_PD_TUNE,
-        TwinMode.REAL_PD_TUNE,
-        TwinMode.IN_AIR,
-        TwinMode.REPLAY,
+    show_des = (
+        snap.mode in (
+            TwinMode.SIM_PD_TUNE,
+            TwinMode.REAL_PD_TUNE,
+            TwinMode.IN_AIR,
+            TwinMode.REPLAY,
+            TwinMode.PACE_REMOTE,
+        )
+        or snap.active_experiment == "live_hardware_mirror(jog_armed)"
+        or snap.active_experiment.startswith("live_hardware_mirror(pace_hw:")
     )
     t_plot = float(plot_time_s) if plot_time_s is not None else (
         float(snap.timestamp_s)
@@ -346,6 +358,11 @@ class PikachuDigitalTwinApp:
         self.show_com_overlay = False
         self.show_base_axes = True
         self._slider_handles: dict[str, Any] = {}
+        self._jog_btn_handles: dict[str, Any] = {}
+        self._mirror_jog_active: bool = False
+        self._mirror_jog_targets_rad: dict[str, float] = {}
+        self._mirror_jog_step_deg: float = 5.0
+        self._last_slider_mirror_sync: float = 0.0
         self._syncing_sliders = False
         self._syncing_pd_ui = False
         self._pd_drag_enabled = True
@@ -361,6 +378,24 @@ class PikachuDigitalTwinApp:
 
         self._setup_camera_on_connect()
         self._build_gui()
+
+        # Companion HTTP/1.1 PACE Motor Bridge (exposes exact real-motor MIT API for PACE Web platform)
+        bridge_cfg = twin_cfg.get("pace_bridge", {})
+        self.pace_bridge: TwinPaceBridgeServer | None = None
+        self.pace_bridge_port: int = 0
+        if bool(bridge_cfg.get("enabled", True)):
+            b_port = 0 if (port == 0) else int(bridge_cfg.get("port", self.port + 1))
+            b_host = str(bridge_cfg.get("host", "127.0.0.1"))
+            self.pace_bridge = TwinPaceBridgeServer(
+                self.backend,
+                host=b_host,
+                port=b_port,
+                viser_port=self.port,
+                on_mode_changed=self._on_pace_remote_mode_sync,
+                on_estop=self.action_estop,
+                write_discovery=(port != 0),
+            )
+            self.pace_bridge_port = self.pace_bridge.start()
         init_snap = self.backend.step(dt_wall=0.0, substeps=0)
         self._update_overlays(init_snap)
         self._refresh_top_bar_buttons()
@@ -382,6 +417,64 @@ class PikachuDigitalTwinApp:
                 handle.value = round(math.degrees(float(q_rad[idx])), 1)
         finally:
             self._syncing_sliders = False
+
+    def _sync_manual_slider_bounds(self) -> None:
+        """Sync all 23 manual joint slider bounds to active global limits (XML vs STL safe box)."""
+        use_xml = bool(self.backend.use_xml_limits)
+        self._syncing_sliders = True
+        try:
+            for mjcf_name, handle in self._slider_handles.items():
+                j = self.backend.pace_cfg.by_mjcf[mjcf_name]
+                lo_d, hi_d = j.xml_range_deg if use_xml else j.safe_range_deg
+                lo_r = round(lo_d, 1)
+                hi_r = round(hi_d, 1)
+                handle.min = lo_r
+                handle.max = hi_r
+                handle.value = max(lo_r, min(hi_r, float(handle.value)))
+        finally:
+            self._syncing_sliders = False
+
+    def action_set_global_xml_limits(self, enabled: bool) -> str:
+        """Global toggle: synchronize all safety, clamp, slider, and PD limits to URDF/XML limits."""
+        with self.backend._mj_lock:
+            flag = bool(enabled)
+            # Hardware safety: if mirror-jog is armed and tightening XML -> safe box, refuse while any motor is outside safe box
+            if (not flag) and self._mirror_jog_active and self.hw_mirror.pd_active:
+                for j in self._dm_joints:
+                    q_t = self._mirror_jog_targets_rad.get(j.name)
+                    if q_t is None:
+                        continue
+                    lo_s, hi_s = j.safe_range_rad
+                    if q_t < lo_s - math.radians(0.5) or q_t > hi_s + math.radians(0.5):
+                        self._syncing_pd_ui = True
+                        try:
+                            self._pd_xml_limits_cb.value = True
+                        finally:
+                            self._syncing_pd_ui = False
+                        msg = (
+                            f"[已拦截] 当前实机 `{j.name}` 保持角 `{math.degrees(q_t):+.1f}°` 超出安全防干涉限位 "
+                            f"`[{j.safe_range_deg[0]:+.1f}°, {j.safe_range_deg[1]:+.1f}°]`，请先步进回安全范围或失能后再切回安全限位"
+                        )
+                        self._quick_status_md.content = msg
+                        self._mirror_jog_status_md.content = msg
+                        return msg
+            self.backend.set_use_xml_limits(flag)
+            if self._mirror_jog_active and self.hw_mirror.pd_active and self._mirror_jog_targets_rad:
+                plan = self._build_mirror_jog_plan(self._mirror_jog_targets_rad)
+                self.hw_mirror.update_pd_targets(plan, require_same_joints=True)
+            self._sync_manual_slider_bounds()
+            self._sync_pd_ui_from_tuner()
+            msg = (
+                "全局限位已切换：同步至 XML 真实机械限位（全模式/滑块/步进/PD/保护统一生效）"
+                if flag
+                else "全局限位已切换：使用 STL 安全防干涉限位（全模式/滑块/步进/PD/保护统一生效）"
+            )
+            self._quick_status_md.content = msg
+            self._pd_status_md.content = msg
+            if hasattr(self, "_mirror_jog_status_md"):
+                self._mirror_jog_status_md.content = msg
+            self._push_hud_now()
+            return msg
 
     def _build_gui(self) -> None:
         gui = self.server.gui
@@ -427,6 +520,7 @@ class PikachuDigitalTwinApp:
                     TwinMode.REPLAY.value,
                     TwinMode.SIM_PD_TUNE.value,
                     TwinMode.REAL_PD_TUNE.value,
+                    TwinMode.PACE_REMOTE.value,
                 ],
                 initial_value=self.backend.mode.value,
             )
@@ -465,6 +559,17 @@ class PikachuDigitalTwinApp:
                 self.backend.set_experiment(HoldPoseExperiment(self.backend.manual_target_q))
                 self.backend.reset_pose(mapping[preset_grp.value])
                 self._sync_sliders_from_backend(self.backend.manual_target_q)
+
+            self._pd_xml_limits_cb = gui.add_checkbox(
+                "安全限位同步至 XML 真实机械限位 (全局生效)",
+                initial_value=bool(self.backend.use_xml_limits),
+            )
+
+            @self._pd_xml_limits_cb.on_update
+            def _on_global_xml_limits(_) -> None:
+                if self._syncing_pd_ui:
+                    return
+                self.action_set_global_xml_limits(bool(self._pd_xml_limits_cb.value))
 
             ctrl_grp = gui.add_button_group(
                 "仿真控制",
@@ -542,10 +647,6 @@ class PikachuDigitalTwinApp:
                 "自动固定串联上游关节",
                 initial_value=True,
             )
-            self._pd_xml_limits_cb = gui.add_checkbox(
-                "限位扩大至真实机械限位 (URDF/XML，非使能关节默认忽略)",
-                initial_value=False,
-            )
             self._pd_drag_cb = gui.add_checkbox(
                 "鼠标直接拖动肢体施力 (仅仿真)",
                 initial_value=self._pd_drag_enabled,
@@ -611,7 +712,6 @@ class PikachuDigitalTwinApp:
                     self._leave_whole_pose()
                     is_real = self.backend.mode == TwinMode.REAL_PD_TUNE
                     self.backend.pd_tuner.auto_lock_upstream = bool(self._pd_upstream_cb.value)
-                    self.backend.pd_tuner.use_xml_limits = bool(self._pd_xml_limits_cb.value)
                     tgt = float(self._pd_target_sl.value)
                     amp = float(self._pd_amp_sl.value)
                     self.backend.pd_tuner.update_active_params(
@@ -639,7 +739,6 @@ class PikachuDigitalTwinApp:
                 self._pd_amp_sl,
                 self._pd_sine_freq_sl,
                 self._pd_upstream_cb,
-                self._pd_xml_limits_cb,
             ):
                 _h.on_update(_on_pd_param_change)
 
@@ -1029,7 +1128,7 @@ class PikachuDigitalTwinApp:
                         self.backend.set_mode(TwinMode.REPLAY)
                         mode_dd.value = TwinMode.REPLAY.value
 
-        # === 4. Per-Limb 23-DoF Manual Sliders (STL Safe Range) ===
+        # === 4. Per-Limb 23-DoF Step Jog Control (Read-Only Sliders + ±5° Buttons; Supports Real Mirror Mode) ===
         limb_groups = [
             ("左腿 5 DoF (lower/ch0)", "leg_l"),
             ("右腿 5 DoF (lower/ch1)", "leg_r"),
@@ -1037,7 +1136,23 @@ class PikachuDigitalTwinApp:
             ("右臂 4 DoF (upper/ch1)", "arm_r"),
             ("头部 & 尾部 5 DoF", "head_tail"),
         ]
-        with gui.add_folder("23 关节交互调试 (STL安全框)", expand_by_default=False):
+        with gui.add_folder("23 关节交互调试", expand_by_default=False):
+            self._mirror_jog_confirm_cb = gui.add_checkbox(
+                "确认机器人摆放/吊装位置安全、方向与零点无误，允许镜像模式实机使能",
+                initial_value=False,
+            )
+            self._mirror_jog_arm_btn = gui.add_button(
+                "使能全部 20 颗达妙电机 (镜像 ±5° 控制 · 未使能)",
+                color="blue",
+            )
+            self._mirror_jog_status_md = gui.add_markdown(
+                "说明：滑块已禁用（仅作实时角度显示）；请使用下方左右 `-5° / +5°` 按钮按 5° 安全步进，严格受全局限位约束（超限拒绝设置）。"
+            )
+
+            @self._mirror_jog_arm_btn.on_click
+            def _on_mirror_jog_arm(_) -> None:
+                self.action_mirror_jog_toggle_arm()
+
             for title, gkey in limb_groups:
                 if gkey == "head_tail":
                     jlist = [
@@ -1048,7 +1163,7 @@ class PikachuDigitalTwinApp:
                     jlist = [j for j in self.backend.pace_cfg.joints if j.group == gkey]
                 with gui.add_folder(title, expand_by_default=False):
                     for j in jlist:
-                        lo_d, hi_d = j.safe_range_deg
+                        lo_d, hi_d = j.xml_range_deg if self.backend.use_xml_limits else j.safe_range_deg
                         init_d = round(math.degrees(float(self.backend.manual_target_q[MJCF_TO_IDX[j.mjcf_name]])), 1)
                         sl = gui.add_slider(
                             f"{j.name} (°)",
@@ -1056,16 +1171,24 @@ class PikachuDigitalTwinApp:
                             max=round(hi_d, 1),
                             step=0.5,
                             initial_value=max(round(lo_d, 1), min(round(hi_d, 1), init_d)),
+                            disabled=True,
                         )
                         self._slider_handles[j.mjcf_name] = sl
+                        jog_grp = gui.add_button_group(
+                            f"{j.name} 步进",
+                            options=("-5°", "+5°"),
+                        )
+                        self._jog_btn_handles[j.mjcf_name] = jog_grp
 
-                        def _make_cb(mjcf_nm: str, slider_h: Any):
+                        def _make_jog_cb(mjcf_nm: str, grp_h: Any):
                             def _cb(_) -> None:
-                                if not self._syncing_sliders:
-                                    self.backend.set_manual_joint(mjcf_nm, math.radians(float(slider_h.value)))
+                                if grp_h.value == "-5°":
+                                    self.action_joint_jog_step(mjcf_nm, -self._mirror_jog_step_deg)
+                                elif grp_h.value == "+5°":
+                                    self.action_joint_jog_step(mjcf_nm, +self._mirror_jog_step_deg)
                             return _cb
 
-                        sl.on_update(_make_cb(j.mjcf_name, sl))
+                        jog_grp.on_click(_make_jog_cb(j.mjcf_name, jog_grp))
 
         # === 5. 3D Overlays, Hanging Rig & mjlab Skybox ===
         with gui.add_folder("3D 悬空工装与视觉叠加层", expand_by_default=False):
@@ -1338,6 +1461,21 @@ class PikachuDigitalTwinApp:
                 self._pd_real_toggle_btn.label = "使能当前关节 (实机失能安全态)"
                 self._pd_real_toggle_btn.color = "blue"
 
+        # 5) Mirror-mode 20-motor jog enable toggle button
+        if self._mirror_jog_active and not (in_sync and pd_armed):
+            self._mirror_jog_active = False
+            self._mirror_jog_targets_rad.clear()
+        if hasattr(self, "_mirror_jog_arm_btn"):
+            if self._mirror_jog_active and in_sync and pd_armed:
+                self._mirror_jog_arm_btn.label = f"停止并失能全部 {len(self.hw_mirror.pd_armed_joints)} 颗达妙电机 (镜像步进使能中)"
+                self._mirror_jog_arm_btn.color = "red"
+            elif in_sync:
+                self._mirror_jog_arm_btn.label = "使能全部 20 颗达妙电机 (镜像 ±5° 控制 · 未使能)"
+                self._mirror_jog_arm_btn.color = "blue"
+            else:
+                self._mirror_jog_arm_btn.label = "使能全部 20 颗达妙电机 (需先切至实机镜像映射模式)"
+                self._mirror_jog_arm_btn.color = "gray"
+
         if self.backend.pd_tuner.pose_name is not None:
             self._refresh_pd_info_md()
 
@@ -1443,6 +1581,8 @@ class PikachuDigitalTwinApp:
 
     def action_sync_disconnect(self) -> None:
         """Button action: disconnect both 20-motor CAN and HiPNUC IMU, return safely to IN_AIR."""
+        self._mirror_jog_active = False
+        self._mirror_jog_targets_rad.clear()
         self.backend.sync_paused = False
         self.hw_mirror.stop()
         self.imu_source.stop()
@@ -1976,9 +2116,17 @@ class PikachuDigitalTwinApp:
     def action_pd_stop_batch(self, reason: str = "手动中止") -> dict[str, Any]:
         """Immediately halt active automated batch, save partial data, and disarm real motors."""
         with self.backend._mj_lock:
+            if self.pd_batch.active and not self.pd_batch.stop_event:
+                self.pd_batch.stop_event = {
+                    "reason": reason,
+                    "joint": self.pd_batch.current_joint,
+                    "phase": self.pd_batch.current_phase_name,
+                    "monotonic_s": time.monotonic(),
+                }
             if self.pd_recorder.recording:
                 res_p = self.pd_recorder.stop_and_save()
                 if res_p.get("ok") and self.pd_batch.active:
+                    res_p["status"] = "partial"
                     self.pd_batch.results.append(res_p)
             if self.hw_mirror.pd_active:
                 self.hw_mirror.disarm_pd_control(reason=f"自动录测停止: {reason}")
@@ -2000,7 +2148,7 @@ class PikachuDigitalTwinApp:
         if not self.pd_batch.active:
             return
         if self.backend.estop_active:
-            self.action_pd_stop_batch(reason="急停触发自动中止")
+            self.action_pd_stop_batch(reason=self.backend.estop_reason or self.hw_mirror.pd_trip_reason or "急停触发自动中止")
             return
         if self.pd_batch.is_real:
             if self.backend.mode != TwinMode.REAL_PD_TUNE or not self.hw_mirror.pd_active:
@@ -2027,6 +2175,7 @@ class PikachuDigitalTwinApp:
         if self.pd_recorder.recording:
             res = self.pd_recorder.stop_and_save()
             if res.get("ok"):
+                res["status"] = "completed"
                 self.pd_batch.results.append(res)
         if self.pd_batch.is_real and self.hw_mirror.pd_active:
             self.hw_mirror.disarm_pd_control(reason=f"完成 {self.pd_batch.current_joint} 录测，安全失能换下一关节")
@@ -2042,7 +2191,7 @@ class PikachuDigitalTwinApp:
         self.pd_recorder.out_dir = self._pd_recorder_orig_dir
         fin = self.pd_batch.finish(aborted=False)
         msg = (
-            f"整组自动录测完成：**{fin['group_label']}**（{fin['completed']}/{fin['total']} 关节全通）  \n"
+            f"整组自动录测{'完成' if fin['ok'] else '存在缺失记录'}：**{fin['group_label']}**（完整 {fin['completed']}/{fin['total']}）  \n"
             f"整组日志与汇总已保存至：`{fin['run_dir']}`"
         )
         self._pd_status_md.content = msg
@@ -2063,14 +2212,251 @@ class PikachuDigitalTwinApp:
         self._quick_status_md.content = msg
         return {"ok": True, "profile": p}
 
+    def _build_mirror_jog_plan(self, targets_rad: dict[str, float]) -> dict[str, JointPDCommand]:
+        """Build 20-DM-motor real MIT PD hold plan for SYNC_MIRROR ±5° jog control."""
+        tuner = self.backend.pd_tuner
+        use_xml = bool(self.backend.use_xml_limits)
+        plan: dict[str, JointPDCommand] = {}
+        for j in self._dm_joints:
+            p = tuner.profiles[j.name]
+            kp, kd = tuner.clamp_gains(j.name, p.real_kp, p.real_kd, is_real=True)
+            lim = ACTUATOR_PD_LIMITS.get(j.actuator, ACTUATOR_PD_LIMITS["DM4310"])
+            plan[j.name] = JointPDCommand(
+                name=j.name,
+                mjcf_name=j.mjcf_name,
+                idx=MJCF_TO_IDX[j.mjcf_name],
+                role="mirror_jog",
+                q_des_rad=float(targets_rad[j.name]),
+                kp=kp,
+                kd=kd,
+                tau_trip_nm=lim["tau_trip_nm"],
+                vel_trip_rad_s=lim["vel_trip_rad_s"],
+                use_xml_limits=use_xml,
+            )
+        return plan
+
+    def action_mirror_jog_toggle_arm(self, *, safety_confirmed: bool | None = None) -> tuple[bool, str]:
+        """Toggle 20-DM-motor hardware enable for ±5° step control in SYNC_MIRROR mode."""
+        def _reject(msg: str) -> tuple[bool, str]:
+            self._mirror_jog_status_md.content = msg
+            self._quick_status_md.content = msg
+            self._refresh_top_bar_buttons()
+            return False, msg
+
+        with self.backend._mj_lock:
+            if safety_confirmed is not None:
+                self._mirror_jog_confirm_cb.value = bool(safety_confirmed)
+
+            if self._mirror_jog_active and self.hw_mirror.pd_active:
+                msg = self.hw_mirror.disarm_pd_control(reason="镜像步进控制手动失能")
+                self._mirror_jog_active = False
+                self._mirror_jog_targets_rad.clear()
+                self._mirror_jog_status_md.content = msg
+                self._quick_status_md.content = msg
+                self._refresh_top_bar_buttons()
+                self._push_hud_now()
+                return True, msg
+
+            if self.backend.mode != TwinMode.SYNC_MIRROR:
+                return _reject("[已拦截] 请先切至「实机镜像映射 (sync_mirror)」模式，再使能全部 20 颗电机进行实机控制")
+            if self.backend.estop_active or self.backend.sync_paused:
+                return _reject("[已拦截] 请先解除急停并保持同步映射处于运行状态")
+            if self.pd_batch.active or self.pd_recorder.recording:
+                return _reject("[已拦截] 请先停止当前自动录测/数据录制")
+            if not bool(self._mirror_jog_confirm_cb.value):
+                return _reject("[已拦截] 请先勾选「确认机器人摆放/吊装位置安全、方向与零点无误，允许镜像模式实机使能」")
+
+            snap = self.hw_mirror.get_snapshot()
+            indices = [MJCF_TO_IDX[j.mjcf_name] for j in self._dm_joints]
+            if not snap["summary"].connected or not np.all(snap["joint_online"][indices]):
+                return _reject("[已拦截] 镜像全机使能需要全部 20 颗达妙电机在线（请先连接实机并确认 20/20 在线）")
+
+            use_xml = bool(self.backend.use_xml_limits)
+            lim_label = "XML 真实机械限位" if use_xml else "安全防干涉限位"
+            targets_rad: dict[str, float] = {}
+            q_check = self.backend.mj_data.qpos[self.backend._qpos_adrs].copy()
+            for j in self._dm_joints:
+                idx = MJCF_TO_IDX[j.mjcf_name]
+                q_now = float(snap["joint_pos"][idx])
+                lo_r, hi_r = j.xml_range_rad if use_xml else j.safe_range_rad
+                xlo_r, xhi_r = j.xml_range_rad
+                if (
+                    q_now < lo_r - math.radians(1.0)
+                    or q_now > hi_r + math.radians(1.0)
+                    or q_now < xlo_r - math.radians(1.0)
+                    or q_now > xhi_r + math.radians(1.0)
+                ):
+                    return _reject(
+                        f"[限位拦截] 关节 `{j.name}` 当前角度 `{math.degrees(q_now):+.1f}°` 超出当前全局限位"
+                        f"（{lim_label} `[{math.degrees(lo_r):+.1f}°, {math.degrees(hi_r):+.1f}°]`），拒绝使能"
+                    )
+                q_hold = max(lo_r, min(hi_r, q_now))
+                targets_rad[j.name] = q_hold
+                q_check[idx] = q_hold
+
+            active_mjcf = {j.mjcf_name for j in self._dm_joints}
+            ok_int, _, msg_int = self.backend.check_pose_interference(
+                q_check,
+                active_mjcf_names=active_mjcf,
+                use_xml_limits=use_xml,
+            )
+            if not ok_int:
+                return _reject(f"[干涉拦截] 拒绝实机使能：{msg_int}")
+
+            plan = self._build_mirror_jog_plan(targets_rad)
+            ok, msg = self.hw_mirror.arm_pd_control(plan, ramp_s=1.5)
+            if not ok:
+                return _reject(msg)
+
+            self._mirror_jog_active = True
+            self._mirror_jog_targets_rad = targets_rad
+            self._sync_sliders_from_backend(q_check)
+            full_msg = f"镜像模式已使能全部 20 颗达妙电机（保持当前位置，按 {lim_label} 约束，每次 ±5° 安全步进）"
+            self._mirror_jog_status_md.content = full_msg
+            self._quick_status_md.content = full_msg
+            self._refresh_top_bar_buttons()
+            self._push_hud_now()
+            return True, full_msg
+
+    def action_joint_jog_step(self, mjcf_name: str, delta_deg: float) -> tuple[bool, str]:
+        """Step a single joint by ±5° with strict global-limit & XML-limit rejection (never over-steps)."""
+        def _reject(msg: str) -> tuple[bool, str]:
+            self._mirror_jog_status_md.content = msg
+            self._quick_status_md.content = msg
+            return False, msg
+
+        with self.backend._mj_lock:
+            j = self.backend.pace_cfg.by_mjcf.get(mjcf_name)
+            if j is None:
+                return _reject(f"[错误] 未知关节: {mjcf_name}")
+            idx = MJCF_TO_IDX[mjcf_name]
+            use_xml = bool(self.backend.use_xml_limits)
+            lo_deg, hi_deg = j.xml_range_deg if use_xml else j.safe_range_deg
+            xlo_deg, xhi_deg = j.xml_range_deg
+            lim_label = "XML 真实机械限位" if use_xml else "安全防干涉限位"
+
+            if self.backend.mode == TwinMode.SYNC_MIRROR:
+                if not j.is_dm_motor:
+                    return _reject(f"[提示] `{j.name}` 为德晟总线舵机，暂未接入实机使能控制（当前仅支持 20 颗达妙电机）")
+                if not (self._mirror_jog_active and self.hw_mirror.pd_active):
+                    self._mirror_jog_active = False
+                    self._refresh_top_bar_buttons()
+                    return _reject("[未使能] 镜像模式下请先勾选「摆放位置安全确认」并点击「使能全部 20 颗达妙电机」，再使用 -5° / +5° 步进")
+                if self.backend.estop_active or self.backend.sync_paused:
+                    return _reject("[已拦截] 当前处于急停或同步暂停状态，不允许调整实机目标角度")
+
+                cur_rad = self._mirror_jog_targets_rad.get(j.name)
+                if cur_rad is None:
+                    cur_rad = float(self.hw_mirror.get_snapshot()["joint_pos"][idx])
+                cur_deg = math.degrees(cur_rad)
+                new_deg = round(cur_deg + float(delta_deg), 2)
+                if (
+                    new_deg < lo_deg - 1e-6
+                    or new_deg > hi_deg + 1e-6
+                    or new_deg < xlo_deg - 1e-6
+                    or new_deg > xhi_deg + 1e-6
+                ):
+                    return _reject(
+                        f"[限位拦截] `{j.name}` 目标 `{new_deg:+.1f}°` 超出当前全局限位"
+                        f"（{lim_label} `[{lo_deg:+.1f}°, {hi_deg:+.1f}°]`），不允许设置"
+                    )
+
+                cand_targets = dict(self._mirror_jog_targets_rad)
+                cand_targets[j.name] = math.radians(new_deg)
+                q_cand = self.backend.mj_data.qpos[self.backend._qpos_adrs].copy()
+                for dmj in self._dm_joints:
+                    if dmj.name in cand_targets:
+                        q_cand[MJCF_TO_IDX[dmj.mjcf_name]] = cand_targets[dmj.name]
+                ok_int, _, msg_int = self.backend.check_pose_interference(
+                    q_cand,
+                    active_mjcf_names={dmj.mjcf_name for dmj in self._dm_joints},
+                    use_xml_limits=use_xml,
+                )
+                if not ok_int:
+                    return _reject(f"[干涉拦截] `{j.name}` 目标 `{new_deg:+.1f}°` 存在干涉风险：{msg_int}，不允许设置")
+
+                plan = self._build_mirror_jog_plan(cand_targets)
+                if not self.hw_mirror.update_pd_targets(plan, require_same_joints=True):
+                    self._mirror_jog_active = False
+                    self._mirror_jog_targets_rad.clear()
+                    self._refresh_top_bar_buttons()
+                    return _reject("[已拦截] 实机使能状态已变化，本次步进取消")
+
+                self._mirror_jog_targets_rad = cand_targets
+                if mjcf_name in self._slider_handles:
+                    self._syncing_sliders = True
+                    try:
+                        self._slider_handles[mjcf_name].value = round(new_deg, 1)
+                    finally:
+                        self._syncing_sliders = False
+                msg = (
+                    f"实机步进 `{j.name}`: `{cur_deg:+.1f}°` → **`{new_deg:+.1f}°`** "
+                    f"(`{delta_deg:+.0f}°` · {lim_label} `[{lo_deg:+.1f}°, {hi_deg:+.1f}°]`)"
+                )
+                self._mirror_jog_status_md.content = msg
+                self._quick_status_md.content = msg
+                return True, msg
+
+            if self.backend.mode in (TwinMode.IN_AIR, TwinMode.ON_GROUND):
+                cur_deg = math.degrees(float(self.backend.manual_target_q[idx]))
+                new_deg = round(cur_deg + float(delta_deg), 2)
+                if (
+                    new_deg < lo_deg - 1e-6
+                    or new_deg > hi_deg + 1e-6
+                    or new_deg < xlo_deg - 1e-6
+                    or new_deg > xhi_deg + 1e-6
+                ):
+                    return _reject(
+                        f"[限位拦截] `{j.name}` 目标 `{new_deg:+.1f}°` 超出当前全局限位"
+                        f"（{lim_label} `[{lo_deg:+.1f}°, {hi_deg:+.1f}°]`），不允许设置"
+                    )
+                self.backend.set_manual_joint(mjcf_name, math.radians(new_deg))
+                if mjcf_name in self._slider_handles:
+                    self._syncing_sliders = True
+                    try:
+                        self._slider_handles[mjcf_name].value = round(new_deg, 1)
+                    finally:
+                        self._syncing_sliders = False
+                msg = f"仿真步进 `{j.name}`: `{cur_deg:+.1f}°` → **`{new_deg:+.1f}°`** (`{delta_deg:+.0f}°`)"
+                self._mirror_jog_status_md.content = msg
+                return True, msg
+
+            return _reject("[提示] 当前处于 PD 调试/回放模式，请切换至「实机镜像映射」或「悬空/落地」模式使用 ±5° 步进")
+
+    def _sync_mirror_sliders_if_needed(self, snap: RobotStateSnapshot, now: float) -> None:
+        """Keep read-only disabled sliders displaying live feedback/target angles in SYNC_MIRROR (~5 Hz)."""
+        if snap.mode != TwinMode.SYNC_MIRROR or (now - self._last_slider_mirror_sync) < 0.2:
+            return
+        self._last_slider_mirror_sync = now
+        self._syncing_sliders = True
+        try:
+            for j in self.backend.pace_cfg.joints:
+                h = self._slider_handles.get(j.mjcf_name)
+                if h is None:
+                    continue
+                if self._mirror_jog_active and j.name in self._mirror_jog_targets_rad:
+                    val = round(math.degrees(self._mirror_jog_targets_rad[j.name]), 1)
+                else:
+                    val = round(math.degrees(float(snap.joint_pos[MJCF_TO_IDX[j.mjcf_name]])), 1)
+                lo_h, hi_h = float(h.min), float(h.max)
+                val_c = max(lo_h, min(hi_h, val))
+                if abs(float(h.value) - val_c) >= 0.2:
+                    h.value = val_c
+        finally:
+            self._syncing_sliders = False
+
     def action_estop(self, reason: str = "UI 紧急急停按钮") -> str:
         """Button action: broadcast 3x 0xFD disable to all 20 DM motors and halt everything."""
+        self._mirror_jog_active = False
+        self._mirror_jog_targets_rad.clear()
         if self.pd_batch.active:
             self.action_pd_stop_batch(reason=reason)
         msg = self.backend.trigger_estop(reason=reason)
         self._quick_status_md.content = f"**{msg}**"
         self._hw_status_md.content = f"**{msg}**"
         self._pd_status_md.content = f"**{msg}**"
+        if hasattr(self, "_mirror_jog_status_md"):
+            self._mirror_jog_status_md.content = f"**{msg}**"
         self._refresh_pd_info_md()
         self._refresh_top_bar_buttons()
         self._push_hud_now()
@@ -2088,6 +2474,18 @@ class PikachuDigitalTwinApp:
             self._replay_paths[lbl] = p
             labels.append(lbl)
         return labels
+
+    def _on_pace_remote_mode_sync(self) -> None:
+        """Keep Viser GUI dropdown & rig synchronized when PACE Web connects remotely."""
+        try:
+            self._mode_dd.value = self.backend.mode.value
+            self._sync_rig_visibility()
+            self._quick_status_md.content = (
+                f"PACE 远程仿真接口已接入（桥接端口 `{self.pace_bridge_port}` · 模式 `pace_remote` · 实时 3D 联动中）"
+            )
+            self._refresh_top_bar_buttons()
+        except Exception:
+            pass
 
     def _sync_rig_visibility(self) -> None:
         want = self.show_hanging_rig_auto and (self.backend.mode != TwinMode.ON_GROUND)
@@ -2131,6 +2529,8 @@ class PikachuDigitalTwinApp:
         else:
             print(f"   浏览器打开: http://127.0.0.1:{self.port}")
         print(f"   初始模式  : {self.backend.mode.label_zh} | PACE动力学注入: {'已启用' if self.backend.pace_dynamics_applied else '名义参数'}")
+        if self.pace_bridge is not None:
+            print(f"   PACE 接口桥: http://{self.pace_bridge.host}:{self.pace_bridge_port} (PACE Web 填 {self.port} 自动发现)")
         print("   按 Ctrl+C 安全退出（硬件镜像全程保持无力矩只读）。\n")
 
         frame_period = 1.0 / max(self.target_fps, 10.0)
@@ -2159,6 +2559,7 @@ class PikachuDigitalTwinApp:
                 if now - self._last_hud_push >= 0.055:  # ~18 Hz smooth left HUD, 20-motor monitor & curves
                     self._last_hud_push = now
                     self._refresh_top_bar_buttons()
+                    self._sync_mirror_sliders_if_needed(snap, now)
                     drag_on = (snap.mode == TwinMode.SIM_PD_TUNE) and self._pd_drag_enabled
                     t_plot, sim_paused = self._advance_plot_clock()
                     push_hud_update(
@@ -2184,6 +2585,15 @@ class PikachuDigitalTwinApp:
             self.close()
 
     def close(self) -> None:
+        try:
+            if self.pace_bridge is not None:
+                self.pace_bridge.stop()
+        except Exception:
+            pass
+        try:
+            self.backend.pace_remote_close()
+        except Exception:
+            pass
         try:
             if self.pd_batch.active:
                 self.action_pd_stop_batch(reason="程序安全退出")
