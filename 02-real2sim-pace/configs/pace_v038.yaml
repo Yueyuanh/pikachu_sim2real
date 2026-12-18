@@ -29,6 +29,7 @@ runtime:
 
 # 全局硬件安全护栏阈值（触发任意项立即急停 3x 0xFD）
 safety:
+  sync_safe_limits_to_xml: false       # 全局参数：true=所有关节安全限位同步到 XML 真实机械限位；false=使用下方 STL 安全防干涉限位
   require_verified_calibration: true   # 强制门禁：未通过方向+零点标定验证的关节禁止上电使能！
   boot_zero_margin_deg: 8.0            # 上电只读自检：允许读回角超出 XML 硬限位的最大容差
   soft_limit_margin_deg: 2.0           # 实时护栏越界容差（超出 safe_range + margin 急停）
@@ -64,7 +65,7 @@ stages:
     amp_scale: 0.40                 # 仅使用推荐幅值的 40%
     kp_scale: 0.60                  # 60% 温和刚度
     kd_scale: 1.00
-    max_duration_s: 5.0
+    max_duration_s: 8.0
     max_freq_hz: 1.5                # 首测频段上限 1.5 Hz
     max_tracking_err_deg: 18.0
     description: "一次只使能 1 颗关节，其余关节保持阻尼/失能；确认方向、零点、不撞壳、无抖动"
@@ -76,7 +77,7 @@ stages:
     amp_scale: 0.70                 # 70% 幅值
     kp_scale: 0.85
     kd_scale: 1.00
-    max_duration_s: 6.0
+    max_duration_s: 20.0
     max_freq_hz: 2.0
     max_tracking_err_deg: 22.0
     description: "按单肢体（4~5关节）同时悬空扫频，验证同肢体联动动力学与 CAN 通道带宽"
@@ -88,7 +89,7 @@ stages:
     amp_scale: 1.00                 # 100% 正式推荐 Chirp Box
     kp_scale: 1.00
     kd_scale: 1.00
-    max_duration_s: 8.0
+    max_duration_s: 20.0
     max_freq_hz: 2.5
     max_tracking_err_deg: 25.0
     description: "下半身 10 关节或上半身 10 关节正式 PACE 数据采集（默认推荐辨识粒度！）"
@@ -100,13 +101,15 @@ stages:
     amp_scale: 1.00
     kp_scale: 1.00
     kd_scale: 1.00
-    max_duration_s: 8.0
+    max_duration_s: 20.0
     max_freq_hz: 2.5
     max_tracking_err_deg: 25.0
     description: "全机 20 达妙电机（及 3 舵机）同步在 Chirp Box（实测 0% 碰撞，最小净空 7.11 mm）内正式采集"
 
 # 预定义关节组（与 mjlab.sysid 及单肢体分级完全一致）
 groups:
+  arms_8:       ["left_arm_pitch", "left_arm_roll", "left_arm_yaw", "left_elbow", "right_arm_pitch", "right_arm_roll", "right_arm_yaw", "right_elbow"]
+  limbs_18:     ["left_arm_pitch", "left_arm_roll", "left_arm_yaw", "left_elbow", "right_arm_pitch", "right_arm_roll", "right_arm_yaw", "right_elbow", "left_hip_pitch", "left_hip_roll", "left_hip_yaw", "left_knee", "left_ankle_pitch", "right_hip_pitch", "right_hip_roll", "right_hip_yaw", "right_knee", "right_ankle_pitch"]
   leg_l:        ["left_hip_pitch", "left_hip_roll", "left_hip_yaw", "left_knee", "left_ankle_pitch"]
   leg_r:        ["right_hip_pitch", "right_hip_roll", "right_hip_yaw", "right_knee", "right_ankle_pitch"]
   arm_l:        ["left_arm_pitch", "left_arm_roll", "left_arm_yaw", "left_elbow"]
@@ -330,7 +333,7 @@ joints:
     xml_axis: [1, 0, 0]
     positive_motion_zh: "左臂【向上抬起（朝大头方向）】(+Z方向；向下垂落贴体为负!)"
     xml_range_deg: [-90.0, 90.0]
-    safe_range_deg: [-70.0, 30.0]
+    safe_range_deg: [-85.0, 27.0]
     chirp_center_deg: -30.0
     chirp_amp_deg: 20.0
     chirp_freq_hz: [0.2, 2.5]
@@ -399,7 +402,7 @@ joints:
     xml_axis: [1, 0, 0]
     positive_motion_zh: "右臂【向下垂落（贴身体方向）】(-Z方向；向上抬起撞头为负!)"
     xml_range_deg: [-90.0, 90.0]
-    safe_range_deg: [-30.0, 70.0]
+    safe_range_deg: [-27.0, 85.0]
     chirp_center_deg: 30.0
     chirp_amp_deg: 20.0
     chirp_freq_hz: [0.2, 2.5]

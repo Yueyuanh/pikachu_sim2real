@@ -288,7 +288,8 @@ def load_pace_config(
         )
 
         xml_lo_deg, xml_hi_deg = pj["xml_range_deg"]
-        safe_lo_deg, safe_hi_deg = pj["safe_range_deg"]
+        sync_to_xml = bool(pace.get("safety", {}).get("sync_safe_limits_to_xml", False))
+        safe_lo_deg, safe_hi_deg = (xml_lo_deg, xml_hi_deg) if sync_to_xml else pj["safe_range_deg"]
         if not (xml_lo_deg <= safe_lo_deg < safe_hi_deg <= xml_hi_deg + 1e-6):
             raise ValueError(
                 f"关节 {name} 的 safe_range_deg={pj['safe_range_deg']} 超出 xml_range_deg={pj['xml_range_deg']}"

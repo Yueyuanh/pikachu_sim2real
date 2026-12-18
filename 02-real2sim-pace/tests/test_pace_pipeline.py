@@ -288,6 +288,8 @@ class TestPacePipelineOffline(unittest.TestCase):
             fake_fit_dir = tmp_dir / "fit_run"
             fake_fit_dir.mkdir()
             summary = {
+                "schema_version": 2,
+                "source_backend": "mock",
                 "joint_order": [j.mjcf_name for j in legs],
                 "dt": 0.005,
                 "best_score": 0.001,
@@ -300,6 +302,9 @@ class TestPacePipelineOffline(unittest.TestCase):
                 },
             }
             (fake_fit_dir / "summary.json").write_text(json.dumps(summary), encoding="utf-8")
+            (fake_fit_dir / "held_out_validation.json").write_text(json.dumps({
+                "passed": True, "cross_gain": True, "source_backend": "mock"
+            }))
             ev = evaluate_pace_run(fake_fit_dir)
             self.assertTrue(ev["passed"])
 

@@ -34,10 +34,15 @@ def export_pace_results(
     *,
     identified_yaml_path: Path = IDENTIFIED_PACE_PATH,
     mjlab_export_json: Path = _PACE_DIR / "export_to_mjlab" / "v038_pace_export.json",
-    force: bool = False,
 ) -> dict:
     """Merge one or more evaluated PACE run directories and export YAML + mjlab JSON."""
+    if not run_dirs:
+        raise ValueError("请选择至少一个通过独立验证的拟合结果")
     cfg = load_pace_config()
+    evaluated = [(rdir, evaluate_pace_run(rdir)) for rdir in run_dirs]
+    simulated = any(rep["source_backend"] != "hardware" for _, rep in evaluated)
+    if simulated and identified_yaml_path.resolve() == IDENTIFIED_PACE_PATH.resolve():
+        raise RuntimeError("仿真或未知来源参数仅可导出到演练目录，禁止覆盖实机 identified_pace.yaml")
     if identified_yaml_path.exists():
         doc = yaml.safe_load(identified_yaml_path.read_text(encoding="utf-8")) or {}
     else:
@@ -58,11 +63,10 @@ def export_pace_results(
     dataset_ids: list[str] = []
     rms_values: list[float] = []
 
-    for rdir in run_dirs:
-        rep = evaluate_pace_run(rdir)
-        if not rep["passed"] and not force:
+    for rdir, rep in evaluated:
+        if not rep["passed"]:
             raise RuntimeError(
-                f"拟合目录 {rdir} 未通过验收门禁 ({rep['failures']})，拒绝导出！(如需强制导出请加 --force)"
+                f"拟合目录 {rdir} 未通过验收门禁 ({rep['failures']})，拒绝导出！(请先补齐独立验证)"
             )
         dataset_ids.append(rdir.name)
         rms_values.append(float(rep["best_joint_rms_rad"]))
@@ -97,7 +101,7 @@ def export_pace_results(
     now_str = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
     out_doc = {
         "metadata": {
-            "status": "IDENTIFIED",
+            "status": "SIMULATED" if simulated else "IDENTIFIED",
             "dataset_id": ", ".join(dataset_ids),
             "excitation_signal": "v038_collision_free_chirp_0.2_to_2.5_hz",
             "identified_date": now_str,
@@ -140,7 +144,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--run-dirs", type=Path, nargs="+", required=True, help="一个或多个 PACE 拟合结果目录")
     p.add_argument("--out-yaml", type=Path, default=IDENTIFIED_PACE_PATH)
     p.add_argument("--out-json", type=Path, default=_PACE_DIR / "export_to_mjlab" / "v038_pace_export.json")
-    p.add_argument("--force", action="store_true", help="即使有验收失败项仍强制导出（仅调试用）")
     return p
 
 
@@ -150,7 +153,6 @@ def main(argv: list[str] | None = None) -> int:
         args.run_dirs,
         identified_yaml_path=args.out_yaml,
         mjlab_export_json=args.out_json,
-        force=args.force,
     )
     print(json.dumps(res, indent=2, ensure_ascii=False))
     return 0

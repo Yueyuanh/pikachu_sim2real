@@ -25,7 +25,8 @@ _PACE_DIR = Path(__file__).resolve().parent.parent
 if str(_PACE_DIR) not in sys.path:
     sys.path.insert(0, str(_PACE_DIR))
 
-from common.config import load_pace_config  # noqa: E402
+from common.config import load_pace_config
+from common.experiment_contract import SCHEMA_VERSION  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,11 @@ class ResampleQualityReport:
     max_tracking_err_deg: float
     output_npz: str
     output_pt: str | None
+    schema_version: int
+    source_backend: str
+    sample_phase: str
+    controller: dict
+    fixture: dict
 
 
 def _save_pt_via_torch_or_mjlab(
@@ -57,11 +63,8 @@ def _save_pt_via_torch_or_mjlab(
         import torch
 
         arr = np.load(npz_path)
-        payload = {
-            "time": torch.from_numpy(arr["time"].astype(np.float32)),
-            "dof_pos": torch.from_numpy(arr["dof_pos"].astype(np.float32)),
-            "des_dof_pos": torch.from_numpy(arr["des_dof_pos"].astype(np.float32)),
-        }
+        payload = {key: torch.from_numpy(arr[key].astype(np.float32)) for key in
+                   ("time", "dof_pos", "des_dof_pos", "dof_vel", "des_dof_vel", "kp", "kd")}
         pt_path.parent.mkdir(parents=True, exist_ok=True)
         torch.save(payload, pt_path)
         return pt_path
@@ -69,15 +72,7 @@ def _save_pt_via_torch_or_mjlab(
         pass
 
     if mjlab_python and Path(mjlab_python).exists():
-        code = (
-            "import sys, numpy as np, torch; "
-            "arr = np.load(sys.argv[1]); "
-            "torch.save({"
-            "'time': torch.from_numpy(arr['time'].astype(np.float32)), "
-            "'dof_pos': torch.from_numpy(arr['dof_pos'].astype(np.float32)), "
-            "'des_dof_pos': torch.from_numpy(arr['des_dof_pos'].astype(np.float32))"
-            "}, sys.argv[2])"
-        )
+        code = "import sys,numpy as np,torch; a=np.load(sys.argv[1]); torch.save({k:torch.from_numpy(a[k].astype(np.float32)) for k in ('time','dof_pos','des_dof_pos','dof_vel','des_dof_vel','kp','kd')},sys.argv[2])"
         res = subprocess.run(
             [mjlab_python, "-c", code, str(npz_path), str(pt_path)],
             capture_output=True,
@@ -100,7 +95,13 @@ def resample_raw_log_to_pace(
     mjlab_python: str | None = None,
 ) -> ResampleQualityReport:
     """Extract the chirp segment from `raw_hardware_log.npz`, resample to uniform `dt_s`, and QC."""
+    if not math.isfinite(dt_s) or dt_s <= 0:
+        raise ValueError("重采样步长须为有限正数")
     raw = np.load(raw_npz_path, allow_pickle=False)
+    if "schema_version" not in raw or int(raw["schema_version"]) != SCHEMA_VERSION:
+        raise ValueError("旧录包缺少完整实验契约，请使用新版采集程序")
+    if bool(raw["aborted"]):
+        raise ValueError(f"中止录包仅用于排查，禁止拟合：{str(raw['abort_reason'])}")
     out_dir = output_dir or raw_npz_path.parent
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -114,18 +115,33 @@ def resample_raw_log_to_pace(
     q_des = np.asarray(raw["q_des_robot"], dtype=np.float64)[chirp_start:chirp_end]
 
     reasons: list[str] = []
+    kp, kd = np.asarray(raw["kp"], dtype=float), np.asarray(raw["kd"], dtype=float)
+    dq = np.asarray(raw["dq_robot"], dtype=float)[chirp_start:chirp_end]
+    dq_des = np.asarray(raw["dq_des_robot"], dtype=float)[chirp_start:chirp_end]
+    if len(set(joint_names)) != len(joint_names) or q_robot.ndim != 2 or q_robot.shape[1] != len(joint_names) or q_des.shape != q_robot.shape or dq.shape != q_robot.shape or dq_des.shape != q_robot.shape:
+        raise ValueError("录包关节顺序或数组形状无效")
+    if kp.shape != (len(joint_names),) or kd.shape != kp.shape or not np.isfinite(np.r_[kp, kd]).all() or np.any(kp <= 0) or np.any(kd < 0):
+        raise ValueError("录包缺少有效每关节增益")
+    if not np.isfinite(np.r_[t_host, q_robot.ravel(), q_des.ravel(), dq.ravel()]).all():
+        raise ValueError("录包包含 NaN/Inf")
+    if not np.all(dq_des == 0):
+        raise ValueError("采集速度目标须为零；当前拟合尚未开放速度前馈")
+    fresh = np.asarray(raw["feedback_fresh"])[chirp_start:chirp_end]
+    age = np.asarray(raw["feedback_age_ms"])[chirp_start:chirp_end]
+    errors = np.asarray(raw["err"])[chirp_start:chirp_end]
+    if fresh.shape != q_robot.shape or age.shape != q_robot.shape or errors.shape != q_robot.shape:
+        raise ValueError("反馈质量记录形状无效")
+    if not np.isfinite(age).all() or np.any(age > 40) or np.any(np.mean(fresh, axis=0) < 0.95):
+        reasons.append("反馈时效或逐关节新帧比例未通过（40ms / 95%）")
+    if np.any((errors & 15) >= 8):
+        reasons.append("扫频段含电机故障码")
     if len(t_host) < 10:
         raise ValueError(f"Chirp 有效采样点数不足 ({len(t_host)} < 10)，无法重采样。")
 
     t_rel = t_host - t_host[0]
     dts = np.diff(t_rel)
     if np.any(dts <= 0.0):
-        # Strictly deduplicate / enforce monotonic timestamps
-        keep = np.concatenate(([True], dts > 1e-9))
-        t_rel = t_rel[keep]
-        q_robot = q_robot[keep]
-        q_des = q_des[keep]
-        dts = np.diff(t_rel)
+        raise ValueError("时间戳须严格递增，拒绝重排或隐藏重复帧")
 
     duration = float(t_rel[-1])
     measured_rate_hz = (len(t_rel) - 1) / max(duration, 1e-6)
@@ -147,6 +163,7 @@ def resample_raw_log_to_pace(
         dof_pos[:, col] = np.interp(t_uniform, t_rel, q_robot[:, col])
         des_dof_pos[:, col] = np.interp(t_uniform, t_rel, q_des[:, col])
 
+    dof_vel = np.column_stack([np.interp(t_uniform, t_rel, dq[:, col]) for col in range(dq.shape[1])])
     ptp_deg = np.degrees(np.ptp(dof_pos, axis=0))
     min_ptp = float(np.min(ptp_deg))
     max_track_err_deg = float(np.degrees(np.max(np.abs(des_dof_pos - dof_pos))))
@@ -160,13 +177,17 @@ def resample_raw_log_to_pace(
         time=t_uniform.astype(np.float32),
         dof_pos=dof_pos.astype(np.float32),
         des_dof_pos=des_dof_pos.astype(np.float32),
+        dof_vel=dof_vel.astype(np.float32),
+        des_dof_vel=np.zeros_like(dof_vel, dtype=np.float32),
+        kp=kp.astype(np.float32),
+        kd=kd.astype(np.float32),
         joint_names=np.asarray(joint_names),
         mjcf_names=np.asarray(mjcf_names),
         dt=np.float32(dt_s),
     )
 
+    cfg = load_pace_config()
     if mjlab_python is None:
-        cfg = load_pace_config()
         mjlab_python = cfg.pace_cfg.get("mjlab", {}).get("python_bin")
 
     pt_out = _save_pt_via_torch_or_mjlab(npz_out, out_dir / "chirp_data.pt", mjlab_python=mjlab_python)
@@ -186,6 +207,13 @@ def resample_raw_log_to_pace(
         max_tracking_err_deg=round(max_track_err_deg, 2),
         output_npz=str(npz_out),
         output_pt=str(pt_out) if pt_out is not None else None,
+        schema_version=SCHEMA_VERSION,
+        source_backend=str(raw["source_backend"]),
+        sample_phase=str(raw["sample_phase"]),
+        controller={"kp": kp.tolist(), "kd": kd.tolist(), "velocity_target": "zero", "feedforward_torque": "zero"},
+        fixture={"torso": "rigid_fixed", "passive_joints": "locked_at_chirp_centers",
+                 "passive_q_robot": {j.name: j.chirp_center_rad for j in cfg.joints if j.name not in joint_names},
+                 "physics_dt_s": 0.001, "collisions": "disabled_for_identification"},
     )
     (out_dir / "pace_meta.json").write_text(
         json.dumps(asdict(report), indent=2, ensure_ascii=False), encoding="utf-8"

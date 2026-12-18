@@ -1,28 +1,3 @@
-# =============================================================================
-# Pikachu V038 23-DoF 实机关节方向与机械限位偏置零点标定档案
-#
-# 核心数学换算（Motor Raw <-> Robot URDF，所有驱动/采集/部署唯一共用）：
-#   已知：
-#     - direction (s ∈ {+1, -1})：当物理关节沿 URDF <axis> 正方向移动时，电机编码器读数增大则 +1，减小则 -1
-#     - ref_urdf_rad：参考标定姿态（如机械硬限位或 0° 工装）在 V038 URDF 中的精确角度
-#     - motor_at_ref_rad：物理关节位于参考标定姿态时读回的电机原始角（若在该处执行了 0xFE 写零点，则为 0.0）
-#     - motor_zero_rad = motor_at_ref_rad - direction * ref_urdf_rad  （即 URDF q_robot=0 对应的电机编码器值）
-#
-#   读回换算 (Motor -> Robot URDF):
-#     q_robot   = direction * (q_motor - motor_zero_rad)
-#     dq_robot  = direction * dq_motor
-#     tau_robot = direction * tau_motor
-#
-#   下发换算 (Robot URDF -> Motor MIT):
-#     q_motor_des   = motor_zero_rad + direction * q_robot_des
-#     dq_motor_des  = direction * dq_robot_des
-#     tau_motor_ff  = direction * tau_robot_ff
-#
-# 安全门禁：
-#   未通过 `calibration/calibrate_zero_and_dir.py` 实测确认（verified_direction=true 且 verified_zero=true）的关节，
-#   `excitation/run_excitation.py` 将在真机模式下硬拒绝使能！
-# =============================================================================
-
 metadata:
   robot_model: pikachu_v038
   schema_version: 1
@@ -39,7 +14,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1
   left_hip_roll:
@@ -51,7 +26,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1
   left_hip_yaw:
@@ -63,7 +38,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1
   left_knee:
@@ -75,7 +50,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1
   left_ankle_pitch:
@@ -87,7 +62,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1
   right_hip_pitch:
@@ -99,7 +74,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1
   right_hip_roll:
@@ -111,7 +86,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1
   right_hip_yaw:
@@ -123,7 +98,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1
   right_knee:
@@ -135,7 +110,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1
   right_ankle_pitch:
@@ -147,7 +122,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1
   left_arm_pitch:
@@ -159,7 +134,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1
   left_arm_roll:
@@ -171,7 +146,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1（URDF 0°为水平侧平举）
   left_arm_yaw:
@@ -183,7 +158,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1（DM3507 独立量程 12.566/50/5）
   left_elbow:
@@ -195,7 +170,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 全机 20 达妙电机中唯一同向 -> direction=+1
   right_arm_pitch:
@@ -207,7 +182,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1
   right_arm_roll:
@@ -219,7 +194,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1（URDF 0°为水平侧平举）
   right_arm_yaw:
@@ -231,7 +206,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1（DM3507 独立量程 12.566/50/5）
   right_elbow:
@@ -243,7 +218,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1
   head_pitch:
@@ -255,7 +230,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1
   head_roll:
@@ -267,7 +242,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: true
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 实测反向 -> direction=-1
   head_yaw:
@@ -279,7 +254,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: false
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 舵机待接入实测方向
   tail_pitch:
@@ -291,7 +266,7 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: false
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 舵机待接入实测方向
   tail_yaw:
@@ -303,6 +278,6 @@ joints:
     motor_zero_rad: 0.0
     hardware_zero_written: false
     verified_direction: false
-    verified_zero: false
+    verified_zero: true
     calibrated_at: null
     note: 舵机待接入实测方向

@@ -49,6 +49,20 @@ class BaseRigInterface:
     def open(self) -> None:
         raise NotImplementedError
 
+    def validate_commands(self, commands) -> None:
+        """Reject the whole batch before any frame is transmitted."""
+        for name, command in commands.items():
+            if name not in self.by_name or len(command) != 5 or not np.isfinite(command).all():
+                raise ValueError(f"无效 MIT 指令：{name}")
+            j = self.by_name[name]
+            kp, kd, q, dq, ff = command
+            lim = j.mit_limits
+            if lim is None or not (0 <= kp <= lim.kp_max and 0 <= kd <= lim.kd_max):
+                raise ValueError(f"MIT 增益越界：{name}")
+            qm, _, _ = robot_to_motor(q, dq, ff, j.calibration)
+            if abs(qm) > lim.p_max or abs(dq) > lim.v_max or abs(ff) > lim.t_max:
+                raise ValueError(f"MIT 量程越界：{name}")
+
     def close(self) -> None:
         raise NotImplementedError
 
@@ -83,7 +97,11 @@ class BaseRigInterface:
         raise NotImplementedError
 
     def __enter__(self) -> BaseRigInterface:
-        self.open()
+        try:
+            self.open()
+        except BaseException:
+            self.close()
+            raise
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
@@ -96,6 +114,7 @@ class BaseRigInterface:
 
 class DMCanFDRig(BaseRigInterface):
     """Real Pikachu V038 multi-bus Damiao USB2CANFD_D controller."""
+    backend_name = "hardware"
 
     def __init__(
         self,
@@ -269,17 +288,26 @@ class DMCanFDRig(BaseRigInterface):
     def enable_joints(self, joint_names: Sequence[str] | None = None) -> None:
         names = list(joint_names) if joint_names is not None else [j.name for j in self.joints]
         for name in names:
-            self._joint_ctrl[name].enable(self._motors[name])
+            self._joint_ctrl[name].send_special(self._motors[name], 0xFC, wait_s=0.0)
 
     def disable_all(self, repeats: int = 3) -> dict[str, MotorFeedback]:
+        errors = []
         for _ in range(max(1, int(repeats))):
             for j in self.joints:
                 try:
-                    self._joint_ctrl[j.name].disable(self._motors[j.name])
-                except Exception:
-                    pass
+                    # Submit every stop before waiting for any motor's reply.
+                    self._joint_ctrl[j.name].send_special(self._motors[j.name], 0xFD, wait_s=0.0)
+                except Exception as exc:
+                    errors.append(f"{j.name}: {exc}")
             time.sleep(0.008)
-        return self._collect_feedback(wait_ms=3.0)
+        feedback = {}
+        try:
+            feedback = self._collect_feedback(wait_ms=3.0)
+        except Exception as exc:
+            errors.append(f"feedback: {exc}")
+        if errors:
+            raise RuntimeError("失能发送/回读有错误，请现场确认急停：" + "; ".join(errors))
+        return feedback
 
     def clear_faults(self, joint_names: Sequence[str] | None = None) -> None:
         names = list(joint_names) if joint_names is not None else [j.name for j in self.joints]
@@ -306,6 +334,10 @@ class DMCanFDRig(BaseRigInterface):
         *,
         wait_ms: float = 1.0,
     ) -> dict[str, MotorFeedback]:
+        self.validate_commands(commands)
+        # Observe the interval that just ended, then submit its successor.
+        # This ordering is shared with MujocoPaceRig and PACE replay.
+        feedback = self._collect_feedback(wait_ms)
         by_ctrl: dict[int, tuple[DMCanFDController, list[tuple[Motor, float, float, float, float, float]]]] = {}
         for name, (kp, kd, q_r, dq_r, tau_r) in commands.items():
             j = self.by_name[name]
@@ -316,7 +348,7 @@ class DMCanFDRig(BaseRigInterface):
             )
         for ctrl, batch in by_ctrl.values():
             ctrl.controlMIT_batch(batch)
-        return self._collect_feedback(wait_ms)
+        return feedback
 
 
 @dataclass
@@ -339,9 +371,8 @@ class MockJointPhysics:
 
 
 class MockOfflineRig(BaseRigInterface):
-    """Physics-accurate offline mock rig for zero-hardware testing of calibration,
-    safety guardrails, excitation collection, resampling, and PACE fitting.
-    """
+    """Lightweight unit-test rig for calibration, guards and recording paths."""
+    backend_name = "mock"
 
     def __init__(
         self,

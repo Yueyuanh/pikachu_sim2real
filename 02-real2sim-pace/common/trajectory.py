@@ -54,7 +54,7 @@ def build_cosine_ramp(
     # Peak velocity of cosine ramp 0.5*(1 - cos(pi*t/T)) is (pi / (2*T)) * delta
     needed_t = (math.pi * max_delta) / max(2.0 * max_vel_rad_s, 1e-6)
     duration = max(float(min_duration_s), needed_t)
-    steps = max(2, int(round(duration / dt)))
+    steps = max(2, int(math.ceil(duration / dt)) + 1)
     alpha = 0.5 * (1.0 - np.cos(np.linspace(0.0, math.pi, steps, dtype=np.float64)))
     return q0[None, :] + alpha[:, None] * (q1 - q0)[None, :]
 

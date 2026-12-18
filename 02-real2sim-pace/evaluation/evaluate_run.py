@@ -13,6 +13,8 @@ import math
 from pathlib import Path
 import sys
 
+import numpy as np
+
 _PACE_DIR = Path(__file__).resolve().parent.parent
 if str(_PACE_DIR) not in sys.path:
     sys.path.insert(0, str(_PACE_DIR))
@@ -43,7 +45,9 @@ def evaluate_pace_run(
         raise ValueError("拟合摘要中缺少 joint_order")
 
     dt_s = float(raw.get("dt", 0.005))
-    best_score = float(raw.get("best_score", 0.0))
+    if "best_score" not in raw:
+        raise ValueError("拟合摘要缺少实测 best_score")
+    best_score = float(raw["best_score"])
     joint_rms = float(
         raw.get("best_joint_rms_rad", math.sqrt(max(0.0, best_score) / max(1, len(joint_order))))
     )
@@ -55,6 +59,11 @@ def evaluate_pace_run(
     friction = [float(x) for x in best["friction"]]
     bias = [float(x) for x in best["bias"]]
 
+    arrays = [armature, damping, friction, bias]
+    if any(len(a) != len(joint_order) or not np.isfinite(a).all() for a in arrays) or not math.isfinite(best_score) or not math.isfinite(joint_rms) or best_score < 0 or dt_s <= 0:
+        raise ValueError("拟合结果长度或数值无效")
+    if any(v < 0 for a in arrays[:3] for v in a) or delay_steps < 0:
+        raise ValueError("物理参数或延迟为负数")
     warnings: list[str] = []
     failures: list[str] = []
 
@@ -66,6 +75,16 @@ def evaluate_pace_run(
     if delay_ms > max_delay_ms:
         failures.append(f"辨识延迟 {delay_ms:.1f} ms > 上限 {max_delay_ms:.1f} ms（请核对时间戳同步与 CAN 带宽）")
 
+    validation_path = run_dir / "held_out_validation.json"
+    validation = json.loads(validation_path.read_text()) if validation_path.exists() else {}
+    if raw.get("schema_version") != 2:
+        failures.append("缺少 v2 完整实验控制契约")
+    if not validation.get("passed"):
+        failures.append("尚未通过独立录包验证")
+    if not validation.get("cross_gain"):
+        failures.append("尚未通过另一组增益的独立验证")
+    if validation and validation.get("source_backend") != raw.get("source_backend"):
+        failures.append("验证来源与拟合来源不一致")
     cfg = load_pace_config()
     per_joint: list[dict] = []
     for i, mjcf_name in enumerate(joint_order):
@@ -103,6 +122,8 @@ def evaluate_pace_run(
         })
 
     report = {
+        "source_backend": raw.get("source_backend", "unknown"),
+        "held_out_validation": validation,
         "run_dir": str(run_dir),
         "passed": len(failures) == 0,
         "best_joint_rms_rad": round(joint_rms, 6),
