@@ -22,9 +22,15 @@
   const stack = root.querySelector('[data-lg-stack]');
   const hideBtn = root.querySelector('[data-lg-hide]');
   const showBtn = root.querySelector('[data-lg-show]');
+  const clearAlertBtn = root.querySelector('[data-lg-clear-alert]');
+  clearAlertBtn?.addEventListener('click', () => {
+    dragSeq++;
+    sendDragWire(`CLEAR_ALERT,${dragSeq}`);
+  });
   let hudHidden = false;
 
   const chartDock = root.querySelector('[data-lg-chart-dock]');
+  const chartBadge = root.querySelector('.lg-chart-badge');
   const chartReopen = root.querySelector('[data-lg-chart-reopen]');
   const chartMinBtn = root.querySelector('[data-lg-chart-min]');
   const paramChecksWrap = root.querySelector('[data-lg-param-checks]');
@@ -104,6 +110,7 @@
   window.addEventListener('keydown', onKeyDown);
 
   // 3. Apply Liquid Glass dataset hooks onto Viser's floating Mantine panel
+  let dragWireInput = null;
   let rafPending = false;
   function markPanels() {
     rafPending = false;
@@ -118,9 +125,28 @@
         if (hdrText.includes('快捷联调与紧急急停')) {
           section.dataset.pikachuPinned = 'true';
         }
+        if (hdrText.includes('设零组') && section.children.length >= 2) {
+          let gridHost = section.children[1];
+          while (gridHost && gridHost.children.length === 1 && gridHost.firstElementChild.children.length >= 2) {
+            gridHost = gridHost.firstElementChild;
+          }
+          if (gridHost && gridHost.children.length >= 2) {
+            gridHost.dataset.pikachuZeroGrid = 'true';
+          }
+        }
         if (section.children.length === 3) {
           section.children[1].dataset.pikachuFolderBody = '';
           section.children[2].dataset.pikachuFolderSpacer = '';
+        }
+      });
+      // Locate & hide internal mouse-drag bridge input (__pd_drag_wire)
+      panel.querySelectorAll('label').forEach(lbl => {
+        if ((lbl.textContent || '').trim() !== '__pd_drag_wire') return;
+        const row = lbl.closest('.mantine-Box-root, .mantine-Flex-root, .mantine-InputWrapper-root') || lbl.parentElement;
+        if (row) {
+          row.dataset.pikachuHiddenWire = 'true';
+          const inp = row.querySelector('input');
+          if (inp) dragWireInput = inp;
         }
       });
     });
@@ -138,13 +164,34 @@
   // 4. Bottom Multi-Curve Real-Time Oscilloscope Engine
   // =========================================================================
   const MOTORS = Array.isArray(ASSETS.motors) ? ASSETS.motors : [];
-  const PALETTE = [
-    '#38bdf8', '#fbbf24', '#34d399', '#fb7185', '#a78bfa',
-    '#f97316', '#2dd4bf', '#60a5fa', '#e879f9', '#facc15',
-    '#4ade80', '#f43f5e', '#818cf8', '#22d3ee', '#fb923c',
-    '#a3e635', '#c084fc', '#f472b6', '#3b82f6', '#10b981',
-    '#eab308', '#ef4444', '#06b6d4', '#8b5cf6',
+  // Fixed, unique signature color per canonical DM joint (0..19): each joint ALWAYS keeps its own color!
+  const MOTOR_COLORS = [
+    '#38bdf8', // 0x11 left_hip_pitch    (Sky)
+    '#60a5fa', // 0x12 left_hip_roll     (Azure)
+    '#818cf8', // 0x13 left_hip_yaw      (Indigo)
+    '#22d3ee', // 0x14 left_knee         (Cyan)
+    '#3b82f6', // 0x15 left_ankle_pitch  (Royal Blue)
+    '#34d399', // 0x21 right_hip_pitch   (Emerald)
+    '#4ade80', // 0x22 right_hip_roll    (Green)
+    '#2dd4bf', // 0x23 right_hip_yaw     (Teal)
+    '#a3e635', // 0x24 right_knee        (Lime)
+    '#10b981', // 0x25 right_ankle_pitch (Jade)
+    '#fb923c', // 0x31 left_arm_pitch    (Tangerine)
+    '#fbbf24', // 0x32 left_arm_roll     (Amber)
+    '#f59e0b', // 0x33 left_arm_yaw      (Gold)
+    '#f97316', // 0x34 left_elbow        (Orange)
+    '#fb7185', // 0x41 right_arm_pitch   (Rose)
+    '#e879f9', // 0x42 right_arm_roll    (Fuchsia)
+    '#c084fc', // 0x43 right_arm_yaw     (Violet)
+    '#f43f5e', // 0x44 right_elbow       (Crimson)
+    '#facc15', // 0x51 head_pitch        (Yellow)
+    '#f472b6', // 0x52 head_roll         (Pink)
   ];
+  function colorForMotor(mIdx) {
+    const m = MOTORS[mIdx];
+    if (m && m.color) return m.color;
+    return MOTOR_COLORS[mIdx % MOTOR_COLORS.length];
+  }
   const PARAM_META = {
     q: { label: 'q', unit: '°' },
     dq: { label: 'dq', unit: 'r/s' },
@@ -157,8 +204,11 @@
     { key: 'imu_yaw', idx: 2, label: 'IMU Yaw', unit: '°', color: '#ffe66d' },
   ];
 
-  const MAX_BUF = 720;
+  const MAX_BUF = 3600; // ~3.3 minutes continuous history at 18 Hz (never dropped during view pause)
   const buf = []; // [{t, q:[20], dq:[20], tau:[20], t_mos:[20], imu:[3]}]
+  let pausedBuf = null; // Fallback snapshot if paused longer than MAX_BUF
+  let pausedEndT = null; // Frozen right-edge timestamp while inspecting paused view
+  let plotPanStart = null; // { clientX, endT } for dragging time-axis while paused
   const selectedParams = new Set(['q']);
   // Default select left_hip_pitch (0), left_knee (3), right_hip_pitch (5)
   const selectedMotors = new Set(MOTORS.length >= 6 ? [0, 3, 5] : MOTORS.map((_, i) => i).slice(0, 3));
@@ -256,10 +306,25 @@
     plotPaused = !plotPaused;
     pauseBtn.dataset.active = plotPaused ? 'true' : 'false';
     pauseBtn.textContent = plotPaused ? '继续' : '暂停';
+    if (chartBadge) {
+      chartBadge.textContent = plotPaused ? 'PAUSED' : 'LIVE';
+      chartBadge.dataset.paused = plotPaused ? 'true' : 'false';
+    }
+    if (plotPaused) {
+      pausedEndT = buf.length > 0 ? buf[buf.length - 1].t : 0;
+      pausedBuf = buf.slice();
+    } else {
+      pausedEndT = null;
+      pausedBuf = null;
+      plotPanStart = null;
+    }
+    drawChart();
   });
 
   clearBtn?.addEventListener('click', () => {
     buf.length = 0;
+    pausedEndT = null;
+    if (pausedBuf) pausedBuf = [];
     drawChart();
   });
 
@@ -272,8 +337,25 @@
     setTimeout(drawChart, 200);
   });
 
+  canvas?.addEventListener('mousedown', (ev) => {
+    if (!plotPaused || ev.button !== 0 || buf.length < 2) return;
+    const endT = pausedEndT !== null ? pausedEndT : buf[buf.length - 1].t;
+    plotPanStart = { clientX: ev.clientX, endT };
+  });
+  function onPlotMouseUp() {
+    plotPanStart = null;
+  }
+  window.addEventListener('mouseup', onPlotMouseUp);
   canvas?.addEventListener('mousemove', (ev) => {
     const rect = canvas.getBoundingClientRect();
+    if (plotPaused && plotPanStart && buf.length >= 2) {
+      const plotW = Math.max(10, rect.width - 60);
+      const dx = ev.clientX - plotPanStart.clientX;
+      const dtShift = -(dx / plotW) * plotWindowSec;
+      const tMinAvail = buf[0].t + Math.min(plotWindowSec, buf[buf.length - 1].t - buf[0].t);
+      const tMaxAvail = buf[buf.length - 1].t;
+      pausedEndT = Math.max(tMinAvail, Math.min(tMaxAvail, plotPanStart.endT + dtShift));
+    }
     hoverX = ev.clientX - rect.left;
     drawChart();
   });
@@ -285,7 +367,6 @@
 
   function buildActiveSeries() {
     const list = [];
-    let colorIdx = 0;
     const motorIndices = Array.from(selectedMotors).sort((a, b) => a - b);
     const paramOrder = ['q', 'dq', 'tau', 't_mos'];
     for (const p of paramOrder) {
@@ -294,11 +375,16 @@
       for (const mIdx of motorIndices) {
         const m = MOTORS[mIdx];
         if (!m) continue;
+        // Every joint keeps its own deterministic signature color!
+        const baseColor = colorForMotor(mIdx);
         list.push({
           key: `${p}:${mIdx}`,
           label: `${m.id} ${m.short || m.name}·${pm.label}`,
           unit: pm.unit,
-          color: PALETTE[colorIdx++ % PALETTE.length],
+          color: baseColor,
+          dashed: false,
+          hasDes: p === 'q',
+          desGetter: p === 'q' ? (pt) => (pt.q_des && pt.q_des[mIdx] !== undefined ? pt.q_des[mIdx] : null) : null,
           getter: (pt) => (pt[p] && pt[p][mIdx] !== undefined ? pt[p][mIdx] : 0),
         });
       }
@@ -338,10 +424,20 @@
     const series = buildActiveSeries();
     if (seriesCountEl) seriesCountEl.textContent = `${series.length} 条曲线`;
 
-    // Filter samples within time window
-    const tLatest = buf.length > 0 ? buf[buf.length - 1].t : 0;
+    // Filter samples within time window (buf always records continuously; pause freezes view window)
+    let srcBuf = buf;
+    let tLatest = buf.length > 0 ? buf[buf.length - 1].t : 0;
+    if (plotPaused) {
+      if (pausedEndT !== null && buf.length > 0 && buf[0].t <= pausedEndT) {
+        srcBuf = buf;
+        tLatest = pausedEndT;
+      } else if (pausedBuf && pausedBuf.length > 0) {
+        srcBuf = pausedBuf;
+        tLatest = pausedBuf[pausedBuf.length - 1].t;
+      }
+    }
     const tMin = tLatest - plotWindowSec;
-    const pts = buf.filter(pt => pt.t >= tMin);
+    const pts = srcBuf.filter(pt => pt.t >= tMin && pt.t <= tLatest + 1e-6);
 
     // Update compact legend chips with latest values
     if (legendStrip) {
@@ -351,6 +447,16 @@
       } else {
         const chips = series.slice(0, 24).map(s => {
           const val = lastPt ? s.getter(lastPt) : 0;
+          const desVal = (lastPt && lastPt.show_des && s.desGetter) ? s.desGetter(lastPt) : null;
+          if (desVal !== null) {
+            return (
+              `<span class="lg-leg-chip">` +
+              `<span class="lg-leg-swatch" style="background:${s.color}"></span>` +
+              `<span>${s.label}</span>` +
+              `<span class="lg-leg-val">实${val >= 0 ? '+' : ''}${val.toFixed(1)} / 设${desVal >= 0 ? '+' : ''}${desVal.toFixed(1)}${s.unit}</span>` +
+              `</span>`
+            );
+          }
           return `<span class="lg-leg-chip"><span class="lg-leg-swatch" style="background:${s.color}"></span><span>${s.label}</span><span class="lg-leg-val">${val >= 0 ? '+' : ''}${val.toFixed(1)}${s.unit}</span></span>`;
         });
         if (series.length > 24) {
@@ -387,7 +493,7 @@
       return;
     }
 
-    // Compute per-series or global Y bounds
+    // Compute per-series or global Y bounds (include dashed setpoint q_des when shown)
     let gMin = Infinity, gMax = -Infinity;
     const perRange = new Map();
     for (const s of series) {
@@ -396,6 +502,13 @@
         const v = s.getter(pt);
         if (v < sMin) sMin = v;
         if (v > sMax) sMax = v;
+        if (pt.show_des && s.desGetter) {
+          const vd = s.desGetter(pt);
+          if (vd !== null) {
+            if (vd < sMin) sMin = vd;
+            if (vd > sMax) sMax = vd;
+          }
+        }
       }
       if (!isFinite(sMin) || !isFinite(sMax)) { sMin = -1; sMax = 1; }
       if (Math.abs(sMax - sMin) < 1e-3) { sMin -= 1; sMax += 1; }
@@ -446,20 +559,51 @@
       ctx.fillText(dt === 0 ? 'now' : `${dt.toFixed(0)}s`, x, padT + plotH + 5);
     }
 
-    // Draw each overlaid curve
-    ctx.lineWidth = 1.75;
+    // Draw each overlaid curve: dashed setpoint (q_des) first, then solid actual (q) on top
     ctx.lineJoin = 'round';
     for (const s of series) {
       const [y0, y1] = plotNormalized ? perRange.get(s.key) : [gMin, gMax];
       const span = Math.max(1e-6, y1 - y0);
+
+      // Dashed target setpoint curve (when show_des is active, e.g. Sim PD / Real PD / In-Air / Replay)
+      if (s.desGetter) {
+        ctx.save();
+        ctx.strokeStyle = s.color;
+        ctx.globalAlpha = 0.78;
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        let started = false;
+        for (let i = 0; i < pts.length; i++) {
+          const pt = pts[i];
+          if (!pt.show_des) { started = false; continue; }
+          const vd = s.desGetter(pt);
+          if (vd === null) { started = false; continue; }
+          if (i > 0 && (pt._gap || (pt.t - pts[i - 1].t) > 0.6 || pt.t < pts[i - 1].t)) {
+            started = false;
+          }
+          const x = padL + ((pt.t - tMin) / plotWindowSec) * plotW;
+          const normY = (vd - y0) / span;
+          const y = padT + plotH * (1 - Math.max(0, Math.min(1, normY)));
+          if (!started) { ctx.moveTo(x, y); started = true; }
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Solid actual measured/simulated curve
       ctx.strokeStyle = s.color;
+      ctx.lineWidth = 2.0;
+      ctx.setLineDash([]);
       ctx.beginPath();
       for (let i = 0; i < pts.length; i++) {
         const pt = pts[i];
         const x = padL + ((pt.t - tMin) / plotWindowSec) * plotW;
         const normY = (s.getter(pt) - y0) / span;
         const y = padT + plotH * (1 - Math.max(0, Math.min(1, normY)));
-        if (i === 0) ctx.moveTo(x, y);
+        const isBreak = i === 0 || pt._gap || (pt.t - pts[i - 1].t) > 0.6 || pt.t < pts[i - 1].t;
+        if (isBreak) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
       ctx.stroke();
@@ -485,7 +629,12 @@
       const rows = [`t = ${rel.toFixed(2)}s`];
       for (const s of series.slice(0, 10)) {
         const v = s.getter(nearest);
-        rows.push(`<span style="color:${s.color}">●</span> ${s.label}: ${v >= 0 ? '+' : ''}${v.toFixed(2)}${s.unit}`);
+        const vd = (nearest.show_des && s.desGetter) ? s.desGetter(nearest) : null;
+        if (vd !== null) {
+          rows.push(`<span style="color:${s.color}">●</span> ${s.label}: 实${v >= 0 ? '+' : ''}${v.toFixed(2)} / 设${vd >= 0 ? '+' : ''}${vd.toFixed(2)}${s.unit}`);
+        } else {
+          rows.push(`<span style="color:${s.color}">●</span> ${s.label}: ${v >= 0 ? '+' : ''}${v.toFixed(2)}${s.unit}`);
+        }
       }
       if (series.length > 10) rows.push(`… 共 ${series.length} 条`);
       tooltip.innerHTML = rows.join('<br/>');
@@ -506,7 +655,13 @@
       cfg.params.forEach(p => selectedParams.add(p));
       syncParamCheckboxes();
     }
-    if (Array.isArray(cfg.groups)) {
+    if (Array.isArray(cfg.motor_indices)) {
+      selectedMotors.clear();
+      cfg.motor_indices.forEach(i => {
+        if (i >= 0 && i < MOTORS.length) selectedMotors.add(i);
+      });
+      syncMotorCheckboxes();
+    } else if (Array.isArray(cfg.groups)) {
       selectedMotors.clear();
       const gset = new Set(cfg.groups);
       MOTORS.forEach((m, i) => {
@@ -537,9 +692,10 @@
       const tr = document.createElement('tr');
       tr.dataset.group = m.group || '';
       tr.title = `点击勾选/取消 ${m.id} ${m.name} 实时曲线`;
+      const mColor = colorForMotor(idx);
       tr.innerHTML =
         `<td class="lg-col-chk"><input type="checkbox" /></td>` +
-        `<td><span class="lg-mdot" data-st="sim"></span>${m.id}</td>` +
+        `<td><span class="lg-mcolor" style="background:${mColor}"></span><span class="lg-mdot" data-st="sim"></span>${m.id}</td>` +
         `<td>${m.short || m.name}</td>` +
         `<td>+0.0°</td>` +
         `<td>+0.0</td>` +
@@ -649,9 +805,13 @@
     }
 
     const safety = q('[data-lg-safety]');
+    const toneVal = s.safety_tone || 'pass';
     if (safety) {
-      safety.dataset.tone = s.safety_tone || 'pass';
+      safety.dataset.tone = toneVal;
       safety.textContent = s.safety_text || '安全监看正常';
+    }
+    if (clearAlertBtn) {
+      clearAlertBtn.hidden = toneVal === 'pass';
     }
     const pace = q('[data-lg-pace]');
     if (pace) pace.textContent = s.pace_badge || '';
@@ -662,18 +822,205 @@
       renderLeftMotorTable(s.motors);
     }
 
-    // Append real-time telemetry sample for bottom oscilloscope
-    if (s.plot && !plotPaused) {
+    if (typeof s.drag_mode === 'boolean') {
+      dragModeActive = s.drag_mode;
+      if (!dragModeActive && dragState) endDirectDrag();
+    }
+    if (Array.isArray(s.drag_bodies)) {
+      dragBodies = s.drag_bodies;
+    }
+
+    // Always record continuous telemetry into buf (never drop frames while plot view is paused!)
+    if (s.plot && !s.plot.sim_paused) {
+      if (buf.length > 0 && s.plot.t < buf[buf.length - 1].t - 0.05) {
+        buf.length = 0;
+        if (plotPaused) pausedEndT = null;
+      }
       buf.push(s.plot);
       if (buf.length > MAX_BUF) buf.splice(0, buf.length - MAX_BUF);
-      drawChart();
+      if (!plotPaused) {
+        drawChart();
+      }
     }
   };
 
+  // =========================================================================
+  // 7. mjswan / MuJoCo-Style Direct Mouse Drag on Robot Limbs (SIM_PD_TUNE)
+  // =========================================================================
+  let dragModeActive = false;
+  let dragBodies = []; // [[bid, x, y, z, r], ...]
+  let dragState = null; // { bid, hit:[3], planeNormal:[3], pointerId, savedCamEnabled }
+  let dragSeq = 0;
+  let lastDragSendMs = 0;
+  const nativeInputSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+
+  function sendDragWire(payloadStr) {
+    if (!dragWireInput || !dragWireInput.isConnected) markPanels();
+    if (!dragWireInput || !nativeInputSetter) return;
+    nativeInputSetter.call(dragWireInput, payloadStr);
+    dragWireInput.dispatchEvent(new Event('input', { bubbles: true }));
+    dragWireInput.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function getViserCanvas() {
+    const viewer = window.__viserMutable;
+    if (viewer?.canvas) return viewer.canvas;
+    const all = document.querySelectorAll('canvas');
+    for (const c of all) {
+      if (!c.closest('#pikachu-twin-hud')) return c;
+    }
+    return null;
+  }
+
+  function screenToWorldRay(clientX, clientY) {
+    const viewer = window.__viserMutable;
+    const cam = viewer?.camera;
+    const cvs = getViserCanvas();
+    if (!cam || !cvs || !cam.position?.clone) return null;
+    const rect = cvs.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+    const pNear = cam.position.clone().set(ndcX, ndcY, -1).unproject(cam);
+    const pFar = cam.position.clone().set(ndcX, ndcY, 1).unproject(cam);
+    const rd = pFar.sub(pNear).normalize();
+    const camDir = cam.position.clone();
+    if (typeof cam.getWorldDirection === 'function') cam.getWorldDirection(camDir);
+    else camDir.copy(rd);
+    return { ro: [pNear.x, pNear.y, pNear.z], rd: [rd.x, rd.y, rd.z], camDir: [camDir.x, camDir.y, camDir.z] };
+  }
+
+  function pickRobotBody(ray) {
+    if (!ray || dragBodies.length === 0) return null;
+    const [rox, roy, roz] = ray.ro;
+    const [rdx, rdy, rdz] = ray.rd;
+    let bestT = Infinity;
+    let bestBid = -1;
+    let bestHit = null;
+    for (let i = 0; i < dragBodies.length; i++) {
+      const [bid, cx, cy, cz, rad] = dragBodies[i];
+      const ocx = rox - cx, ocy = roy - cy, ocz = roz - cz;
+      const b = ocx * rdx + ocy * rdy + ocz * rdz;
+      const c = ocx * ocx + ocy * ocy + ocz * ocz - rad * rad;
+      const disc = b * b - c;
+      if (disc < 0) continue;
+      const sqrtD = Math.sqrt(disc);
+      let t = -b - sqrtD;
+      if (t <= 0) t = -b + sqrtD;
+      if (t > 0 && t < bestT) {
+        bestT = t;
+        bestBid = bid;
+        bestHit = [rox + rdx * t, roy + rdy * t, roz + rdz * t];
+      }
+    }
+    return bestBid >= 0 ? { bid: bestBid, hit: bestHit } : null;
+  }
+
+  function intersectDragPlane(ray, planePt, planeN) {
+    const denom = ray.rd[0] * planeN[0] + ray.rd[1] * planeN[1] + ray.rd[2] * planeN[2];
+    if (Math.abs(denom) < 1e-5) return null;
+    const t = (
+      (planePt[0] - ray.ro[0]) * planeN[0] +
+      (planePt[1] - ray.ro[1]) * planeN[1] +
+      (planePt[2] - ray.ro[2]) * planeN[2]
+    ) / denom;
+    if (!isFinite(t) || t < 0) return null;
+    return [ray.ro[0] + ray.rd[0] * t, ray.ro[1] + ray.rd[1] * t, ray.ro[2] + ray.rd[2] * t];
+  }
+
+  function endDirectDrag() {
+    if (!dragState) return;
+    const viewer = window.__viserMutable;
+    if (viewer?.cameraControl) {
+      viewer.cameraControl.enabled = dragState.savedCamEnabled;
+    }
+    const cvs = getViserCanvas();
+    if (cvs) cvs.style.cursor = '';
+    dragState = null;
+    dragSeq++;
+    sendDragWire(`0,${dragSeq}`);
+  }
+
+  function onPointerDown(ev) {
+    if (!dragModeActive || ev.button !== 0 || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    const cvs = getViserCanvas();
+    if (!cvs || ev.target !== cvs) return;
+    const ray = screenToWorldRay(ev.clientX, ev.clientY);
+    const pick = pickRobotBody(ray);
+    if (!pick) return;
+
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    const viewer = window.__viserMutable;
+    const savedCamEnabled = viewer?.cameraControl ? viewer.cameraControl.enabled : true;
+    if (viewer?.cameraControl) viewer.cameraControl.enabled = false;
+    cvs.style.cursor = 'grabbing';
+    dragState = {
+      bid: pick.bid,
+      hit: pick.hit,
+      planeNormal: ray.camDir,
+      pointerId: ev.pointerId,
+      savedCamEnabled,
+    };
+    dragSeq++;
+    lastDragSendMs = performance.now();
+    const h = pick.hit;
+    sendDragWire(
+      `2,${dragSeq},${pick.bid},${h[0].toFixed(4)},${h[1].toFixed(4)},${h[2].toFixed(4)},${h[0].toFixed(4)},${h[1].toFixed(4)},${h[2].toFixed(4)}`
+    );
+  }
+
+  function onPointerMove(ev) {
+    const cvs = getViserCanvas();
+    if (dragState) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      const nowMs = performance.now();
+      if (nowMs - lastDragSendMs < 28) return;
+      const ray = screenToWorldRay(ev.clientX, ev.clientY);
+      const tgt = ray ? intersectDragPlane(ray, dragState.hit, dragState.planeNormal) : null;
+      if (!tgt) return;
+      lastDragSendMs = nowMs;
+      dragSeq++;
+      const h = dragState.hit;
+      sendDragWire(
+        `1,${dragSeq},${dragState.bid},${h[0].toFixed(4)},${h[1].toFixed(4)},${h[2].toFixed(4)},${tgt[0].toFixed(4)},${tgt[1].toFixed(4)},${tgt[2].toFixed(4)}`
+      );
+      return;
+    }
+    if (dragModeActive && cvs && ev.target === cvs && ev.buttons === 0) {
+      const ray = screenToWorldRay(ev.clientX, ev.clientY);
+      const pick = pickRobotBody(ray);
+      cvs.style.cursor = pick ? 'grab' : '';
+    } else if (cvs && cvs.style.cursor === 'grab') {
+      cvs.style.cursor = '';
+    }
+  }
+
+  function onPointerUp(ev) {
+    if (!dragState) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    endDirectDrag();
+  }
+
+  window.addEventListener('pointerdown', onPointerDown, true);
+  window.addEventListener('pointermove', onPointerMove, true);
+  window.addEventListener('pointerup', onPointerUp, true);
+  window.addEventListener('pointercancel', onPointerUp, true);
+  window.addEventListener('blur', endDirectDrag);
+
   window.__pikachuTwinCleanup = () => {
+    endDirectDrag();
     observer.disconnect();
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('resize', drawChart);
+    window.removeEventListener('mouseup', onPlotMouseUp);
+    window.removeEventListener('pointerdown', onPointerDown, true);
+    window.removeEventListener('pointermove', onPointerMove, true);
+    window.removeEventListener('pointerup', onPointerUp, true);
+    window.removeEventListener('pointercancel', onPointerUp, true);
+    window.removeEventListener('blur', endDirectDrag);
   };
 
   requestAnimationFrame(drawChart);

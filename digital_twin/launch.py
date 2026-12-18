@@ -24,9 +24,12 @@
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import os
 from pathlib import Path
 import sys
+
+faulthandler.enable()
 
 import yaml
 
@@ -58,7 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--config", type=Path, default=DEFAULT_CFG_PATH, help="配置文件路径")
     p.add_argument(
         "--mode",
-        choices=("sync_mirror", "in_air", "on_ground", "replay"),
+        choices=("sync_mirror", "in_air", "on_ground", "replay", "sim_pd_tune", "real_pd_tune"),
         default=None,
         help="初始运行模式 (默认读 twin_config.yaml)",
     )

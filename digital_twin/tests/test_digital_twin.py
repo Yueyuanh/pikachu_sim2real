@@ -22,7 +22,7 @@ from digital_twin.core.experiment_hooks import (  # noqa: E402
     SingleJointSineExperiment,
     load_replay_clip,
 )
-from digital_twin.core.hardware_bridge import MockHardwareMirror  # noqa: E402
+from digital_twin.core.hardware_bridge import MockHardwareMirror, motor_to_robot, robot_to_motor  # noqa: E402
 from digital_twin.core.imu_driver import HipnucSerialImuDriver, MockImuDriver, parse_hipnuc_bytes  # noqa: E402
 from digital_twin.core.mjlab_backend import MjlabDigitalTwinBackend  # noqa: E402
 from digital_twin.core.state_bus import (  # noqa: E402
@@ -336,6 +336,74 @@ class TestDigitalTwinOffline(unittest.TestCase):
             self.assertTrue(z3["ok"])
             self.assertAlmostEqual(z3["q_after_deg"], 0.0, places=2)
 
+            # 3e) Per-joint offset boxes: locked at 0.0 in direct mode; independent per joint in offset mode!
+            self.assertEqual(len(app._zero_offset_handles), 20)
+            self.assertTrue(all(h.disabled and float(h.value) == 0.0 for h in app._zero_offset_handles.values()))
+            app.action_set_zero_mode("偏置零位设零 (卡住限位)")
+            self.assertTrue(all(not h.disabled for h in app._zero_offset_handles.values()))
+            app._zero_offset_handles["left_hip_pitch"].value = -45.0
+            app._zero_offset_handles["left_knee"].value = -30.0
+
+            # Hard-stop offset zero-setting (-45.0° on left_hip_pitch 0x11, -30.0° on left_knee 0x14):
+            # Motor encoder zeros to 0° at the stop; sim readback equals the joint's own stop angle
+            with tempfile.TemporaryDirectory() as ztmp:
+                tmp_map = Path(ztmp) / "real2twin_mapping.yaml"
+                tmp_cal = Path(ztmp) / "joint_calibration.yaml"
+                tmp_map.write_text(
+                    (REPO_ROOT / "digital_twin" / "configs" / "real2twin_mapping.yaml").read_text(encoding="utf-8"),
+                    encoding="utf-8",
+                )
+                tmp_cal.write_text(
+                    (REPO_ROOT / "02-real2sim-pace" / "configs" / "joint_calibration.yaml").read_text(encoding="utf-8"),
+                    encoding="utf-8",
+                )
+                orig_map, orig_cal = app.hw_mirror.mapping_path, app.hw_mirror.calibration_path
+                app.hw_mirror.mapping_path = tmp_map
+                app.hw_mirror.calibration_path = tmp_cal
+                try:
+                    # Uses each joint's OWN offset box without passing zero_offset_deg!
+                    z_off = app.action_set_motor_zero("0x11", persist_files=True)
+                    z_knee = app.action_set_motor_zero("0x14", persist_files=True)
+                    self.assertTrue(z_off["ok"])
+                    self.assertTrue(z_knee["ok"])
+                    self.assertAlmostEqual(z_off["q_after_raw_deg"], 0.0, places=2)
+                    self.assertAlmostEqual(z_off["q_after_deg"], -45.0, places=2)
+                    self.assertAlmostEqual(z_knee["q_after_deg"], -30.0, places=2)
+                    j_lhp = app.hw_mirror.cfg.by_name["left_hip_pitch"]
+                    q_rob_at_stop, _, _ = motor_to_robot(0.0, 0.0, 0.0, j_lhp.calibration)
+                    self.assertAlmostEqual(math.degrees(q_rob_at_stop), -45.0, places=2)
+                    # True robot 0° requires motor to move away from the -45° stop by +45° in URDF+ direction
+                    q_mot_at_zero, _, _ = robot_to_motor(0.0, 0.0, 0.0, j_lhp.calibration)
+                    self.assertAlmostEqual(
+                        math.degrees(q_mot_at_zero),
+                        float(j_lhp.calibration.direction) * 45.0,
+                        places=2,
+                    )
+                    # Verify persisted YAML carries independent per-joint offsets (-45° & -30°)
+                    saved_map = yaml.safe_load(tmp_map.read_text(encoding="utf-8"))
+                    saved_cal = yaml.safe_load(tmp_cal.read_text(encoding="utf-8"))
+                    self.assertAlmostEqual(
+                        float(saved_map["joints"]["left_hip_pitch"]["sim_zero_offset_deg"]), -45.0, places=2
+                    )
+                    self.assertAlmostEqual(
+                        float(saved_map["joints"]["left_knee"]["sim_zero_offset_deg"]), -30.0, places=2
+                    )
+                    self.assertAlmostEqual(
+                        math.degrees(float(saved_cal["joints"]["left_hip_pitch"]["ref_urdf_rad"])), -45.0, places=2
+                    )
+                    # Switching back to direct 0° mode locks all 20 boxes to 0.0 & disabled
+                    app.action_set_zero_mode("直接 0 位设零 (URDF 0°)")
+                    self.assertTrue(all(h.disabled and float(h.value) == 0.0 for h in app._zero_offset_handles.values()))
+                    # Switching back to offset mode restores cached -45° / -30°!
+                    app.action_set_zero_mode("偏置零位设零 (卡住限位)")
+                    self.assertAlmostEqual(float(app._zero_offset_handles["left_hip_pitch"].value), -45.0, places=2)
+                    self.assertAlmostEqual(float(app._zero_offset_handles["left_knee"].value), -30.0, places=2)
+                finally:
+                    app.hw_mirror.mapping_path = orig_map
+                    app.hw_mirror.calibration_path = orig_cal
+                    app.hw_mirror.reload_calibration()
+                    app.backend.pace_cfg = app.hw_mirror.cfg
+
             # 4) Test E-STOP button (broadcasts 3x 0xFD, pauses backend, sets trip tone)
             estop_msg = app.action_estop()
             self.assertIn("0xFD", estop_msg)
@@ -344,11 +412,29 @@ class TestDigitalTwinOffline(unittest.TestCase):
             snap_estop = app.backend.step(substeps=1)
             self.assertEqual(snap_estop.safety_tone, "trip")
 
-            # 5) Test one-click sync disconnect button
-            app.action_sync_disconnect()
+            # 5) Test stateful top-bar buttons: sync pause/resume & connect/disconnect toggle
+            self.assertEqual(app._btn_hw_conn.color, "green")
+            self.assertEqual(app._btn_sync_toggle.color, "teal")
+            self.assertIn("暂停同步", app._btn_sync_toggle.label)
+            p_res = app.action_toggle_sync_state()
+            self.assertTrue(p_res["paused"])
+            self.assertEqual(app._btn_sync_toggle.color, "orange")
+            self.assertIn("恢复同步", app._btn_sync_toggle.label)
+            r_res = app.action_toggle_sync_state()
+            self.assertFalse(r_res["paused"])
+            self.assertEqual(app._btn_sync_toggle.color, "teal")
+
+            app.action_toggle_hw_connection()  # disconnects cleanly
             self.assertEqual(app.backend.mode, TwinMode.IN_AIR)
             self.assertFalse(app.hw_mirror.get_snapshot()["summary"].connected)
             self.assertFalse(app.imu_source.get_latest().connected)
+            self.assertEqual(app._btn_hw_conn.color, "blue")
+            self.assertIn("连接实机", app._btn_hw_conn.label)
+            # Reconnect via stateful toggle button
+            c_res = app.action_toggle_hw_connection()
+            self.assertTrue(c_res["connected"])
+            self.assertEqual(app._btn_hw_conn.color, "green")
+            app.action_sync_disconnect()
         finally:
             app.close()
 
@@ -368,6 +454,348 @@ class TestDigitalTwinOffline(unittest.TestCase):
             self.assertTrue(blocked2.get("blocked", False))
         finally:
             app2.close()
+
+    def test_pd_tuning_sim_and_real_safety_workflow(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = PikachuDigitalTwinApp(
+                self.twin_cfg,
+                host="127.0.0.1",
+                port=0,
+                start_mode=TwinMode.IN_AIR,
+                use_mock_hw=True,
+                use_mock_imu=True,
+            )
+            try:
+                tuner = app.backend.pd_tuner
+                tuner.profile_path = Path(tmp) / "pd_tuning_profile.yaml"
+                # Exercise the gate independently of the operator-confirmed checked-in profile.
+                for profile in tuner.profiles.values():
+                    profile.real_tuned = False
+
+                # 1) Hard gain ceilings & safe-limit clamping (DM4310P vs DM3507 never mixed!)
+                kp_c, kd_c = tuner.clamp_gains("left_hip_pitch", 500.0, 0.0, is_real=True)
+                self.assertEqual(kp_c, 25.0)
+                self.assertEqual(kd_c, 0.15)
+                kp_3507, kd_3507 = tuner.clamp_gains("left_arm_yaw", 50.0, 0.0, is_real=True)
+                self.assertEqual(kp_3507, 10.0)
+                self.assertEqual(kd_3507, 0.10)
+
+                lo_k, hi_k = tuner.safe_bounds_deg("left_knee")
+                self.assertEqual(tuner.clamp_target_deg("left_knee", 180.0), hi_k)
+                self.assertEqual(tuner.clamp_target_deg("left_knee", -180.0), lo_k)
+
+                # Whole-robot presets MUST be blocked until all 20/20 joints are tuned!
+                self.assertFalse(hasattr(app, "_drag_gizmo"))
+                ok_blk_pre, msg_blk_pre = app.action_pd_apply_preset("urdf_zero")
+                self.assertFalse(ok_blk_pre)
+                self.assertIn("已拦截", msg_blk_pre)
+                with self.assertRaises(ValueError):
+                    tuner.apply_pose_preset(
+                        "quad_crawl", app.backend.presets["quad_crawl"][0],
+                        current_q_rad=np.zeros(NUM_DOF), now_s=0.0,
+                    )
+
+                # 2) Enter SIM_PD_TUNE, tune left_knee (serial upstream chain = 3 hip joints)
+                # Verify all 20 joints have unique signature colors and PD focus plots ONLY the active joint
+                self.assertEqual(len({m["color"] for m in app._motors_meta}), 20)
+                app.action_pd_enter_mode(TwinMode.SIM_PD_TUNE)
+                self.assertEqual(app.backend.mode, TwinMode.SIM_PD_TUNE)
+                self.assertTrue(app.hanging_rig.visible)
+                self.assertTrue(app._pd_drag_cb.visible)
+                self.assertFalse(app._pd_real_confirm_cb.visible)
+                app.action_pd_select_joint("left_knee")
+                focused_idxs = app._focus_plot_on_active_pd_joint(open_chart=True)
+                self.assertEqual(len(focused_idxs), 1)
+                self.assertEqual(app._dm_joints[focused_idxs[0]].name, "left_knee")
+                tuner.update_active_params(
+                    is_real=False,
+                    kp=28.0,
+                    kd=1.5,
+                    center_deg=20.0,
+                    step_amp_deg=8.0,
+                    sine_amp_deg=10.0,
+                    sine_freq_hz=0.8,
+                    hold_target_deg=22.0,
+                )
+                plan_sim = tuner.build_control_plan(0.0, is_real=False)
+                self.assertEqual(
+                    set(plan_sim.keys()),
+                    {"left_knee", "left_hip_pitch", "left_hip_roll", "left_hip_yaw"},
+                )
+
+                # Step response: non-controlled joints must stay rock-steady (ZERO whole-body jitter!)
+                controlled_idxs = {cmd.idx for cmd in plan_sim.values()}
+                q_before = app.backend.mj_data.qpos[app.backend._qpos_adrs].copy()
+                tuner.trigger_manual_step(+1)
+                for _ in range(30):
+                    snap_sim = app.backend.step(substeps=8)
+                    app._update_overlays(snap_sim)
+                self.assertTrue(np.all(np.isfinite(snap_sim.joint_pos)))
+                self.assertAlmostEqual(float(snap_sim.base_pos[2]), 0.65, places=3)
+                non_ctrl_drift_deg = max(
+                    abs(math.degrees(float(snap_sim.joint_pos[i] - q_before[i])))
+                    for i in range(NUM_DOF)
+                    if i not in controlled_idxs
+                )
+                self.assertLess(non_ctrl_drift_deg, 0.05, f"Non-controlled joints jittered by {non_ctrl_drift_deg}°")
+                spheres = app.backend.get_draggable_body_spheres()
+                self.assertGreaterEqual(len(spheres), 20)
+                hud_sim = format_hud_payload(
+                    snap_sim,
+                    fps=60.0,
+                    pace_applied=False,
+                    motor_indices=app._dm_canonical_indices,
+                    drag_mode=True,
+                    drag_bodies=spheres,
+                )
+                self.assertTrue(hud_sim["plot"]["show_des"])
+                self.assertTrue(hud_sim["drag_mode"])
+                self.assertEqual(len(hud_sim["drag_bodies"]), len(spheres))
+                self.assertEqual(len(hud_sim["plot"]["q_des"]), 20)
+
+                # mjswan-style direct mouse-drag wire payload on left_knee child body
+                knee_mjcf = app.backend.pace_cfg.by_name["left_knee"].mjcf_name
+                knee_bid = app.backend._joint_child_body_id[knee_mjcf]
+                link_p = app.backend.get_joint_child_world_pos("left_knee")
+                tgt_p = link_p + np.array([0.22, 0.0, 0.0])
+                app._handle_drag_wire_payload(
+                    f"2,1,{knee_bid},{link_p[0]:.4f},{link_p[1]:.4f},{link_p[2]:.4f},{link_p[0]:.4f},{link_p[1]:.4f},{link_p[2]:.4f}"
+                )
+                app._handle_drag_wire_payload(
+                    f"1,2,{knee_bid},{link_p[0]:.4f},{link_p[1]:.4f},{link_p[2]:.4f},{tgt_p[0]:.4f},{tgt_p[1]:.4f},{tgt_p[2]:.4f}"
+                )
+                app.backend.step(substeps=8)
+                arrow = app.backend.get_drag_arrow()
+                self.assertIsNotNone(arrow)
+                self.assertGreater(arrow[2], 1.0)
+                app._handle_drag_wire_payload("0,3")
+                self.assertIsNone(app.backend.get_drag_arrow())
+
+                # 2b) Verify true 1g gravity in SIM_PD_TUNE (hoist weld fixes base_link without free-fall weightlessness!)
+                app.action_pd_select_joint("left_arm_roll")
+                tuner.update_active_params(is_real=False, kp=0.0, kd=0.0, center_deg=0.0)
+                lar_idx = CANONICAL_MJCF_JOINTS.index("left_arm_roll_joint")
+                for _ in range(25):
+                    snap_drop = app.backend.step(substeps=8)
+                self.assertAlmostEqual(float(snap_drop.base_pos[2]), 0.65, places=3)
+                self.assertLess(
+                    math.degrees(float(snap_drop.joint_pos[lar_idx])),
+                    -75.0,
+                    "left_arm_roll should fall under 1g gravity when Kp=0!",
+                )
+                # Return to left_knee for subsequent workflow checks
+                app.action_pd_select_joint("left_knee")
+                tuner.update_active_params(
+                    is_real=False,
+                    kp=28.0,
+                    kd=1.5,
+                    center_deg=20.0,
+                    step_amp_deg=8.0,
+                    sine_amp_deg=10.0,
+                    sine_freq_hz=0.8,
+                    hold_target_deg=22.0,
+                )
+
+                # 3) Record simulation test range to YAML
+                rec = app.action_pd_record_sim_range()
+                self.assertTrue(rec["ok"])
+                self.assertTrue(tuner.profile_path.is_file())
+                self.assertTrue(tuner.profiles["left_knee"].sim_recorded)
+
+                # 4) Switch to REAL_PD_TUNE: resets waveform to hold, shares verified range, blocks unconfirmed arm
+                app.action_pd_enter_mode(TwinMode.REAL_PD_TUNE)
+                self.assertEqual(tuner.waveform, "hold")
+                self.assertFalse(app._pd_drag_cb.visible)
+                self.assertTrue(app._pd_real_confirm_cb.visible)
+                self.assertEqual(app._pd_real_toggle_btn.color, "blue")
+                ok_blk, _ = app.action_pd_arm_real(safety_confirmed=False)
+                self.assertFalse(ok_blk)
+                self.assertFalse(app.hw_mirror.pd_active)
+
+                # Arm with safety confirmation -> enables ONLY active + 3 upstream serial joints
+                ok_arm, _ = app.action_pd_arm_real(safety_confirmed=True)
+                self.assertTrue(ok_arm)
+                self.assertTrue(app.hw_mirror.pd_active)
+                self.assertEqual(len(app.hw_mirror.pd_armed_joints), 4)
+                self.assertEqual(app._pd_real_toggle_btn.color, "orange")
+
+                # Record current real PD params & switch to left_ankle_pitch -> disarms old & locks left_knee in upstream
+                self.assertEqual(app._pd_mark_btn.color, "blue")
+                app.action_pd_mark_tuned()
+                self.assertTrue(tuner.profiles["left_knee"].real_tuned)
+                self.assertTrue(tuner.profiles["left_knee"].locked_hold)
+                self.assertEqual(app._pd_mark_btn.color, "green")
+                saved_pd = yaml.safe_load(tuner.profile_path.read_text(encoding="utf-8"))
+                self.assertTrue(saved_pd["joints"]["left_knee"]["real_tuned"])
+                self.assertAlmostEqual(
+                    float(saved_pd["joints"]["left_knee"]["real_kp"]),
+                    float(tuner.profiles["left_knee"].real_kp),
+                    places=2,
+                )
+                app.action_pd_select_joint("left_ankle_pitch")
+                self.assertFalse(app.hw_mirror.pd_active)
+                plan_ankle = tuner.build_control_plan(0.0, is_real=True)
+                self.assertIn("left_knee", plan_ankle)
+                self.assertAlmostEqual(math.degrees(plan_ankle["left_knee"].q_des_rad), 22.0, places=1)
+
+                # Still blocked for whole-robot presets while only 1/20 real-tuned
+                ok_blk_real, _ = app.action_pd_apply_preset("urdf_zero")
+                self.assertFalse(ok_blk_real)
+
+                # Once all 20/20 joints are marked tuned -> whole-robot urdf_zero & biped_stand UNLOCK!
+                for p in tuner.profiles.values():
+                    p.real_tuned = True
+                ok_unlk_z, _ = app.action_pd_apply_preset("urdf_zero")
+                self.assertTrue(ok_unlk_z)
+                self.assertAlmostEqual(float(tuner.pose_goal_q[CANONICAL_MJCF_JOINTS.index("left_knee_joint")]), 0.0)
+                self.assertAlmostEqual(tuner.profiles["left_knee"].hold_target_deg, 22.0, places=1)
+                self.assertEqual(len(app.hw_mirror.pd_armed_joints), 20)
+                ok_unlk_b, _ = app.action_pd_apply_preset("biped_stand")
+                self.assertTrue(ok_unlk_b)
+
+                # 5) Real-time interference check:
+                # 5a) Unpowered hanging arms (-82.3 deg / +76.3 deg) MUST be ignored when tuning leg joints!
+                hanging_arm_q = np.zeros(NUM_DOF, dtype=np.float64)
+                l_ar_idx = app.backend.pace_cfg.by_name["left_arm_roll"].mjcf_name
+                r_ar_idx = app.backend.pace_cfg.by_name["right_arm_roll"].mjcf_name
+                hanging_arm_q[CANONICAL_MJCF_JOINTS.index(l_ar_idx)] = math.radians(-82.3)
+                hanging_arm_q[CANONICAL_MJCF_JOINTS.index(r_ar_idx)] = math.radians(+76.3)
+                ok_leg, _, _ = app.backend.check_pose_interference(
+                    hanging_arm_q,
+                    active_mjcf_names={"left_hip_pitch_joint", "left_knee_joint"},
+                    use_xml_limits=False,
+                )
+                self.assertTrue(ok_leg)
+                # 5b) When tuning left_arm_roll itself: blocked under safe-box [-70, 30], allowed under XML real limit [-90, 90]!
+                ok_arm_safe, _, msg_arm_safe = app.backend.check_pose_interference(
+                    hanging_arm_q,
+                    active_mjcf_names={l_ar_idx},
+                    use_xml_limits=False,
+                )
+                self.assertFalse(ok_arm_safe)
+                self.assertIn("安全防干涉限位", msg_arm_safe)
+                ok_arm_xml, _, _ = app.backend.check_pose_interference(
+                    hanging_arm_q,
+                    active_mjcf_names={l_ar_idx},
+                    use_xml_limits=True,
+                )
+                self.assertTrue(ok_arm_xml)
+                # 5c) Toggle XML real-limits switch expands safe_bounds_deg cleanly
+                lo_safe, hi_safe = tuner.safe_bounds_deg("left_arm_roll")
+                tuner.use_xml_limits = True
+                lo_xml, hi_xml = tuner.safe_bounds_deg("left_arm_roll")
+                self.assertLess(lo_xml, lo_safe)
+                self.assertGreater(hi_xml, hi_safe)
+                tuner.use_xml_limits = False
+
+                bad_q = np.zeros(NUM_DOF, dtype=np.float64)
+                bad_q[0] = math.radians(135.0)  # exceeds left_arm_pitch safe limit 120 deg
+                ok_i, _, msg_i = app.backend.check_pose_interference(bad_q)
+                self.assertFalse(ok_i)
+                self.assertIn("限位", msg_i)
+
+                # 6) Test CSV+JSON test-data recorder during REAL_PD_TUNE
+                app.pd_recorder.out_dir = Path(tmp) / "pd_runs"
+                rec_start = app.action_pd_toggle_record_data()
+                self.assertTrue(rec_start["ok"])
+                self.assertTrue(app.pd_recorder.recording)
+                self.assertEqual(app._pd_rec_data_btn.color, "orange")
+                for _ in range(10):
+                    s_rec = app.backend.step(substeps=1)
+                    app._record_pd_sample_if_active(s_rec)
+                rec_stop = app.action_pd_toggle_record_data()
+                self.assertTrue(rec_stop["ok"])
+                self.assertFalse(app.pd_recorder.recording)
+                self.assertTrue(Path(rec_stop["csv_path"]).is_file())
+                self.assertTrue(Path(rec_stop["json_path"]).is_file())
+                self.assertEqual(rec_stop["summary"]["num_samples"], 10)
+
+                # 7) E-STOP immediately disarms real PD & shows clear-alert button; CLEAR_ALERT clears safely
+                ok_arm2, _ = app.action_pd_arm_real(safety_confirmed=True)
+                self.assertTrue(ok_arm2)
+                app.action_estop()
+                self.assertFalse(app.hw_mirror.pd_active)
+                self.assertTrue(app.backend.estop_active)
+                self.assertTrue(app._btn_clear_alert.visible)
+                app._handle_drag_wire_payload("CLEAR_ALERT,99")
+                self.assertFalse(app.backend.estop_active)
+                self.assertFalse(app.hw_mirror.pd_active)  # NEVER re-enables motors!
+                self.assertFalse(app._btn_clear_alert.visible)
+
+                # 8) Multi-thread stress test: concurrent step() + set_mode() + check_pose_interference() + clear_alerts()
+                import threading
+
+                errs: list[Exception] = []
+
+                def _w_step() -> None:
+                    try:
+                        for _ in range(60):
+                            with app.backend._mj_lock:
+                                snap = app.backend.step(substeps=4)
+                                app._update_overlays(snap)
+                    except Exception as exc:
+                        errs.append(exc)
+
+                def _w_mode() -> None:
+                    try:
+                        for m in (TwinMode.SIM_PD_TUNE, TwinMode.REAL_PD_TUNE, TwinMode.IN_AIR, TwinMode.SYNC_MIRROR) * 6:
+                            app.backend.set_mode(m)
+                            app.backend.check_pose_interference(np.zeros(NUM_DOF, dtype=np.float64))
+                    except Exception as exc:
+                        errs.append(exc)
+
+                def _w_clear() -> None:
+                    try:
+                        for _ in range(25):
+                            app.action_clear_alerts()
+                    except Exception as exc:
+                        errs.append(exc)
+
+                threads = [threading.Thread(target=fn) for fn in (_w_step, _w_mode, _w_clear)]
+                for th in threads:
+                    th.start()
+                for th in threads:
+                    th.join(timeout=15.0)
+                self.assertEqual(errs, [], f"Thread race errors: {errs}")
+
+                # 9) Test one-click 5-group automated Step+Sine batch runner (head 2-joint fast-phase run in REAL_PD_TUNE)
+                app.action_clear_alerts()
+                app.action_pd_enter_mode(TwinMode.REAL_PD_TUNE)
+                app.pd_batch.base_out_dir = Path(tmp) / "batch_runs"
+                # Fast phase schedule for unit test (same 8 phases, short durations)
+                app.pd_batch.phases = (
+                    ("ramp", 0.01, "hold", 0, False),
+                    ("hold_pre", 0.01, "hold", 0, True),
+                    ("step_pos1", 0.01, "hold", +1, True),
+                    ("step_neg1", 0.01, "hold", -1, True),
+                    ("sine", 0.02, "sine", 0, True),
+                    ("hold_end", 0.01, "hold", 0, True),
+                )
+                # Blocked without safety confirmation
+                blk_b = app.action_pd_start_batch("head", safety_confirmed=False)
+                self.assertFalse(blk_b["ok"])
+                # Start with safety confirmation -> completes both head_pitch & head_roll into ONE folder!
+                t_sim_clk = 100.0
+                st_b = app.action_pd_start_batch("head", safety_confirmed=True, now_wall=t_sim_clk)
+                self.assertTrue(st_b["ok"])
+                self.assertTrue(app.pd_batch.active)
+                self.assertTrue(app._pd_batch_stop_btn.visible)
+                for _ in range(40):
+                    if not app.pd_batch.active:
+                        break
+                    t_sim_clk += 0.008
+                    snap_b = app.backend.step(substeps=1)
+                    app._record_pd_sample_if_active(snap_b)
+                    app._tick_pd_batch(t_sim_clk)
+                self.assertFalse(app.pd_batch.active)
+                self.assertFalse(app.hw_mirror.pd_active)  # cleanly disarmed after batch
+                run_dir = Path(st_b["run_dir"])
+                self.assertTrue((run_dir / "batch_summary.json").is_file())
+                self.assertTrue((run_dir / "batch_summary.md").is_file())
+                csvs = list(run_dir.glob("*.csv"))
+                self.assertEqual(len(csvs), 2)
+            finally:
+                app.close()
 
 
 if __name__ == "__main__":

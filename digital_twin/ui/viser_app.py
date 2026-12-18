@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import Any
 import numpy as np
 import viser
 from viser import _messages
+import yaml
 
 from mjlab.viewer.viser.scene import MjlabViserScene
 from mjlab.viewer.viser.skybox import SkyboxControls
@@ -27,6 +29,7 @@ from ..core.experiment_hooks import (
 from ..core.hardware_bridge import BaseHardwareMirror, DualUSB2CANFDMirror, MockHardwareMirror
 from ..core.imu_driver import BaseImuSource, HipnucSerialImuDriver, MockImuDriver
 from ..core.mjlab_backend import MjlabDigitalTwinBackend
+from ..core.pd_tuner import PDBatchRunner, PDTestRecorder, pose_command_bounds_rad
 from ..core.state_bus import CANONICAL_MJCF_JOINTS, MJCF_TO_IDX, RobotStateSnapshot, TwinMode
 
 UI_DIR = Path(__file__).resolve().parent
@@ -126,6 +129,10 @@ def format_hud_payload(
     fps: float,
     pace_applied: bool,
     motor_indices: list[int] | None = None,
+    drag_mode: bool = False,
+    drag_bodies: list[list[float]] | None = None,
+    plot_time_s: float | None = None,
+    sim_paused: bool = False,
 ) -> dict[str, Any]:
     r_deg, p_deg, y_deg = (math.degrees(float(v)) for v in snap.imu.euler_rpy_rad)
     hw = snap.hw_summary
@@ -143,9 +150,23 @@ def format_hud_payload(
             else "安全监看正常 · 23-DoF 无干涉 / 无故障"
         )
     idxs = motor_indices if motor_indices is not None else list(range(min(20, len(snap.joint_pos))))
+    show_des = snap.mode in (
+        TwinMode.SIM_PD_TUNE,
+        TwinMode.REAL_PD_TUNE,
+        TwinMode.IN_AIR,
+        TwinMode.REPLAY,
+    )
+    t_plot = float(plot_time_s) if plot_time_s is not None else (
+        float(snap.timestamp_s)
+        if snap.mode in (TwinMode.SYNC_MIRROR, TwinMode.REAL_PD_TUNE, TwinMode.REPLAY)
+        else float(snap.sim_time_s)
+    )
     plot_sample = {
-        "t": round(float(snap.sim_time_s), 3),
+        "t": round(t_plot, 3),
+        "sim_paused": bool(sim_paused),
         "q": [round(math.degrees(float(snap.joint_pos[i])), 2) for i in idxs],
+        "q_des": [round(math.degrees(float(snap.joint_target[i])), 2) for i in idxs],
+        "show_des": show_des,
         "dq": [round(float(snap.joint_vel[i]), 2) for i in idxs],
         "tau": [round(float(snap.joint_tau[i]), 2) for i in idxs],
         "t_mos": [round(float(snap.joint_temp_mos[i]), 1) for i in idxs],
@@ -179,7 +200,7 @@ def format_hud_payload(
         if hw.connected
         else f"仿真 · {snap.mode.value}"
     )
-    return {
+    payload: dict[str, Any] = {
         "mode_label": snap.mode.label_zh,
         "subtitle": f"实验: {snap.active_experiment} · t={snap.sim_time_s:.1f}s",
         "fps": int(round(fps)),
@@ -196,7 +217,11 @@ def format_hud_payload(
         "base_z": f"Z={snap.base_pos[2]:.2f}m",
         "motors": {"summary": motor_summary, "rows": motor_rows},
         "plot": plot_sample,
+        "drag_mode": bool(drag_mode),
     }
+    if drag_mode and drag_bodies is not None:
+        payload["drag_bodies"] = drag_bodies
+    return payload
 
 
 class PikachuDigitalTwinApp:
@@ -273,6 +298,14 @@ class PikachuDigitalTwinApp:
             self.backend.set_mode(TwinMode.REPLAY)
 
         # Canonical 20 DM motor metadata from SSOT (used by sidebar monitor, zero-set, and bottom oscilloscope)
+        # Fixed unique signature color per joint so every joint always keeps its own curve color
+        motor_colors = [
+            "#38bdf8", "#60a5fa", "#818cf8", "#22d3ee", "#3b82f6",
+            "#34d399", "#4ade80", "#2dd4bf", "#a3e635", "#10b981",
+            "#fb923c", "#fbbf24", "#f59e0b", "#f97316",
+            "#fb7185", "#e879f9", "#c084fc", "#f43f5e",
+            "#facc15", "#f472b6",
+        ]
         self._dm_joints = [j for j in self.backend.pace_cfg.joints if j.is_dm_motor]
         self._dm_canonical_indices = [MJCF_TO_IDX[j.mjcf_name] for j in self._dm_joints]
         self._motors_meta = [
@@ -284,8 +317,9 @@ class PikachuDigitalTwinApp:
                 "port": f"{'lower' if j.bus == 'can_lower' else 'upper'}/ch{j.channel}",
                 "group": j.group,
                 "idx": MJCF_TO_IDX[j.mjcf_name],
+                "color": motor_colors[k % len(motor_colors)],
             }
-            for j in self._dm_joints
+            for k, j in enumerate(self._dm_joints)
         ]
 
         # Session-only multi-confirmation guard for motor 0xFE zero-setting (NEVER persisted!)
@@ -313,13 +347,23 @@ class PikachuDigitalTwinApp:
         self.show_base_axes = True
         self._slider_handles: dict[str, Any] = {}
         self._syncing_sliders = False
+        self._syncing_pd_ui = False
+        self._pd_drag_enabled = True
+        self._pd_drag_stiffness = 120.0
         self._replay_paths: dict[str, Path] = {}
         self._last_hud_push = 0.0
+        self._plot_elapsed_s = 0.0
+        self._plot_last_wall = time.monotonic()
+        self._last_top_bar_sig: tuple[Any, ...] = ()
+        self.pd_recorder = PDTestRecorder()
+        self.pd_batch = PDBatchRunner()
+        self._pd_recorder_orig_dir = self.pd_recorder.out_dir
 
         self._setup_camera_on_connect()
         self._build_gui()
         init_snap = self.backend.step(dt_wall=0.0, substeps=0)
         self._update_overlays(init_snap)
+        self._refresh_top_bar_buttons()
 
     def _setup_camera_on_connect(self) -> None:
         @self.server.on_client_connect
@@ -342,28 +386,35 @@ class PikachuDigitalTwinApp:
     def _build_gui(self) -> None:
         gui = self.server.gui
 
-        # === 0. Quick Actions & Emergency Stop (Always visible on top) ===
+        # === 0. Quick Actions & Emergency Stop (Always pinned at top with live stateful buttons) ===
         with gui.add_folder("快捷联调与紧急急停", expand_by_default=True):
             btn_estop = gui.add_button("紧急急停 (连发 3×0xFD 失能)", color="red")
-            quick_btns = gui.add_button_group(
-                "一键联调",
-                options=("电机在线检测", "一键同步状态", "同步断连"),
-            )
-            quick_status_md = gui.add_markdown("就绪 · 点击「电机在线检测」或「一键同步状态」开始")
+            self._btn_hw_conn = gui.add_button("连接实机 (CAN+IMU · 未连接)", color="blue")
+            self._btn_sync_toggle = gui.add_button("同步状态 (当前未同步)", color="gray")
+            self._btn_scan_motors = gui.add_button("电机在线检测 (未连接)", color="gray")
+            quick_status_md = gui.add_markdown("就绪 · 点击上方按钮连接实机、同步状态或检测电机")
             self._quick_status_md = quick_status_md
+            self._btn_clear_alert = gui.add_button("消除警报 (解除急停 / 告警)", color="orange", visible=False)
 
             @btn_estop.on_click
             def _on_estop(_) -> None:
                 self.action_estop()
 
-            @quick_btns.on_click
-            def _on_quick(_) -> None:
-                if quick_btns.value == "电机在线检测":
-                    self.action_scan_motors()
-                elif quick_btns.value == "一键同步状态":
-                    self.action_one_click_sync()
-                elif quick_btns.value == "同步断连":
-                    self.action_sync_disconnect()
+            @self._btn_clear_alert.on_click
+            def _on_clear_alert(_) -> None:
+                self.action_clear_alerts()
+
+            @self._btn_hw_conn.on_click
+            def _on_hw_conn(_) -> None:
+                self.action_toggle_hw_connection()
+
+            @self._btn_sync_toggle.on_click
+            def _on_sync_toggle(_) -> None:
+                self.action_toggle_sync_state()
+
+            @self._btn_scan_motors.on_click
+            def _on_scan_btn(_) -> None:
+                self.action_scan_motors()
 
         # === 1. Mode & Posture Control ===
         with gui.add_folder("运行模式与姿态总控", expand_by_default=True):
@@ -374,6 +425,8 @@ class PikachuDigitalTwinApp:
                     TwinMode.IN_AIR.value,
                     TwinMode.ON_GROUND.value,
                     TwinMode.REPLAY.value,
+                    TwinMode.SIM_PD_TUNE.value,
+                    TwinMode.REAL_PD_TUNE.value,
                 ],
                 initial_value=self.backend.mode.value,
             )
@@ -381,9 +434,16 @@ class PikachuDigitalTwinApp:
 
             @mode_dd.on_update
             def _on_mode(_) -> None:
-                self.backend.set_mode(TwinMode(mode_dd.value))
+                new_mode = TwinMode(mode_dd.value)
+                if new_mode in (TwinMode.SIM_PD_TUNE, TwinMode.REAL_PD_TUNE):
+                    self.action_pd_enter_mode(new_mode)
+                    return
+                self.backend.sync_paused = False
+                self.backend.set_mode(new_mode)
                 self._sync_rig_visibility()
+                self._sync_pd_ui_from_tuner()
                 self._sync_sliders_from_backend(self.backend.manual_target_q)
+                self._refresh_top_bar_buttons()
 
             preset_grp = gui.add_button_group(
                 "标准姿态",
@@ -398,6 +458,9 @@ class PikachuDigitalTwinApp:
                     "双足站立": "biped_stand",
                     "四足爬行": "quad_crawl",
                 }
+                if self.backend.mode in (TwinMode.SIM_PD_TUNE, TwinMode.REAL_PD_TUNE):
+                    self.action_pd_toggle_pose(mapping[preset_grp.value])
+                    return
                 self.backend.clear_estop()
                 self.backend.set_experiment(HoldPoseExperiment(self.backend.manual_target_q))
                 self.backend.reset_pose(mapping[preset_grp.value])
@@ -416,6 +479,9 @@ class PikachuDigitalTwinApp:
                     else:
                         self.backend.paused = not self.backend.paused
                 elif ctrl_grp.value == "重置当前":
+                    if self.backend.mode in (TwinMode.SIM_PD_TUNE, TwinMode.REAL_PD_TUNE):
+                        self._pd_status_md.content = "请使用整机慢速姿态按钮缓慢归位"
+                        return
                     self.backend.clear_estop()
                     preset = "biped_stand" if self.backend.mode == TwinMode.ON_GROUND else "hanging_neutral"
                     self.backend.reset_pose(preset)
@@ -424,6 +490,240 @@ class PikachuDigitalTwinApp:
                     self.backend.apply_base_push(0.45, 0.0, 0.0)
                 elif ctrl_grp.value == "侧推扰动":
                     self.backend.apply_base_push(0.0, 0.40, 0.0)
+
+        # Hidden JS->Python wire for mjswan-style direct mouse drag on robot limbs
+        self._pd_drag_wire = gui.add_text("__pd_drag_wire", initial_value="")
+
+        @self._pd_drag_wire.on_update
+        def _on_drag_wire(_) -> None:
+            self._handle_drag_wire_payload(str(self._pd_drag_wire.value))
+
+        # === 1.5 PD Controller Tuning Workbench (Simulation -> Real Hardware) ===
+        with gui.add_folder("PD 控制器调试 (仿真 → 实机)", expand_by_default=False):
+            pd_mode_btns = gui.add_button_group(
+                "调试模式",
+                options=("仿真 PD 调试", "实机 PD 调试"),
+            )
+
+            self._pd_joint_label_to_name: dict[str, str] = {}
+            self._pd_joint_name_to_label: dict[str, str] = {}
+            pd_joint_opts: list[str] = []
+            for j in self._dm_joints:
+                lbl = f"{j.id_label} {j.name} ({j.actuator})"
+                self._pd_joint_label_to_name[lbl] = j.name
+                self._pd_joint_name_to_label[j.name] = lbl
+                pd_joint_opts.append(lbl)
+
+            self._pd_joint_dd = gui.add_dropdown(
+                "调试关节",
+                options=pd_joint_opts,
+                initial_value=self._pd_joint_name_to_label[self.backend.pd_tuner.active_joint],
+            )
+            self._pd_info_md = gui.add_markdown("正在初始化 PD 调试信息…")
+
+            self._pd_kp_sl = gui.add_slider("Kp 刚度", min=0.0, max=60.0, step=0.2, initial_value=20.0)
+            self._pd_kd_sl = gui.add_slider("Kd 阻尼", min=0.0, max=4.0, step=0.05, initial_value=1.2)
+            self._pd_wave_label_to_key = {"保持目标": "hold", "阶跃响应": "step", "正弦追踪": "sine"}
+            self._pd_wave_key_to_label = {v: k for k, v in self._pd_wave_label_to_key.items()}
+            self._pd_wave_dd = gui.add_dropdown(
+                "测试方式",
+                options=["保持目标", "阶跃响应", "正弦追踪"],
+                initial_value="保持目标",
+            )
+            self._pd_target_sl = gui.add_slider("目标位置 (°)", min=-150.0, max=150.0, step=0.5, initial_value=0.0)
+            self._pd_amp_sl = gui.add_slider("阶跃/正弦幅值 (°)", min=0.0, max=30.0, step=0.5, initial_value=6.0)
+            self._pd_sine_freq_sl = gui.add_slider("正弦频率 (Hz)", min=0.1, max=2.0, step=0.05, initial_value=0.5)
+            pd_step_btns = gui.add_button_group(
+                "手动阶跃",
+                options=("+阶跃", "回目标", "-阶跃"),
+            )
+
+            self._pd_upstream_cb = gui.add_checkbox(
+                "自动固定串联上游关节",
+                initial_value=True,
+            )
+            self._pd_xml_limits_cb = gui.add_checkbox(
+                "限位扩大至真实机械限位 (URDF/XML，非使能关节默认忽略)",
+                initial_value=False,
+            )
+            self._pd_drag_cb = gui.add_checkbox(
+                "鼠标直接拖动肢体施力 (仅仿真)",
+                initial_value=self._pd_drag_enabled,
+            )
+            self._pd_disturb_btns = gui.add_button_group(
+                "仿真扰动",
+                options=("正向脉冲", "反向脉冲"),
+            )
+
+            pd_record_btns = gui.add_button_group(
+                "记录与曲线",
+                options=("记录测试范围", "展开调试曲线"),
+            )
+            self._pd_real_confirm_cb = gui.add_checkbox(
+                "确认悬空安全、方向与零点无误，允许实机使能",
+                initial_value=False,
+            )
+            self._pd_real_toggle_btn = gui.add_button("使能当前关节 (实机未使能)", color="blue")
+            self._pd_rec_data_btn = gui.add_button("开始记录当前测试数据 (CSV)", color="blue")
+            self._pd_mark_btn = gui.add_button("记录当前实机 PD 参数 (存为已整定)", color="blue")
+            self._pd_batch_lower_btns = gui.add_button_group(
+                "一键整组 Step+Sin (下肢)",
+                options=("左腿 (5关节)", "右腿 (5关节)"),
+            )
+            self._pd_batch_upper_btns = gui.add_button_group(
+                "一键整组 Step+Sin (上肢/头)",
+                options=("左臂 (4关节)", "右臂 (4关节)", "头部 (2关节)"),
+            )
+            self._pd_batch_stop_btn = gui.add_button("停止自动录测序列 (立即 0xFD 失能)", color="red", visible=False)
+            self._pd_pose_buttons = {
+                "urdf_zero": gui.add_button("启动整机归 0 位", color="blue"),
+                "biped_stand": gui.add_button("启动整机直立姿态", color="blue"),
+            }
+            self._pd_status_md = gui.add_markdown("提示：仿真与实机采用完全一致的「选关节 → 阶跃/正弦调 PD → 记录/保存」流程；20/20 调完解锁整机姿态。")
+
+            @pd_mode_btns.on_click
+            def _on_pd_mode(_) -> None:
+                if pd_mode_btns.value == "仿真 PD 调试":
+                    self.action_pd_enter_mode(TwinMode.SIM_PD_TUNE)
+                elif pd_mode_btns.value == "实机 PD 调试":
+                    self.action_pd_enter_mode(TwinMode.REAL_PD_TUNE)
+
+            @self._pd_pose_buttons["urdf_zero"].on_click
+            def _on_pd_zero_pose(_) -> None:
+                self.action_pd_toggle_pose("urdf_zero")
+
+            @self._pd_pose_buttons["biped_stand"].on_click
+            def _on_pd_stand_pose(_) -> None:
+                self.action_pd_toggle_pose("biped_stand")
+
+            @self._pd_joint_dd.on_update
+            def _on_pd_joint(_) -> None:
+                if self._syncing_pd_ui:
+                    return
+                jname = self._pd_joint_label_to_name.get(str(self._pd_joint_dd.value))
+                if jname:
+                    self.action_pd_select_joint(jname)
+
+            def _on_pd_param_change(_=None) -> None:
+                with self.backend._mj_lock:
+                    if self._syncing_pd_ui:
+                        return
+                    self._leave_whole_pose()
+                    is_real = self.backend.mode == TwinMode.REAL_PD_TUNE
+                    self.backend.pd_tuner.auto_lock_upstream = bool(self._pd_upstream_cb.value)
+                    self.backend.pd_tuner.use_xml_limits = bool(self._pd_xml_limits_cb.value)
+                    tgt = float(self._pd_target_sl.value)
+                    amp = float(self._pd_amp_sl.value)
+                    self.backend.pd_tuner.update_active_params(
+                        is_real=is_real,
+                        kp=float(self._pd_kp_sl.value),
+                        kd=float(self._pd_kd_sl.value),
+                        center_deg=tgt,
+                        step_amp_deg=amp,
+                        sine_amp_deg=amp,
+                        sine_freq_hz=float(self._pd_sine_freq_sl.value),
+                        hold_target_deg=tgt,
+                    )
+                    if is_real:
+                        p_cur = self.backend.pd_tuner.profiles[self.backend.pd_tuner.active_joint]
+                        if p_cur.real_tuned:
+                            self._pd_mark_btn.label = f"更新实机 PD 参数 (Kp={p_cur.real_kp:.1f} Kd={p_cur.real_kd:.2f})"
+                        else:
+                            self._pd_mark_btn.label = f"记录当前实机 PD 参数 (Kp={p_cur.real_kp:.1f} Kd={p_cur.real_kd:.2f})"
+                    self._refresh_pd_info_md()
+
+            for _h in (
+                self._pd_kp_sl,
+                self._pd_kd_sl,
+                self._pd_target_sl,
+                self._pd_amp_sl,
+                self._pd_sine_freq_sl,
+                self._pd_upstream_cb,
+                self._pd_xml_limits_cb,
+            ):
+                _h.on_update(_on_pd_param_change)
+
+            @self._pd_wave_dd.on_update
+            def _on_pd_wave(_) -> None:
+                with self.backend._mj_lock:
+                    if self._syncing_pd_ui:
+                        return
+                    now_t = (
+                        time.monotonic()
+                        if self.backend.mode == TwinMode.REAL_PD_TUNE
+                        else float(self.backend.mj_data.time)
+                    )
+                    self._leave_whole_pose()
+                    wkey = self._pd_wave_label_to_key.get(str(self._pd_wave_dd.value), "hold")
+                    self.backend.pd_tuner.set_waveform(wkey, now_s=now_t)
+                    self._sync_pd_ui_from_tuner()
+
+            @pd_step_btns.on_click
+            def _on_pd_step_trig(_) -> None:
+                with self.backend._mj_lock:
+                    self._leave_whole_pose()
+                    if pd_step_btns.value == "+阶跃":
+                        self.backend.pd_tuner.trigger_manual_step(+1)
+                    elif pd_step_btns.value == "-阶跃":
+                        self.backend.pd_tuner.trigger_manual_step(-1)
+                    else:
+                        self.backend.pd_tuner.trigger_manual_step(0)
+
+            @self._pd_drag_cb.on_update
+            def _on_pd_drag_cb(_) -> None:
+                self._pd_drag_enabled = bool(self._pd_drag_cb.value)
+                if not self._pd_drag_enabled:
+                    self.backend.clear_drag_force()
+
+            @self._pd_disturb_btns.on_click
+            def _on_pd_disturb(_) -> None:
+                jname = self.backend.pd_tuner.active_joint
+                if self._pd_disturb_btns.value == "正向脉冲":
+                    self.backend.apply_joint_pulse(jname, +1.8, duration_s=0.22)
+                elif self._pd_disturb_btns.value == "反向脉冲":
+                    self.backend.apply_joint_pulse(jname, -1.8, duration_s=0.22)
+
+            @pd_record_btns.on_click
+            def _on_pd_record(_) -> None:
+                if pd_record_btns.value == "记录测试范围":
+                    self.action_pd_record_sim_range()
+                elif pd_record_btns.value == "展开调试曲线":
+                    self._focus_plot_on_active_pd_joint(open_chart=True)
+
+            @self._pd_real_toggle_btn.on_click
+            def _on_pd_real_toggle(_) -> None:
+                if self.hw_mirror.pd_active:
+                    self.action_pd_disarm_real(reason="操作员点击停止失能")
+                else:
+                    self.action_pd_arm_real()
+
+            @self._pd_rec_data_btn.on_click
+            def _on_pd_rec_data(_) -> None:
+                self.action_pd_toggle_record_data()
+
+            @self._pd_mark_btn.on_click
+            def _on_pd_mark(_) -> None:
+                self.action_pd_mark_tuned()
+
+            @self._pd_batch_lower_btns.on_click
+            def _on_pd_batch_lower(_) -> None:
+                gmap = {"左腿 (5关节)": "leg_l", "右腿 (5关节)": "leg_r"}
+                gkey = gmap.get(str(self._pd_batch_lower_btns.value))
+                if gkey:
+                    self.action_pd_start_batch(gkey)
+
+            @self._pd_batch_upper_btns.on_click
+            def _on_pd_batch_upper(_) -> None:
+                gmap = {"左臂 (4关节)": "arm_l", "右臂 (4关节)": "arm_r", "头部 (2关节)": "head"}
+                gkey = gmap.get(str(self._pd_batch_upper_btns.value))
+                if gkey:
+                    self.action_pd_start_batch(gkey)
+
+            @self._pd_batch_stop_btn.on_click
+            def _on_pd_batch_stop(_) -> None:
+                self.action_pd_stop_batch(reason="操作员手动停止自动录测")
+
+            self._sync_pd_ui_from_tuner()
 
         # === 2. Bottom Multi-Curve Parameter Selection ===
         with gui.add_folder("底部实时曲线参数勾选 (多选叠加)", expand_by_default=False):
@@ -487,10 +787,10 @@ class PikachuDigitalTwinApp:
                 _cb.on_update(_push_plot_from_sidebar)
 
         # === 2.8 Session-Scoped Multi-Confirm One-Click Motor Zero-Set (0xFE) ===
-        with gui.add_folder("电机一键设零 (0xFE · 会话多重确认)", expand_by_default=False):
+        with gui.add_folder("电机一键设零 (0xFE · 逐关节偏置零位)", expand_by_default=False):
             self._zero_status_md = gui.add_markdown(
                 "**[已锁定]**（重启默认重新锁定）  \n"
-                "完成下方 **3 步安全确认** 后，本会话内所有 20 颗电机均可一键写入内部零点（`0xFD` 失能 → `0xFE` 存零），无需重复确认。"
+                "完成下方 **3 步安全确认** 后，本会话内 20 颗电机均可一键写入内部零点（`0xFD`→`0xFE`），无需重复确认。"
             )
             self._zero_safety_cb = gui.add_checkbox(
                 "1. 确认机器人安全悬空、电机无负载，允许写入 0xFE 零点",
@@ -500,7 +800,30 @@ class PikachuDigitalTwinApp:
                 "权限解锁",
                 options=("2. 第1次确认", "3. 最终解锁", "重新锁定"),
             )
+            self._zero_mode_dd = gui.add_dropdown(
+                "设零方式",
+                options=["直接 0 位设零 (URDF 0°)", "偏置零位设零 (卡住限位)"],
+                initial_value="直接 0 位设零 (URDF 0°)",
+            )
+            gui.add_markdown(
+                "直接 0 位：每颗关节偏置锁定为 `0°` 不可改，摆到仿真 0° 位点设零。  \n"
+                "偏置零位：每颗关节独立填自己的卡限位角（如 `left_hip_pitch` 填 `-45.0`），设零后自动持久化至映射表与 PACE 标定文件。"
+            )
             self._zero_log_md = gui.add_markdown("最近设零记录：暂无")
+
+            # Load per-joint saved offsets from real2twin_mapping.yaml (if present)
+            self._zero_offset_cache_deg: dict[str, float] = {j.name: 0.0 for j in self._dm_joints}
+            self._zero_offset_handles: dict[str, Any] = {}
+            self._syncing_zero_ui = False
+            try:
+                mp = getattr(self.hw_mirror, "mapping_path", None)
+                if mp is not None and Path(mp).is_file():
+                    mdoc = yaml.safe_load(Path(mp).read_text(encoding="utf-8")) or {}
+                    for jn, ent in (mdoc.get("joints") or {}).items():
+                        if jn in self._zero_offset_cache_deg and isinstance(ent, dict):
+                            self._zero_offset_cache_deg[jn] = float(ent.get("sim_zero_offset_deg", 0.0))
+            except Exception:
+                pass
 
             @self._zero_safety_cb.on_update
             def _on_zero_cb(_) -> None:
@@ -516,12 +839,12 @@ class PikachuDigitalTwinApp:
                 elif zero_guard_btns.value == "重新锁定":
                     self.action_zero_lock()
 
-            # 4 limb groups -> 20 one-click zero buttons laid out cleanly in 2-column rows (no overflow)
+            # 4 limb groups -> vertical rows: [Zero Button] + [Per-Joint Offset Angle (°)] side-by-side
             zero_limb_groups = [
-                ("左腿 ch0", [j for j in self._dm_joints if j.group == "leg_l"]),
-                ("右腿 ch1", [j for j in self._dm_joints if j.group == "leg_r"]),
-                ("左臂 ch0", [j for j in self._dm_joints if j.group == "arm_l"]),
-                ("右臂+头 ch1", [j for j in self._dm_joints if j.group in ("arm_r", "head")]),
+                ("左腿 ch0 · 设零组", [j for j in self._dm_joints if j.group == "leg_l"]),
+                ("右腿 ch1 · 设零组", [j for j in self._dm_joints if j.group == "leg_r"]),
+                ("左臂 ch0 · 设零组", [j for j in self._dm_joints if j.group == "arm_l"]),
+                ("右臂+头 ch1 · 设零组", [j for j in self._dm_joints if j.group in ("arm_r", "head")]),
             ]
 
             def _compact_axis(name: str) -> str:
@@ -534,37 +857,38 @@ class PikachuDigitalTwinApp:
                 )
 
             for grp_title, grp_joints in zero_limb_groups:
-                gui.add_markdown(f"**{grp_title}**（共 {len(grp_joints)} 颗）")
-                # Chunk into rows of 2 buttons so every label has ample width and never clips
-                rows = [grp_joints[k : k + 2] for k in range(0, len(grp_joints), 2)]
-                for r_idx, row_joints in enumerate(rows, start=1):
-                    if len(row_joints) == 1:
-                        j = row_joints[0]
-                        btn = gui.add_button(f"{j.id_label} {_compact_axis(j.name)} 设零")
+                with gui.add_folder(grp_title, expand_by_default=True):
+                    for j in grp_joints:
+                        btn = gui.add_button(f"{j.id_label} {_compact_axis(j.name)} 设零", color="gray")
+                        num = gui.add_number(
+                            "偏置°",
+                            initial_value=0.0,
+                            min=-180.0,
+                            max=180.0,
+                            step=0.5,
+                            disabled=True,
+                        )
+                        self._zero_offset_handles[j.name] = num
 
                         def _make_single_cb(target_mjcf: str):
                             def _cb(_) -> None:
                                 self.action_set_motor_zero(target_mjcf)
                             return _cb
 
-                        btn.on_click(_make_single_cb(j.mjcf_name))
-                    else:
-                        lbl_to_mjcf: dict[str, str] = {}
-                        opts: list[str] = []
-                        for j in row_joints:
-                            lbl = f"{j.id_label} {_compact_axis(j.name)}"
-                            lbl_to_mjcf[lbl] = j.mjcf_name
-                            opts.append(lbl)
-                        zgrp = gui.add_button_group(f"{grp_title} {r_idx}/{len(rows)}", options=tuple(opts))
-
-                        def _make_zero_cb(btn_handle: Any, mapping: dict[str, str]):
+                        def _make_off_cb(jname: str, handle: Any):
                             def _cb(_) -> None:
-                                target = mapping.get(str(btn_handle.value))
-                                if target:
-                                    self.action_set_motor_zero(target)
+                                if not self._syncing_zero_ui and ("偏置" in str(self._zero_mode_dd.value)):
+                                    self._zero_offset_cache_deg[jname] = float(handle.value)
                             return _cb
 
-                        zgrp.on_click(_make_zero_cb(zgrp, lbl_to_mjcf))
+                        btn.on_click(_make_single_cb(j.mjcf_name))
+                        num.on_update(_make_off_cb(j.name, num))
+
+            @self._zero_mode_dd.on_update
+            def _on_zero_mode(_) -> None:
+                self.action_set_zero_mode(str(self._zero_mode_dd.value))
+
+            self.action_set_zero_mode(str(self._zero_mode_dd.value))
 
         # === 3. Hardware CAN & HiPNUC IMU Connection ===
         with gui.add_folder("硬件镜像与 HiPNUC IMU 设置", expand_by_default=False):
@@ -585,6 +909,7 @@ class PikachuDigitalTwinApp:
                     n = self.hw_mirror.reload_calibration()
                     self.backend.pace_cfg = self.hw_mirror.cfg
                     hw_status_md.content = f"已热重载映射参数表与标定档案（方向已对齐 {n}/23 关节）"
+                self._refresh_top_bar_buttons()
 
             imu_btns = gui.add_button_group("HiPNUC IMU", options=("连接IMU", "断开IMU", "Yaw归零"))
 
@@ -599,6 +924,7 @@ class PikachuDigitalTwinApp:
                 elif imu_btns.value == "Yaw归零":
                     self.imu_source.zero_yaw()
                     hw_status_md.content = "已将当前 IMU 朝向设为相对 Yaw = 0°"
+                self._refresh_top_bar_buttons()
 
             cb_imu_mirror = gui.add_checkbox("同步映射启用 IMU 姿态", initial_value=self.backend.use_imu_in_mirror)
             cb_imu_air = gui.add_checkbox("悬空 In-Air 跟随 IMU 旋转", initial_value=self.backend.use_imu_in_air)
@@ -776,10 +1102,27 @@ class PikachuDigitalTwinApp:
             ground_planes=ground_planes,
         )
 
+    def _advance_plot_clock(self) -> tuple[float, bool]:
+        """Monotonic plot clock across all 6 modes; freezes only when simulation is paused."""
+        now_w = time.monotonic()
+        dt_w = max(0.0, min(0.5, now_w - self._plot_last_wall))
+        self._plot_last_wall = now_w
+        sim_paused = bool(self.backend.paused) and self.backend.mode in (
+            TwinMode.IN_AIR,
+            TwinMode.ON_GROUND,
+            TwinMode.SIM_PD_TUNE,
+            TwinMode.REPLAY,
+        )
+        if not sim_paused:
+            self._plot_elapsed_s += dt_w
+        return self._plot_elapsed_s, sim_paused
+
     def _push_hud_now(self, fps: float = 60.0) -> None:
         snap = self.backend.get_latest_snapshot()
         if snap is None:
             return
+        drag_on = (snap.mode == TwinMode.SIM_PD_TUNE) and self._pd_drag_enabled
+        t_plot, sim_paused = self._advance_plot_clock()
         push_hud_update(
             self.server,
             format_hud_payload(
@@ -787,6 +1130,10 @@ class PikachuDigitalTwinApp:
                 fps=fps,
                 pace_applied=self.backend.pace_dynamics_applied,
                 motor_indices=self._dm_canonical_indices,
+                drag_mode=drag_on,
+                drag_bodies=self.backend.get_draggable_body_spheres() if drag_on else None,
+                plot_time_s=t_plot,
+                sim_paused=sim_paused,
             ),
         )
 
@@ -833,8 +1180,31 @@ class PikachuDigitalTwinApp:
             "**[已重新锁定]** 需再次完成 1→2→3 多重确认后方可一键设零。"
         )
 
-    def action_set_motor_zero(self, motor_key: str) -> dict[str, Any]:
-        """One-click zero-set (0xFE) for a single motor; strictly gated by session multi-confirmation."""
+    def action_set_zero_mode(self, mode_label: str) -> None:
+        """Toggle between direct 0° zero (all 20 offset boxes locked at 0.0) and per-joint offset zero."""
+        if self._zero_mode_dd.value != mode_label:
+            self._zero_mode_dd.value = mode_label
+        is_offset = "偏置" in str(mode_label)
+        self._syncing_zero_ui = True
+        try:
+            for jname, num_h in self._zero_offset_handles.items():
+                if is_offset:
+                    num_h.disabled = False
+                    num_h.value = round(float(self._zero_offset_cache_deg.get(jname, 0.0)), 2)
+                else:
+                    num_h.value = 0.0
+                    num_h.disabled = True
+        finally:
+            self._syncing_zero_ui = False
+
+    def action_set_motor_zero(
+        self,
+        motor_key: str,
+        *,
+        zero_offset_deg: float | None = None,
+        persist_files: bool | None = None,
+    ) -> dict[str, Any]:
+        """One-click zero-set (0xFE) for a single motor; uses that joint's own offset in offset mode."""
         if not self.zero_set_unlocked:
             step_hint = (
                 "请先点击「3. 最终解锁」完成最后一次确认"
@@ -851,11 +1221,171 @@ class PikachuDigitalTwinApp:
             self._quick_status_md.content = res["message"]
             return res
 
-        res = self.hw_mirror.set_motor_zero(motor_key)
+        j_rec = self.hw_mirror._resolve_dm_joint(motor_key)
+        if zero_offset_deg is None:
+            use_offset = "偏置" in str(self._zero_mode_dd.value)
+            if use_offset and j_rec is not None and j_rec.name in self._zero_offset_handles:
+                offset_deg = float(self._zero_offset_handles[j_rec.name].value)
+            else:
+                offset_deg = 0.0
+        else:
+            offset_deg = float(zero_offset_deg)
+
+        kwargs: dict[str, Any] = {"zero_offset_deg": offset_deg}
+        if persist_files is not None:
+            kwargs["persist_files"] = bool(persist_files)
+        res = self.hw_mirror.set_motor_zero(motor_key, **kwargs)
+        if res.get("ok"):
+            self.backend.pace_cfg = self.hw_mirror.cfg
+            if j_rec is not None:
+                self._zero_offset_cache_deg[j_rec.name] = offset_deg
         self._zero_log_md.content = res["message"]
         self._quick_status_md.content = res["message"]
         self._push_hud_now()
         return res
+
+    def _refresh_top_bar_buttons(self) -> None:
+        """Sync pinned top-bar button labels & colors with live CAN/IMU/sync/PD state."""
+        hw_sum = self.hw_mirror.get_snapshot()["summary"]
+        imu_conn = bool(self.imu_source.get_latest().connected)
+        hw_conn = bool(hw_sum.connected)
+        any_conn = hw_conn or imu_conn
+        in_sync = self.backend.mode == TwinMode.SYNC_MIRROR
+        sync_paused = bool(self.backend.sync_paused)
+        pd_armed = bool(self.hw_mirror.pd_active)
+        last_snap = self.backend.get_latest_snapshot()
+        has_alert = bool(
+            self.backend.estop_active
+            or self.hw_mirror.pd_trip_reason
+            or (last_snap is not None and last_snap.safety_tone != "pass")
+        )
+        rec_on = bool(self.pd_recorder.recording)
+        rec_n = self.pd_recorder.sample_count if rec_on else 0
+        batch_on = bool(self.pd_batch.active)
+        batch_tag = (self.pd_batch.joint_idx, self.pd_batch.current_phase_name) if batch_on else (-1, "")
+        sig = (
+            hw_conn,
+            hw_sum.online_total,
+            hw_sum.expected_total,
+            imu_conn,
+            in_sync,
+            sync_paused,
+            pd_armed,
+            has_alert,
+            rec_on,
+            rec_n // 15,
+            batch_on,
+            batch_tag,
+            self.backend.pd_tuner.pose_name,
+            int(self.backend.pd_tuner.pose_progress() * 100),
+        )
+        self._refresh_pose_buttons()
+        if sig == self._last_top_bar_sig:
+            return
+        self._last_top_bar_sig = sig
+
+        if hasattr(self, "_btn_clear_alert"):
+            self._btn_clear_alert.visible = has_alert
+
+        if hasattr(self, "_pd_batch_stop_btn"):
+            self._pd_batch_stop_btn.visible = batch_on
+            if batch_on:
+                cj = self.pd_batch.current_joint or ""
+                self._pd_batch_stop_btn.label = (
+                    f"停止自动录测 [{self.pd_batch.joint_idx + 1}/{len(self.pd_batch.joints)} {cj}·{self.pd_batch.current_phase_name}]"
+                )
+
+        if hasattr(self, "_pd_rec_data_btn"):
+            if rec_on:
+                self._pd_rec_data_btn.label = f"录制测试数据中 ({rec_n} 帧) · 停止并保存 CSV"
+                self._pd_rec_data_btn.color = "orange"
+            else:
+                self._pd_rec_data_btn.label = "开始记录当前测试数据 (CSV)"
+                self._pd_rec_data_btn.color = "blue"
+
+        # 1) Connection toggle button: 连接实机 / 断开连接
+        if any_conn:
+            imu_tag = "IMU" if imu_conn else "无IMU"
+            self._btn_hw_conn.label = f"已连实机 ({hw_sum.online_total}/{hw_sum.expected_total} · {imu_tag}) · 断开连接"
+            self._btn_hw_conn.color = "green"
+        else:
+            self._btn_hw_conn.label = "连接实机 (CAN+IMU · 未连接)"
+            self._btn_hw_conn.color = "blue"
+
+        # 2) Sync toggle button: 同步状态 / 暂停同步 / 恢复同步
+        if in_sync and not sync_paused:
+            self._btn_sync_toggle.label = "同步映射中 · 暂停同步"
+            self._btn_sync_toggle.color = "teal"
+        elif in_sync and sync_paused:
+            self._btn_sync_toggle.label = "同步已暂停 · 恢复同步"
+            self._btn_sync_toggle.color = "orange"
+        else:
+            self._btn_sync_toggle.label = "开始同步状态 (未同步)"
+            self._btn_sync_toggle.color = "blue" if any_conn else "gray"
+
+        # 3) Motor online scan button
+        if hw_conn:
+            self._btn_scan_motors.label = f"电机在线检测 ({hw_sum.online_total}/{hw_sum.expected_total} 在线)"
+        else:
+            self._btn_scan_motors.label = "电机在线检测 (未连接)"
+
+        # 4) Real PD enable toggle button
+        if hasattr(self, "_pd_real_toggle_btn"):
+            if pd_armed:
+                self._pd_real_toggle_btn.label = f"实机使能中 ({len(self.hw_mirror.pd_armed_joints)} 颗) · 点击停止失能 (0xFD)"
+                self._pd_real_toggle_btn.color = "orange"
+            else:
+                self._pd_real_toggle_btn.label = "使能当前关节 (实机失能安全态)"
+                self._pd_real_toggle_btn.color = "blue"
+
+        if self.backend.pd_tuner.pose_name is not None:
+            self._refresh_pd_info_md()
+
+    def action_toggle_hw_connection(self) -> dict[str, Any]:
+        """Stateful top-bar button: connect CAN+IMU when disconnected, disconnect cleanly when connected."""
+        hw_conn = bool(self.hw_mirror.get_snapshot()["summary"].connected)
+        imu_conn = bool(self.imu_source.get_latest().connected)
+        if hw_conn or imu_conn:
+            self.action_sync_disconnect()
+            return {"connected": False}
+
+        self.backend.clear_estop()
+        hw_ok = self.hw_mirror.start()
+        imu_ok = self.imu_source.start()
+        rep = self.hw_mirror.scan_all_motors(rounds=2, wait_ms=5.0) if hw_ok else {
+            "ok": False,
+            "error": self.hw_mirror.get_snapshot()["summary"].error,
+            "online_total": 0,
+            "expected_total": 20,
+            "per_channel": self.hw_mirror.get_snapshot()["summary"].per_channel,
+            "motors": [],
+        }
+        can_tag = f"CAN {rep['online_total']}/{rep['expected_total']} 在线" if hw_ok else "CAN 未连"
+        imu_tag = "IMU 已连" if imu_ok else "IMU 未连"
+        msg = f"实机连接完成 · {can_tag} · {imu_tag}（点击「开始同步状态」即可实时镜像）"
+        self._quick_status_md.content = msg
+        self._hw_status_md.content = msg
+        self._refresh_top_bar_buttons()
+        self._push_hud_now()
+        return {"connected": bool(hw_ok or imu_ok), "hw_ok": hw_ok, "imu_ok": imu_ok, "scan": rep}
+
+    def action_toggle_sync_state(self) -> dict[str, Any]:
+        """Stateful top-bar button: start SYNC_MIRROR <-> pause sync <-> resume sync."""
+        if self.backend.mode != TwinMode.SYNC_MIRROR:
+            res = self.action_one_click_sync()
+            return {"syncing": True, "paused": False, **res}
+
+        if not self.backend.sync_paused:
+            self.backend.sync_paused = True
+            msg = "已暂停同步映射（CAN 与 IMU 仍保持在线，点击「恢复同步」即可继续）"
+        else:
+            self.backend.sync_paused = False
+            msg = "已恢复 1:1 实时同步映射"
+        self._quick_status_md.content = msg
+        self._hw_status_md.content = msg
+        self._refresh_top_bar_buttons()
+        self._push_hud_now()
+        return {"syncing": not self.backend.sync_paused, "paused": self.backend.sync_paused}
 
     def action_scan_motors(self) -> dict[str, Any]:
         """Button action: scan all 20 DM motors across 4 channels (read-only, never enables)."""
@@ -881,12 +1411,14 @@ class PikachuDigitalTwinApp:
                 msg = f"在线检测：**{on}/{tot}** 在线，请查看左侧状态栏 20 电机明细  \n{ch_line}"
         self._quick_status_md.content = msg
         self._hw_status_md.content = msg
+        self._refresh_top_bar_buttons()
         self._push_hud_now()
         return rep
 
     def action_one_click_sync(self) -> dict[str, Any]:
         """Button action: connect 20-motor CAN + HiPNUC IMU and switch to SYNC_MIRROR."""
         self.backend.clear_estop()
+        self.backend.sync_paused = False
         hw_ok = self.hw_mirror.start()
         imu_ok = self.imu_source.start()
         rep = self.hw_mirror.scan_all_motors(rounds=2, wait_ms=5.0) if hw_ok else {
@@ -905,26 +1437,642 @@ class PikachuDigitalTwinApp:
         msg = f"已进入同步映射模式 · {can_tag} · {imu_tag}"
         self._quick_status_md.content = msg
         self._hw_status_md.content = msg
+        self._refresh_top_bar_buttons()
         self._push_hud_now()
         return {"hw_ok": hw_ok, "imu_ok": imu_ok, "scan": rep}
 
     def action_sync_disconnect(self) -> None:
         """Button action: disconnect both 20-motor CAN and HiPNUC IMU, return safely to IN_AIR."""
+        self.backend.sync_paused = False
         self.hw_mirror.stop()
         self.imu_source.stop()
         self.backend.set_mode(TwinMode.IN_AIR)
         self._mode_dd.value = TwinMode.IN_AIR.value
         self._sync_rig_visibility()
-        msg = "已同步断开 CAN 与 IMU 连接，安全切回悬空固定 (In-Air) 模式"
+        msg = "已断开实机 CAN 与 IMU 连接，安全切回悬空固定 (In-Air) 模式"
         self._quick_status_md.content = msg
         self._hw_status_md.content = msg
+        self._refresh_top_bar_buttons()
         self._push_hud_now()
+
+    def _handle_drag_wire_payload(self, raw: str) -> None:
+        """Decode mjswan-style direct mouse-drag or HUD alert-clear wire payload from liquid_glass.js."""
+        s = (raw or "").strip()
+        if not s:
+            return
+        parts = s.split(",")
+        cmd = parts[0]
+        if cmd == "CLEAR_ALERT":
+            self.action_clear_alerts()
+            return
+        if cmd == "0" or self.backend.mode != TwinMode.SIM_PD_TUNE or not self._pd_drag_enabled:
+            self.backend.clear_drag_force()
+            return
+        if cmd in ("1", "2") and len(parts) >= 9:
+            try:
+                bid = int(parts[2])
+                hit = np.array([float(parts[3]), float(parts[4]), float(parts[5])], dtype=np.float64)
+                tgt = np.array([float(parts[6]), float(parts[7]), float(parts[8])], dtype=np.float64)
+            except ValueError:
+                return
+            self.backend.set_direct_drag_force(
+                hit,
+                tgt,
+                stiffness=self._pd_drag_stiffness,
+                new_grab=(cmd == "2"),
+                body_id=bid,
+            )
+
+    def _focus_plot_on_active_pd_joint(self, *, open_chart: bool = True) -> list[int]:
+        """Show ONLY the currently tuned joint's curve (unless the user manually adds others on the left)."""
+        tuner = self.backend.pd_tuner
+        dm_name_to_plot_idx = {j.name: i for i, j in enumerate(self._dm_joints)}
+        idx = dm_name_to_plot_idx.get(tuner.active_joint)
+        idxs = [idx] if idx is not None else []
+        push_plot_config(
+            self.server,
+            {
+                "visible": open_chart,
+                "params": ["q"],
+                "motor_indices": idxs,
+            },
+        )
+        return idxs
+
+    def _refresh_pd_info_md(self) -> None:
+        tuner = self.backend.pd_tuner
+        jname = tuner.active_joint
+        p = tuner.profiles[jname]
+        lo_d, hi_d = tuner.safe_bounds_deg(jname)
+        if tuner.pose_name is not None:
+            lo_d, hi_d = map(math.degrees, pose_command_bounds_rad(tuner.pace_cfg, jname, use_xml_limits=tuner.use_xml_limits))
+        lim = tuner.limits_for(jname)
+        is_real = self.backend.mode == TwinMode.REAL_PD_TUNE
+        up = tuner.get_upstream_joints(jname) if tuner.auto_lock_upstream else []
+        up_str = " → ".join(up) if up else "无"
+        armed_str = (
+            f"使能中 ({len(self.hw_mirror.pd_armed_joints)} 颗)"
+            if self.hw_mirror.pd_active
+            else "失能安全态"
+        )
+        kp_cap = lim["kp_max_real"] if is_real else lim["kp_max_sim"]
+        kd_cap = lim["kd_max_real"] if is_real else lim["kd_max_sim"]
+        preset_ok = tuner.all_real_tuned if is_real else (tuner.all_sim_recorded or tuner.all_real_tuned)
+        for button in self._pd_pose_buttons.values():
+            button.visible = preset_ok
+        preset_str = "已解锁" if preset_ok else "未解锁 (需20/20)"
+        if tuner.pose_name is not None:
+            preset_str += f" · {tuner.pose_name} {100*tuner.pose_progress():.0f}%（完成后全机保持）"
+        lim_mode_str = "真实机械限位(XML)" if tuner.use_xml_limits else "安全防干涉范围"
+        self._pd_info_md.content = (
+            f"**{jname}** (`{p.actuator}`) · {lim_mode_str} `[{lo_d:+.1f}°, {hi_d:+.1f}°]` · 上限 `Kp≤{kp_cap:.0f}, Kd≤{kd_cap:.1f}`  \n"
+            f"进度: 仿真已录 **{tuner.sim_recorded_count}/20** · 实机已调 **{tuner.real_tuned_count}/20** · 整机姿态: **{preset_str}**  \n"
+            f"上游保持: `{up_str}` · 干涉(仅查使能关节): **{self.backend.last_interference_msg}** · 实机: **{armed_str}**"
+        )
+
+    def _sync_pd_ui_from_tuner(self) -> None:
+        tuner = self.backend.pd_tuner
+        jname = tuner.active_joint
+        p = tuner.profiles[jname]
+        is_real = self.backend.mode == TwinMode.REAL_PD_TUNE
+        is_sim = self.backend.mode == TwinMode.SIM_PD_TUNE
+        lo_d, hi_d = tuner.safe_bounds_deg(jname)
+        max_amp = tuner.max_safe_amp_deg(jname, p.center_deg)
+        active_amp = p.sine_amp_deg if tuner.waveform == "sine" else p.step_amp_deg
+        self._syncing_pd_ui = True
+        try:
+            self._pd_joint_dd.value = self._pd_joint_name_to_label[jname]
+            self._pd_kp_sl.value = p.real_kp if is_real else p.sim_kp
+            self._pd_kd_sl.value = p.real_kd if is_real else p.sim_kd
+            self._pd_wave_dd.value = self._pd_wave_key_to_label.get(tuner.waveform, "保持目标")
+            self._pd_target_sl.value = max(lo_d, min(hi_d, p.center_deg))
+            self._pd_amp_sl.value = min(active_amp, max_amp)
+            self._pd_sine_freq_sl.value = p.sine_freq_hz
+            self._pd_upstream_cb.value = tuner.auto_lock_upstream
+            self._pd_xml_limits_cb.value = tuner.use_xml_limits
+            # Keep Sim and Real workflows 1:1 identical while showing only mode-relevant safety/drag extras
+            self._pd_drag_cb.visible = is_sim or (not is_real)
+            self._pd_disturb_btns.visible = is_sim or (not is_real)
+            self._pd_real_confirm_cb.visible = is_real
+            self._pd_real_toggle_btn.visible = is_real
+            self._pd_mark_btn.visible = is_real
+            if p.real_tuned:
+                self._pd_mark_btn.label = f"已记录实机 PD (Kp={p.real_kp:.1f} Kd={p.real_kd:.2f}) · 重新覆盖保存"
+                self._pd_mark_btn.color = "green"
+            else:
+                self._pd_mark_btn.label = f"记录当前实机 PD 参数 (Kp={p.real_kp:.1f} Kd={p.real_kd:.2f})"
+                self._pd_mark_btn.color = "blue"
+        finally:
+            self._syncing_pd_ui = False
+        self._refresh_pd_info_md()
+        self._refresh_top_bar_buttons()
+
+    def action_pd_enter_mode(self, target_mode: TwinMode) -> None:
+        """Switch into SIM_PD_TUNE or REAL_PD_TUNE cleanly (disarms real motors & resets waveform to hold)."""
+        with self.backend._mj_lock:
+            if target_mode not in (TwinMode.SIM_PD_TUNE, TwinMode.REAL_PD_TUNE):
+                return
+            if self.hw_mirror.pd_active:
+                self.hw_mirror.disarm_pd_control(reason="进入 PD 调试模式前停止当前输出")
+            self.backend.clear_estop()
+            self.backend.sync_paused = False
+            if target_mode == TwinMode.REAL_PD_TUNE and not self.hw_mirror.get_snapshot()["summary"].connected:
+                self.hw_mirror.start()
+            self.backend.set_mode(target_mode)
+            now_t = (
+                time.monotonic()
+                if target_mode == TwinMode.REAL_PD_TUNE
+                else float(self.backend.mj_data.time)
+            )
+            self.backend.pd_tuner.set_waveform("hold", now_s=now_t)
+            self._mode_dd.value = target_mode.value
+            self._sync_rig_visibility()
+            self._sync_pd_ui_from_tuner()
+            self._focus_plot_on_active_pd_joint(open_chart=True)
+            mode_zh = (
+                "仿真 PD 调试模式（单关节专属色曲线，支持鼠标直拖肢体施力，与实机调试流程 1:1 一致）"
+                if target_mode == TwinMode.SIM_PD_TUNE
+                else "实机 PD 调试模式（已复载仿真验证幅值，默认失能，请勾选确认后点使能）"
+            )
+            self._pd_status_md.content = f"已进入：{mode_zh}"
+            self._quick_status_md.content = self._pd_status_md.content
+            self._refresh_top_bar_buttons()
+            self._push_hud_now()
+
+    def action_pd_select_joint(self, jname: str) -> None:
+        """Select active joint for PD tuning (if real PD is armed, disarms first for safety)."""
+        with self.backend._mj_lock:
+            if self.hw_mirror.pd_active:
+                self.hw_mirror.disarm_pd_control(reason="切换调试关节自动失能")
+            now_t = (
+                time.monotonic()
+                if self.backend.mode == TwinMode.REAL_PD_TUNE
+                else float(self.backend.mj_data.time)
+            )
+            self.backend.pd_tuner.set_active_joint(jname, now_s=now_t)
+            self._sync_pd_ui_from_tuner()
+            self._focus_plot_on_active_pd_joint(open_chart=(self.backend.mode in (TwinMode.SIM_PD_TUNE, TwinMode.REAL_PD_TUNE)))
+
+    def _leave_whole_pose(self) -> None:
+        """Stop whole-body output before switching back to per-joint controls."""
+        with self.backend._mj_lock:
+            if self.backend.pd_tuner.pose_name is not None:
+                if self.hw_mirror.pd_active:
+                    self.hw_mirror.disarm_pd_control(reason="离开整机姿态，回到单关节调试")
+                self.backend.pd_tuner.cancel_pose()
+
+    def _refresh_pose_buttons(self) -> None:
+        names = {"urdf_zero": "整机归 0 位", "biped_stand": "整机直立姿态"}
+        tuner = self.backend.pd_tuner
+        is_real = self.backend.mode == TwinMode.REAL_PD_TUNE
+        active = tuner.pose_name if (not is_real or self.hw_mirror.pd_active) else None
+        for key, button in self._pd_pose_buttons.items():
+            if key == active:
+                button.label = f"停止并失能 · {names[key]}" if is_real else f"停止姿态 · {names[key]}"
+                button.color = "red"
+            elif active is not None:
+                button.label = f"切换至{names[key]}（保持使能）" if is_real else f"切换至{names[key]}"
+                button.color = "teal"
+            else:
+                button.label = f"启动{names[key]}"
+                button.color = "blue"
+
+    def action_pd_toggle_pose(self, preset_name: str) -> tuple[bool, str]:
+        """Active button explicitly stops; the other button requests a continuous pose switch."""
+        with self.backend._mj_lock:
+            if self.backend.pd_tuner.pose_name == preset_name:
+                if self.backend.mode == TwinMode.REAL_PD_TUNE:
+                    msg = self.action_pd_disarm_real(reason="操作员再次点击当前姿态：停止并失能")
+                else:
+                    self.backend.pd_tuner.cancel_pose()
+                    self.backend.paused = True
+                    msg = "已停止整机姿态"
+                    self._pd_status_md.content = msg
+                    self._quick_status_md.content = msg
+                    self._refresh_pd_info_md()
+                    self._refresh_top_bar_buttons()
+                return True, msg
+            return self.action_pd_apply_preset(preset_name)
+
+    def action_pd_apply_preset(self, preset_name: str, *, require_all_tuned: bool = True) -> tuple[bool, str]:
+        """Preflight the complete path, then slowly move all 20 DM motors from measured angles."""
+        def reject(message: str) -> tuple[bool, str]:
+            self._pd_status_md.content = message
+            self._quick_status_md.content = message
+            return False, message
+
+        with self.backend._mj_lock:
+            if preset_name not in ("urdf_zero", "biped_stand"):
+                return reject("[已拦截] 整机慢速姿态仅支持归 0 位与直立姿态")
+            is_real = self.backend.mode == TwinMode.REAL_PD_TUNE
+            if self.backend.mode not in (TwinMode.SIM_PD_TUNE, TwinMode.REAL_PD_TUNE):
+                return reject("[已拦截] 请先进入仿真 PD 或实机 PD 调试模式")
+            if self.pd_batch.active or self.pd_recorder.recording:
+                return reject("[已拦截] 请先停止自动录测和当前录制，再切换整机姿态")
+            if self.backend.estop_active or self.backend.paused:
+                return reject("[已拦截] 请先解除急停/暂停，再启动整机慢速姿态")
+            tuner = self.backend.pd_tuner
+            if is_real:
+                if not bool(self._pd_real_confirm_cb.value):
+                    return reject("[已拦截] 请先勾选吊装安全与实机使能确认")
+                snap = self.hw_mirror.get_snapshot()
+                indices = [MJCF_TO_IDX[j.mjcf_name] for j in tuner.dm_joints]
+                if not snap["summary"].connected or not np.all(snap["joint_online"][indices]):
+                    return reject("[已拦截] 整机姿态需要全部 20 颗达妙电机在线")
+                q_start = self.backend.mj_data.qpos[self.backend._qpos_adrs].copy()
+                q_start[indices] = snap["joint_pos"][indices]
+                now = time.monotonic()
+            else:
+                q_start = self.backend.mj_data.qpos[self.backend._qpos_adrs].copy()
+                now = float(self.backend.mj_data.time)
+            expected = {j.name for j in tuner.dm_joints}
+            old_commands = self.hw_mirror.get_pd_commands() if is_real else {}
+            continuing = is_real and set(old_commands) == expected
+            if is_real and tuner.pose_name is not None and not continuing:
+                return reject("[已拦截] 原整机使能状态已变化，切换取消；请先处理失能或保护状态")
+            if continuing:
+                # Keep the current command, including its gravity-supporting PD error, continuous.
+                for command in old_commands.values():
+                    q_start[command.idx] = command.q_des_rad
+            elif not is_real and tuner.pose_name is not None:
+                old_plan = tuner.build_control_plan(now, is_real=False, advance_pose=False)
+                for command in old_plan.values():
+                    q_start[command.idx] = command.q_des_rad
+            prepared = copy.copy(tuner)
+            settle_s = 1.5 if is_real and not continuing else 0.0
+            if continuing and tuner.pose_name is not None:
+                settle_s = max(0.0, tuner._pose_settle_s - tuner._pose_elapsed_s)
+            settings = self.twin_cfg.get("pd_tuning", {})
+            ok, msg = prepared.apply_pose_preset(
+                preset_name, self.backend.presets[preset_name][0],
+                current_q_rad=q_start, now_s=now, is_real=is_real,
+                require_all_tuned=require_all_tuned,
+                min_duration_s=float(settings.get("pose_min_duration_s", 6.0)),
+                max_speed_deg_s=float(settings.get("pose_max_speed_deg_s", 8.0)),
+                settle_s=settle_s,
+            )
+            if not ok:
+                return reject(msg)
+            active = {j.mjcf_name for j in tuner.dm_joints}
+            max_delta = float(np.max(np.abs(np.degrees(prepared.pose_goal_q - q_start))))
+            for fraction in np.linspace(0.0, 1.0, max(2, int(math.ceil(max_delta)) + 1)):
+                safe, _, reason = self.backend.check_pose_interference(
+                    prepared.pose_path_point(float(fraction)), active_mjcf_names=active,
+                    use_xml_limits=bool(tuner.use_xml_limits), whole_pose=True,
+                )
+                if not safe:
+                    return reject(f"[干涉拦截] 整机过渡路径不安全：{reason}；保持原控制状态")
+            if is_real:
+                plan = prepared.build_control_plan(now, is_real=True)
+                if continuing:
+                    if not self.hw_mirror.update_pd_targets(plan, require_same_joints=True):
+                        return reject("[已拦截] 硬件使能状态发生变化，本次姿态切换已取消")
+                    msg += "；保持全部 20 颗达妙使能，连续切换姿态"
+                else:
+                    armed, reason = self.hw_mirror.arm_pd_control(plan, ramp_s=1.5)
+                    if not armed:
+                        return reject(reason)
+                    msg += "；已使能 20 颗达妙，先柔和接入 1.5s，随后缓慢过渡"
+                prepared._pose_last_s = time.monotonic()
+                prepared._pose_elapsed_s = 0.0
+            tuner.adopt_pose(prepared)
+            self.backend.paused = False
+            self._sync_pd_ui_from_tuner()
+            self._refresh_top_bar_buttons()
+            self._pd_status_md.content = msg
+            self._quick_status_md.content = msg
+            return True, msg
+
+    def action_pd_record_sim_range(self) -> dict[str, Any]:
+        """Record simulation-verified test range (center, step/sine amp & freq) to pd_tuning_profile.yaml."""
+        p = self.backend.pd_tuner.record_sim_range()
+        self._refresh_pd_info_md()
+        msg = (
+            f"已记录 `{p.name}` 仿真测试范围并写入 `digital_twin/configs/pd_tuning_profile.yaml`："
+            f"中心 `{p.center_deg:+.1f}°` · 阶跃 `±{p.step_amp_deg:.1f}°` · 正弦 `±{p.sine_amp_deg:.1f}° @ {p.sine_freq_hz:.2f}Hz`"
+        )
+        self._pd_status_md.content = msg
+        self._quick_status_md.content = msg
+        return {"ok": True, "profile": p}
+
+    def action_pd_arm_real(self, *, safety_confirmed: bool | None = None) -> tuple[bool, str]:
+        """Safely enable ONLY active + locked upstream/tuned motors in REAL_PD_TUNE."""
+        if safety_confirmed is not None:
+            self._pd_real_confirm_cb.value = bool(safety_confirmed)
+        if not bool(self._pd_real_confirm_cb.value):
+            msg = "[已拦截] 请先勾选「确认吊机悬空安全、方向与零点已对齐、允许实机小幅使能」"
+            self._pd_status_md.content = msg
+            return False, msg
+        if self.backend.mode != TwinMode.REAL_PD_TUNE:
+            self.backend.set_mode(TwinMode.REAL_PD_TUNE)
+            self._mode_dd.value = TwinMode.REAL_PD_TUNE.value
+        self.backend.clear_estop()
+        self.backend.paused = False
+
+        plan = self.backend.pd_tuner.build_control_plan(time.monotonic(), is_real=True)
+        active_mjcf = {cmd.mjcf_name for cmd in plan.values()}
+        use_xml = bool(self.backend.pd_tuner.use_xml_limits)
+        with self.backend._mj_lock:
+            q_check = self.backend.mj_data.qpos[self.backend._qpos_adrs].copy()
+            for cmd in plan.values():
+                q_check[cmd.idx] = cmd.q_des_rad
+            ok_int, _, msg_int = self.backend.check_pose_interference(
+                q_check,
+                active_mjcf_names=active_mjcf,
+                use_xml_limits=use_xml,
+            )
+        if not ok_int:
+            msg = f"[干涉拦截] 拒绝实机使能：{msg_int}"
+            self._pd_status_md.content = msg
+            self._quick_status_md.content = msg
+            return False, msg
+
+        ok, msg = self.hw_mirror.arm_pd_control(plan, ramp_s=1.5)
+        self._pd_status_md.content = msg
+        self._quick_status_md.content = msg
+        self._refresh_pd_info_md()
+        self._refresh_top_bar_buttons()
+        if ok:
+            self._focus_plot_on_active_pd_joint(open_chart=True)
+        return ok, msg
+
+    def action_pd_disarm_real(self, reason: str = "停止实机 PD 调试") -> str:
+        """Immediately disarm real PD control and broadcast 3x 0xFD disable to all 20 motors."""
+        with self.backend._mj_lock:
+            self.backend.pd_tuner.cancel_pose()
+            msg = self.hw_mirror.disarm_pd_control(reason=reason)
+            self._pd_status_md.content = msg
+            self._quick_status_md.content = msg
+            self._refresh_pd_info_md()
+            self._refresh_top_bar_buttons()
+            return msg
+
+    def action_clear_alerts(self) -> str:
+        """Clear latched E-STOP & safety warning banners safely (NEVER enables any physical motor)."""
+        self.backend.clear_estop()
+        self.hw_mirror.clear_trip_reason()
+        self.backend.step(dt_wall=0.0, substeps=0)
+        msg = "警报已消除（电机仍保持安全失能态，可重新检测或使能）"
+        self._quick_status_md.content = msg
+        self._pd_status_md.content = msg
+        self._refresh_pd_info_md()
+        self._refresh_top_bar_buttons()
+        self._push_hud_now()
+        return msg
+
+    def _record_pd_sample_if_active(self, snap: RobotStateSnapshot) -> None:
+        if not self.pd_recorder.recording:
+            return
+        jname = str(self.pd_recorder.meta.get("joint", self.backend.pd_tuner.active_joint))
+        jrec = self.backend.pace_cfg.by_name.get(jname)
+        if jrec is None:
+            return
+        idx = MJCF_TO_IDX[jrec.mjcf_name]
+        self.pd_recorder.append(
+            q_des_deg=math.degrees(float(snap.joint_target[idx])),
+            q_meas_deg=math.degrees(float(snap.joint_pos[idx])),
+            dq_rad_s=float(snap.joint_vel[idx]),
+            tau_nm=float(snap.joint_tau[idx]),
+            t_mos_c=float(snap.joint_temp_mos[idx]),
+            t_rotor_c=float(snap.joint_temp_rotor[idx]),
+            err_code=int(snap.joint_err[idx]),
+        )
+
+    def action_pd_toggle_record_data(self) -> dict[str, Any]:
+        """Toggle high-rate CSV+JSON response recording for active PD joint."""
+        if self.pd_recorder.recording:
+            res = self.pd_recorder.stop_and_save()
+            self._pd_status_md.content = res["message"]
+            self._quick_status_md.content = res["message"]
+            self._refresh_top_bar_buttons()
+            return res
+
+        tuner = self.backend.pd_tuner
+        jname = tuner.active_joint
+        p = tuner.profiles[jname]
+        is_real = self.backend.mode == TwinMode.REAL_PD_TUNE
+        meta = {
+            "joint": jname,
+            "mjcf_name": p.mjcf_name,
+            "actuator": p.actuator,
+            "mode": self.backend.mode.value,
+            "kp": p.real_kp if is_real else p.sim_kp,
+            "kd": p.real_kd if is_real else p.sim_kd,
+            "waveform": tuner.waveform,
+            "center_deg": p.center_deg,
+            "step_amp_deg": p.step_amp_deg,
+            "sine_amp_deg": p.sine_amp_deg,
+            "sine_freq_hz": p.sine_freq_hz,
+            "use_xml_limits": bool(tuner.use_xml_limits),
+            "upstream_joints": tuner.get_upstream_joints(jname) if tuner.auto_lock_upstream else [],
+        }
+        self.pd_recorder.start(meta)
+        msg = f"开始录制 `{jname}` 测试响应数据（Kp={meta['kp']:.2f}, Kd={meta['kd']:.2f}），完成后再次点击保存 CSV"
+        self._pd_status_md.content = msg
+        self._quick_status_md.content = msg
+        self._refresh_top_bar_buttons()
+        return {"ok": True, "recording": True, "meta": meta, "message": msg}
+
+    def _start_batch_joint(self, now_wall: float) -> tuple[bool, str]:
+        """Configure active joint, arm (if real), and begin phase 0 (smooth ramp) for current batch joint."""
+        jname = self.pd_batch.current_joint
+        if jname is None:
+            return False, "批次关节索引越界"
+        self.action_pd_select_joint(jname)
+        is_real = self.pd_batch.is_real
+        now_ctrl = time.monotonic() if is_real else float(self.backend.mj_data.time)
+        self.backend.pd_tuner.set_waveform("hold", now_s=now_ctrl)
+        self.backend.pd_tuner.trigger_manual_step(0)
+
+        if is_real:
+            ok_arm, msg_arm = self.action_pd_arm_real(safety_confirmed=True)
+            if not ok_arm:
+                return False, f"使能 `{jname}` 失败: {msg_arm}"
+
+        self.pd_batch.phase_idx = 0
+        self.pd_batch.phase_started_s = float(now_wall)
+        self._apply_batch_phase(now_wall)
+        return True, "ok"
+
+    def _apply_batch_phase(self, now_wall: float) -> None:
+        pname, _, waveform, step_sign, record_on = self.pd_batch.phases[self.pd_batch.phase_idx]
+        is_real = self.pd_batch.is_real
+        now_ctrl = time.monotonic() if is_real else float(self.backend.mj_data.time)
+        self.backend.pd_tuner.set_waveform(waveform, now_s=now_ctrl)
+        self.backend.pd_tuner.trigger_manual_step(step_sign)
+
+        if record_on and not self.pd_recorder.recording:
+            tuner = self.backend.pd_tuner
+            jname = tuner.active_joint
+            p = tuner.profiles[jname]
+            self.pd_recorder.start(
+                {
+                    "joint": jname,
+                    "mjcf_name": p.mjcf_name,
+                    "actuator": p.actuator,
+                    "mode": self.backend.mode.value,
+                    "batch_group": self.pd_batch.group_key,
+                    "kp": p.real_kp if is_real else p.sim_kp,
+                    "kd": p.real_kd if is_real else p.sim_kd,
+                    "waveform": "step+sine",
+                    "center_deg": p.center_deg,
+                    "step_amp_deg": p.step_amp_deg,
+                    "sine_amp_deg": p.sine_amp_deg,
+                    "sine_freq_hz": p.sine_freq_hz,
+                    "use_xml_limits": bool(tuner.use_xml_limits),
+                    "upstream_joints": tuner.get_upstream_joints(jname) if tuner.auto_lock_upstream else [],
+                }
+            )
+        cj = self.pd_batch.current_joint or ""
+        msg = (
+            f"自动录测 **{self.pd_batch.group_label}** · "
+            f"[{self.pd_batch.joint_idx + 1}/{len(self.pd_batch.joints)}] `{cj}` · 阶段 `{pname}`"
+        )
+        self._pd_status_md.content = msg
+        self._quick_status_md.content = msg
+        self._sync_pd_ui_from_tuner()
+
+    def action_pd_start_batch(
+        self,
+        group_key: str,
+        *,
+        safety_confirmed: bool | None = None,
+        now_wall: float | None = None,
+    ) -> dict[str, Any]:
+        """One-click sequential Step + Sine automated test suite for a whole limb/head group."""
+        with self.backend._mj_lock:
+            if self.pd_batch.active:
+                self.action_pd_stop_batch(reason="启动新自动序列前先中止旧序列")
+
+            if self.backend.mode not in (TwinMode.SIM_PD_TUNE, TwinMode.REAL_PD_TUNE):
+                msg = "[已拦截] 请先点击上方「仿真 PD 调试」或「实机 PD 调试」进入调试模式，再启动一键整组自动录测"
+                self._pd_status_md.content = msg
+                self._quick_status_md.content = msg
+                return {"ok": False, "message": msg}
+
+            is_real = self.backend.mode == TwinMode.REAL_PD_TUNE
+            if is_real:
+                if safety_confirmed is not None:
+                    self._pd_real_confirm_cb.value = bool(safety_confirmed)
+                if not bool(self._pd_real_confirm_cb.value):
+                    msg = "[已拦截] 实机整组自动录测前，请先勾选「确认悬空安全、方向与零点无误，允许实机使能」"
+                    self._pd_status_md.content = msg
+                    self._quick_status_md.content = msg
+                    return {"ok": False, "message": msg}
+
+            t_now = float(time.monotonic() if now_wall is None else now_wall)
+            run_dir = self.pd_batch.start(group_key, is_real=is_real, now_s=t_now)
+            self._pd_recorder_orig_dir = self.pd_recorder.out_dir
+            self.pd_recorder.out_dir = run_dir
+
+            ok_j, msg_j = self._start_batch_joint(t_now)
+            if not ok_j:
+                fin = self.action_pd_stop_batch(reason=msg_j)
+                return {"ok": False, "message": msg_j, **fin}
+
+            self._refresh_top_bar_buttons()
+            return {"ok": True, "run_dir": str(run_dir), "group": group_key, "joints": list(self.pd_batch.joints)}
+
+    def action_pd_stop_batch(self, reason: str = "手动中止") -> dict[str, Any]:
+        """Immediately halt active automated batch, save partial data, and disarm real motors."""
+        with self.backend._mj_lock:
+            if self.pd_recorder.recording:
+                res_p = self.pd_recorder.stop_and_save()
+                if res_p.get("ok") and self.pd_batch.active:
+                    self.pd_batch.results.append(res_p)
+            if self.hw_mirror.pd_active:
+                self.hw_mirror.disarm_pd_control(reason=f"自动录测停止: {reason}")
+            self.pd_recorder.out_dir = self._pd_recorder_orig_dir
+            out = self.pd_batch.finish(aborted=True, reason=reason) if self.pd_batch.active else {
+                "ok": False,
+                "aborted": True,
+                "reason": reason,
+            }
+            msg = f"自动录测已中止（{reason}），已完成 {out.get('completed', 0)}/{out.get('total', 0)} 关节，保存于 `{out.get('run_dir', '')}`"
+            self._pd_status_md.content = msg
+            self._quick_status_md.content = msg
+            self._refresh_pd_info_md()
+            self._refresh_top_bar_buttons()
+            return out
+
+    def _tick_pd_batch(self, now_wall: float) -> None:
+        """Deterministic per-frame batch state machine tick (called ONLY on main loop thread)."""
+        if not self.pd_batch.active:
+            return
+        if self.backend.estop_active:
+            self.action_pd_stop_batch(reason="急停触发自动中止")
+            return
+        if self.pd_batch.is_real:
+            if self.backend.mode != TwinMode.REAL_PD_TUNE or not self.hw_mirror.pd_active:
+                self.action_pd_stop_batch(reason=self.hw_mirror.pd_trip_reason or "实机失能或切换模式")
+                return
+        elif self.backend.mode != TwinMode.SIM_PD_TUNE:
+            self.action_pd_stop_batch(reason="离开仿真 PD 模式")
+            return
+
+        if self.pd_batch.phase_idx < 0 or self.pd_batch.phase_idx >= len(self.pd_batch.phases):
+            return
+        _, dur_s, _, _, _ = self.pd_batch.phases[self.pd_batch.phase_idx]
+        if (now_wall - self.pd_batch.phase_started_s) < dur_s:
+            return
+
+        # Advance phase
+        self.pd_batch.phase_idx += 1
+        self.pd_batch.phase_started_s = float(now_wall)
+        if self.pd_batch.phase_idx < len(self.pd_batch.phases):
+            self._apply_batch_phase(now_wall)
+            return
+
+        # Joint finished -> save its CSV+JSON into the batch run_dir
+        if self.pd_recorder.recording:
+            res = self.pd_recorder.stop_and_save()
+            if res.get("ok"):
+                self.pd_batch.results.append(res)
+        if self.pd_batch.is_real and self.hw_mirror.pd_active:
+            self.hw_mirror.disarm_pd_control(reason=f"完成 {self.pd_batch.current_joint} 录测，安全失能换下一关节")
+
+        self.pd_batch.joint_idx += 1
+        if self.pd_batch.joint_idx < len(self.pd_batch.joints):
+            ok_next, msg_next = self._start_batch_joint(now_wall)
+            if not ok_next:
+                self.action_pd_stop_batch(reason=msg_next)
+            return
+
+        # Entire group completed cleanly!
+        self.pd_recorder.out_dir = self._pd_recorder_orig_dir
+        fin = self.pd_batch.finish(aborted=False)
+        msg = (
+            f"整组自动录测完成：**{fin['group_label']}**（{fin['completed']}/{fin['total']} 关节全通）  \n"
+            f"整组日志与汇总已保存至：`{fin['run_dir']}`"
+        )
+        self._pd_status_md.content = msg
+        self._quick_status_md.content = msg
+        self._refresh_pd_info_md()
+        self._refresh_top_bar_buttons()
+
+    def action_pd_mark_tuned(self) -> dict[str, Any]:
+        """Record & persist current real-tuned Kp/Kd & hold_target_deg to pd_tuning_profile.yaml."""
+        p = self.backend.pd_tuner.mark_real_tuned(lock_hold=True)
+        self._sync_pd_ui_from_tuner()
+        cnt = self.backend.pd_tuner.real_tuned_count
+        msg = (
+            f"已记录 `{p.name}` 实机 PD 参数至 `digital_twin/configs/pd_tuning_profile.yaml`："
+            f"Kp={p.real_kp:.2f}, Kd={p.real_kd:.2f}, 目标角={p.hold_target_deg:+.1f}°（已整定 {cnt}/20，已自动锁定供串联保持）"
+        )
+        self._pd_status_md.content = msg
+        self._quick_status_md.content = msg
+        return {"ok": True, "profile": p}
 
     def action_estop(self, reason: str = "UI 紧急急停按钮") -> str:
         """Button action: broadcast 3x 0xFD disable to all 20 DM motors and halt everything."""
+        if self.pd_batch.active:
+            self.action_pd_stop_batch(reason=reason)
         msg = self.backend.trigger_estop(reason=reason)
         self._quick_status_md.content = f"**{msg}**"
         self._hw_status_md.content = f"**{msg}**"
+        self._pd_status_md.content = f"**{msg}**"
+        self._refresh_pd_info_md()
+        self._refresh_top_bar_buttons()
         self._push_hud_now()
         return msg
 
@@ -967,6 +2115,14 @@ class PikachuDigitalTwinApp:
                 tip = origin + rot[:, k] * axis_len
                 self.scene.add_arrow(origin, tip, colors[k], width=0.008)
 
+        # Draw direct mouse-drag force vector arrow & anchor sphere in SIM_PD_TUNE (no 3-axis gizmo)
+        if (self.backend.mode == TwinMode.SIM_PD_TUNE) and self._pd_drag_enabled:
+            arrow = self.backend.get_drag_arrow()
+            if arrow is not None:
+                p0, p1, _ = arrow
+                self.scene.add_sphere(p0.astype(np.float32), 0.014, (1.0, 0.45, 0.12, 0.95))
+                self.scene.add_arrow(p0.astype(np.float32), p1.astype(np.float32), (1.0, 0.42, 0.12, 0.95), width=0.011)
+
     def run_forever(self) -> None:
         """Main loop stepping backend, updating Viser 3D scene & pushing Liquid Glass HUD."""
         print("\n[DigitalTwin] Pikachu V038 数字孪生（Apple Liquid Glass Viser）已启动：")
@@ -986,9 +2142,12 @@ class PikachuDigitalTwinApp:
         try:
             while True:
                 t_start = time.monotonic()
-                snap = self.backend.step(dt_wall=frame_period, substeps=substeps)
-                self._update_overlays(snap)
-                self.scene.update_from_mjdata(self.backend.mj_data)
+                with self.backend._mj_lock:
+                    snap = self.backend.step(dt_wall=frame_period, substeps=substeps)
+                    self._record_pd_sample_if_active(snap)
+                    self._tick_pd_batch(time.monotonic())
+                    self._update_overlays(snap)
+                    self.scene.update_from_mjdata(self.backend.mj_data)
 
                 fps_cnt += 1
                 now = time.monotonic()
@@ -999,6 +2158,9 @@ class PikachuDigitalTwinApp:
 
                 if now - self._last_hud_push >= 0.055:  # ~18 Hz smooth left HUD, 20-motor monitor & curves
                     self._last_hud_push = now
+                    self._refresh_top_bar_buttons()
+                    drag_on = (snap.mode == TwinMode.SIM_PD_TUNE) and self._pd_drag_enabled
+                    t_plot, sim_paused = self._advance_plot_clock()
                     push_hud_update(
                         self.server,
                         format_hud_payload(
@@ -1006,6 +2168,10 @@ class PikachuDigitalTwinApp:
                             fps=meas_fps,
                             pace_applied=self.backend.pace_dynamics_applied,
                             motor_indices=self._dm_canonical_indices,
+                            drag_mode=drag_on,
+                            drag_bodies=self.backend.get_draggable_body_spheres() if drag_on else None,
+                            plot_time_s=t_plot,
+                            sim_paused=sim_paused,
                         ),
                     )
 
@@ -1018,6 +2184,11 @@ class PikachuDigitalTwinApp:
             self.close()
 
     def close(self) -> None:
+        try:
+            if self.pd_batch.active:
+                self.action_pd_stop_batch(reason="程序安全退出")
+        except Exception:
+            pass
         try:
             self.hw_mirror.stop()
         except Exception:

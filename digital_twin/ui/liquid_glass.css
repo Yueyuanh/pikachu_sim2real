@@ -243,6 +243,22 @@
   color: #be123c;
   font-weight: 600;
 }
+#pikachu-twin-hud .lg-clear-alert-btn {
+  margin-top: 6px;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 11px;
+  border: 1px solid rgba(217, 119, 6, .42);
+  background: linear-gradient(180deg, #ff9f0a 0%, #d97706 100%);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(217, 119, 6, .26), inset 0 1px 0 rgba(255, 255, 255, .32);
+  transition: transform 110ms ease, filter 130ms ease;
+}
+#pikachu-twin-hud .lg-clear-alert-btn:hover { filter: brightness(1.06); }
+#pikachu-twin-hud .lg-clear-alert-btn:active { transform: scale(.985); }
 
 #pikachu-twin-hud .lg-footer {
   display: flex;
@@ -366,6 +382,20 @@
 }
 
 [data-pikachu-panel] [data-pikachu-folder-spacer] { display: none !important; }
+[data-pikachu-hidden-wire="true"] { display: none !important; }
+/* Per-joint vertical zero-set rows: [Zero Button] + [Per-Joint Offset Angle (°)] side-by-side */
+[data-pikachu-panel] [data-pikachu-zero-grid="true"] {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, 0.88fr) !important;
+  gap: 5px 6px !important;
+  align-items: center !important;
+  padding: 5px 6px !important;
+}
+[data-pikachu-panel] [data-pikachu-zero-grid="true"] > * {
+  margin: 0 !important;
+  padding: 0 !important;
+  min-width: 0 !important;
+}
 
 [data-pikachu-panel] .mantine-Input-input {
   border-radius: 10px !important;
@@ -387,6 +417,34 @@
 [data-pikachu-panel] .mantine-Button-root[data-variant="filled"] {
   background: linear-gradient(180deg, #1b8bff 0%, #0070ec 100%);
   box-shadow: 0 4px 12px rgba(0, 122, 255, .24), inset 0 1px 0 rgba(255, 255, 255, .28);
+}
+[data-pikachu-panel] .mantine-Button-root[style*="--button-bg: var(--mantine-color-green-filled)"],
+[data-pikachu-panel] .mantine-Button-root[data-color="green"] {
+  background: linear-gradient(180deg, #28cd41 0%, #1d9f3a 100%) !important;
+  color: #ffffff !important;
+  font-weight: 650 !important;
+  box-shadow: 0 4px 12px rgba(34, 160, 107, .28), inset 0 1px 0 rgba(255, 255, 255, .28) !important;
+}
+[data-pikachu-panel] .mantine-Button-root[style*="--button-bg: var(--mantine-color-teal-filled)"],
+[data-pikachu-panel] .mantine-Button-root[data-color="teal"] {
+  background: linear-gradient(180deg, #14b8a6 0%, #0d9488 100%) !important;
+  color: #ffffff !important;
+  font-weight: 650 !important;
+  box-shadow: 0 4px 12px rgba(13, 148, 136, .28), inset 0 1px 0 rgba(255, 255, 255, .28) !important;
+}
+[data-pikachu-panel] .mantine-Button-root[style*="--button-bg: var(--mantine-color-orange-filled)"],
+[data-pikachu-panel] .mantine-Button-root[data-color="orange"] {
+  background: linear-gradient(180deg, #ff9f0a 0%, #d97706 100%) !important;
+  color: #ffffff !important;
+  font-weight: 650 !important;
+  box-shadow: 0 4px 12px rgba(217, 119, 6, .28), inset 0 1px 0 rgba(255, 255, 255, .28) !important;
+}
+[data-pikachu-panel] .mantine-Button-root[style*="--button-bg: var(--mantine-color-gray-filled)"],
+[data-pikachu-panel] .mantine-Button-root[data-color="gray"] {
+  background: rgba(110, 134, 168, .18) !important;
+  color: var(--lg-text) !important;
+  border: 1px solid rgba(110, 134, 168, .26) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55) !important;
 }
 [data-pikachu-panel] .mantine-Button-root[style*="--button-bg: var(--mantine-color-red-filled)"],
 [data-pikachu-panel] .mantine-Button-root[data-color="red"] {
@@ -507,6 +565,11 @@
   background: rgba(34, 160, 107, .16);
   color: #16794f;
   border: 1px solid rgba(34, 160, 107, .32);
+}
+#pikachu-twin-hud .lg-chart-badge[data-paused="true"] {
+  background: rgba(217, 119, 6, .18);
+  color: #b45309;
+  border-color: rgba(217, 119, 6, .38);
 }
 #pikachu-twin-hud .lg-chart-count {
   font-size: 10.5px;
@@ -883,6 +946,14 @@
   margin-right: 5px;
   vertical-align: middle;
   background: #94a3b8;
+}
+#pikachu-twin-hud .lg-mcolor {
+  display: inline-block;
+  width: 3px;
+  height: 11px;
+  border-radius: 2px;
+  margin-right: 4px;
+  vertical-align: middle;
 }
 #pikachu-twin-hud .lg-mdot[data-st="on"] {
   background: var(--lg-green);
