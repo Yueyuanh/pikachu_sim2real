@@ -1,0 +1,26 @@
+# Copy this file locally and fill it only from on-site observations.
+# False/null fields deliberately block --execute. This file changes no drive settings.
+joint: null
+model: null
+operator: null
+serial_number: null
+firmware: null
+hardware_revision: null
+ambient_C: null
+bus_voltage_V: null
+fixed_unloaded: false
+independent_stop_verified: false
+independent_phase_current_protection: false
+phase_current_limit_A: null
+independent_bus_voltage_protection: false
+watchdog_disconnect_tested: false
+watchdog_register: null
+watchdog_stop_ms: null
+watchdog_test_record: null
+safety_limits_verified: false
+# Before S probe: leave these null.
+# Before any other group's probe: point to the reviewed S probe.
+reviewed_initial_probe_run: null
+# Before expanded motion: fill in the current group's reviewed probe.
+reviewed_probe_group: null
+reviewed_probe_run: null

@@ -1,0 +1,8 @@
+# Separate local workflow; do not install over the training environment.
+numpy>=1.26
+scipy>=1.11
+PyYAML>=6
+mujoco>=3.4,<4
+matplotlib>=3.8,<4
+pyserial>=3.5
+warp-lang==1.16.0

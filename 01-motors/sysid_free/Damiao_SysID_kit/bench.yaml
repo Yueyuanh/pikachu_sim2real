@@ -1,0 +1,125 @@
+schema: pikachu-dm-bench-v1
+offline_only: true
+hardware_authorized: false
+verified_limits: {position_rad: null, velocity_rad_s: null, torque_Nm: null, current_A: null, temperature_C: null, voltage_V: null, watchdog_ms: null}
+source: DMTool_V2.1.5.3_screenshots_fixed_unloaded
+common:
+  pole_pairs: 14
+  mode: MIT
+  baud_bps: 1000000
+  timeout_register: 0
+  KT_OUT: 0
+  gear_coefficient: 1
+  damping_factor: 4
+  current_bandwidth_setting: 1000
+  Ki_current: 2500
+  Ki_speed: 500
+  fbw: 40
+  acceleration: 2
+  deceleration: -2
+  overcurrent_setting: 0.8
+  overtemperature_setting: 100
+  overvoltage_setting: 32
+  undervoltage_setting: 15
+  speed_KI: 0.002
+  position_KP: 54
+  position_KI: 0
+  axis_of_J_and_b: unconfirmed
+  v_des_rad_s: 0
+  tau_ff_Nm: 0
+  target_tx_hz: 1000
+  fallback_tx_hz: 500
+  kp_kd_fullscale_assumed: [500, 5]
+  kp_kd_bits: [12, 12]
+motors:
+  DM4310:
+    tx: '0x12'
+    rx: '0xA2'
+    firmware: '7.0.2.0'
+    N: 10
+    R_ohm: 0.639780
+    L_uH: 161.041
+    flux_Wb: 0.00452211
+    J_raw: 2.36201e-5
+    b_raw: 0.000346642
+    PMAX_VMAX_TMAX: [12.5, 30, 10]
+    speed_KP: 0.00372
+    speed_limit_setting: 600
+    profile: large
+  DM4310P:
+    tx: '0x11'
+    rx: '0xA1'
+    firmware: null
+    N: 10
+    R_ohm: 0.584646
+    L_uH: 154.95
+    flux_Wb: 0.00447778
+    J_raw: 2.22776e-5
+    b_raw: 0.000253839
+    PMAX_VMAX_TMAX: [12.5, 30, 10]
+    speed_KP: 0.00372
+    speed_limit_setting: 600
+    profile: large
+  DM3507:
+    tx: '0x33'
+    rx: '0xC3'
+    firmware: '7.0.2.0'
+    N: 7
+    R_ohm: 1.05896
+    L_uH: 240.927
+    flux_Wb: 0.00284082
+    J_raw: 6.42647e-6
+    b_raw: 5.33029e-5
+    PMAX_VMAX_TMAX: [12.566, 50, 5]
+    speed_KP: 0.0023
+    speed_limit_setting: 300
+    profile: small
+# Nominal requested gains, not encoded counts and not approved for hardware.
+profiles:
+  large:
+    gains: {S: [6.0, 0.30], B: [12.0, 0.35], P1: [8.0, 0.35], D1: [12.0, 0.55], P2: [18.0, 0.35], D2: [12.0, 0.20], V: [15.0, 0.42]}
+    amplitudes_rad: {probe: 0.20, step: 0.35, check: 0.45, validation: 0.40}
+    bands: {L: [0.5, 3, 0.25, 16], M: [3, 8, 0.12, 12], H: [8, 16, 0.05, 10]}
+  small:
+    gains: {S: [2.5, 0.08], B: [4.5, 0.10], P1: [3.0, 0.10], D1: [4.5, 0.18], P2: [6.5, 0.10], D2: [4.5, 0.06], V: [5.5, 0.13]}
+    amplitudes_rad: {probe: 0.20, step: 0.30, check: 0.40, validation: 0.35}
+    bands: {L: [0.5, 3, 0.22, 16], M: [3, 8, 0.10, 12], H: [8, 16, 0.04, 10], X: [16, 24, 0.02, 8]}
+plan:
+  pre_post_s: 0.6
+  plateau_s: 0.7
+  ramp_s: {probe: 0.16, step: 0.10, check: 0.12, validation: 0.10}
+  fade_s: 1.0
+  groups_fit: [B, P1, D1, P2, D2]
+  group_holdout: V
+  chirp_groups: [B, P1, D1, V]
+  repetitions: {probe: 1, step: 3, check: 2, validation: 3, chirp: 2}
+  skip_unverified: true
+fit:
+  dt_s: 0.00025
+  effective_delay_ms_grid: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+  torque_scale_fixed: 1.0
+  dummy_inertia_kg_m2: 1.0e-8
+# Manufacturer ratings only for 24 V variants. Never used as test commands.
+manual_24V:
+  DM4310_v1_1: {rated_Nm: 3.0, peak_Nm: 7.0, phase_rated_A: 2.5, rated_rpm: 120, no_load_rpm: 200}
+  DM4310_v1_2: {rated_Nm: 3.5, peak_Nm: 12.5, phase_rated_A: 4.9, rated_rpm: 120, no_load_rpm: 200}
+  DM4310P: {rated_Nm: 3.5, peak_Nm: 12.5, phase_rated_A: 4.9, rated_rpm: 120, no_load_rpm: 200}
+  DM3507: {rated_Nm: 0.8, peak_Nm: 3.0, phase_rated_A: 3.0, rated_rpm: 150, no_load_rpm: 460}
+# Proposed rejection thresholds only, not guarantees, not drive register settings.
+review_caps:
+  require_confirmed_24V: true
+  require_independent_stop: true
+  permit_auto_advance: false
+  require_watchdog_verified: true
+  block_timeout_zero: true
+  min_measured_rx_hz_per_excitation_hz: 20
+  stale_after_periods: 3
+  bus_V_review: [23.0, 26.0]
+  reject_temperature_C: 65
+  reject_temperature_rise_C: 15
+  large:
+    probe: {command_rad: 0.35, excursion_rad: 0.60, speed_rad_s: 6.0, torque_Nm: 3.5, phase_A: 2.5}
+    expanded: {command_rad: 0.60, excursion_rad: 0.90, speed_rad_s: 12.0, torque_Nm: 6.0, phase_A: 4.0}
+  small:
+    probe: {command_rad: 0.30, excursion_rad: 0.55, speed_rad_s: 8.0, torque_Nm: 1.2, phase_A: 1.5}
+    expanded: {command_rad: 0.55, excursion_rad: 0.85, speed_rad_s: 15.0, torque_Nm: 2.5, phase_A: 2.5}

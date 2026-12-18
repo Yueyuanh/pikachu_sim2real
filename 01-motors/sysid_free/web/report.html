@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>电机辨识报告</title>
+<style>__CSS__</style>
+</head>
+<body>
+<header><div class="wrap row">
+  <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#087e72"/><path d="M5 18h5l4-9 6 16 4-10 2 3h3" fill="none" stroke="white" stroke-width="2.3" stroke-linejoin="round"/></svg>
+  <strong>Pikachu</strong><span class="divider"></span><h1 id="heading"></h1>
+  <span class="grow"></span><span id="source"></span>
+</div></header>
+<main class="wrap">
+  <section class="row hero"><h2 id="motor"></h2><span id="joint"></span><span class="grow"></span><span id="engine"></span></section>
+  <section id="summary" class="panel"></section>
+  <nav aria-label="分析视图"></nav>
+  <section id="bar" class="row">
+    <label id="picker">实验 <select id="trial"></select></label>
+    <span id="detail"></span><span class="grow"></span>
+    <div class="row" id="zoom">
+      <output id="range"></output>
+      <button id="out" aria-label="缩小">−</button><button id="in" aria-label="放大">+</button>
+      <button id="reset">全程</button>
+    </div>
+  </section>
+  <p id="warning" hidden></p>
+  <div id="guide" class="row"><span>悬停读数 · 单击固定 · 拖选放大 · 双击复位 · 点击图例开关曲线</span><span class="grow"></span><output id="cursor"></output></div>
+  <section id="charts"></section>
+  <section id="review" class="panel" hidden></section>
+  <footer id="footer"></footer>
+</main>
+<script type="application/json" id="payload">__DATA__</script>
+<script>__JS__</script>
+</body>
+</html>

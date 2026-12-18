@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pikachu 空载辨识台</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <div class="brand">
+      <svg width="24" height="24" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="9" fill="#0d8277"/><path d="M5 19h6l4-10 6 18 4-12 2 4h4" fill="none" stroke="white" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/></svg>
+      <span>Pikachu 空载辨识台</span>
+    </div>
+    <div id="modeSwitch" class="seg"></div>
+    <div class="tools">
+      <span id="link" class="dot">连接中</span>
+      <button id="history" class="ghost">实验记录</button>
+      <button data-op="reset" class="ghost" title="清空当前会话重新开始">新会话</button>
+      <button class="estop" data-op="stop" title="立即中止当前采集并发送 3 次失能（Esc）">急停 <kbd>Esc</kbd></button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div id="alert" class="banner err" role="alert" hidden></div>
+  <div id="toast" class="banner ok" role="status" hidden></div>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <section id="deviceCard" class="card"></section>
+      <section id="taskCard" class="card"></section>
+      <section id="fitCard" class="card"></section>
+    </aside>
+
+    <section class="workspace">
+      <div id="telemetry" class="card telemetry"></div>
+      <div class="card chart-card">
+        <div class="row chart-top">
+          <div class="row tight">
+            <strong id="chartTitle">目标波形</strong>
+            <span id="source" class="pill-tag"></span>
+          </div>
+          <div id="metricTabs" class="seg small"></div>
+        </div>
+        <div class="row chart-sub">
+          <span id="axis" class="muted"></span>
+          <div id="legend"></div>
+        </div>
+        <div id="plot">
+          <canvas aria-label="目标和反馈曲线"></canvas>
+          <div id="tip" hidden></div>
+        </div>
+        <div id="readout" class="row muted"></div>
+      </div>
+      <div id="reviewBar" class="card" hidden></div>
+    </section>
+  </div>
+</main>
+
+<dialog>
+  <div class="row dlg-head"><strong id="dialogTitle"></strong><button id="close" class="ghost" aria-label="关闭">×</button></div>
+  <div id="content"></div>
+</dialog>
+</body>
+</html>
