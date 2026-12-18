@@ -12,10 +12,10 @@ import unicodedata
 
 import yaml
 
-# 允许从任意工作目录运行 01-motors/test/*.py 时直接导入 dmcan_fd 与 dm_control_python
+# 允许从任意工作目录运行 01-motors/test/*.py 时直接导入 dmcan_fd 与 dm_control_python_v1
 _MOTORS_DIR = Path(__file__).resolve().parent.parent
 _REPO_ROOT = _MOTORS_DIR.parent
-_DM_CTRL_DIR = _MOTORS_DIR / "dm_control_python"
+_DM_CTRL_DIR = _MOTORS_DIR / "dm_control_python_v1"
 for _p in (str(_MOTORS_DIR), str(_DM_CTRL_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)

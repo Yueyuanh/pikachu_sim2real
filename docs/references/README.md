@@ -19,7 +19,7 @@
 
 | 资源 | 远端地址 | 本地目录（已 `.gitignore`） | 说明 |
 | :--- | :--- | :--- | :--- |
-| `dm_control_python` | <https://github.com/cmjang/DM_Control_Python> | `01-motors/dm_control_python`（**已收编入库**） | 达妙普通 USB2CAN 串口驱动，已修复 5 处上游隐患并直接纳入本仓追踪 |
+| `dm_control_python` | <https://github.com/cmjang/DM_Control_Python> | `01-motors/dm_control_python_v1`（**已收编入库**） | 达妙普通 USB2CAN 串口驱动，已修复 5 处上游隐患并直接纳入本仓追踪 |
 | `dm-motor-sdk` | <https://github.com/dmBots/dm-motor-sdk> | `01-motors/dm-motor-sdk` | 可选（提交 `bbcb903`），**仅支持 USB2CANFD V2 / SocketCAN**，留作协议与未来升级参考 |
 | `motor-debugging-tool` | <https://github.com/dmBots/motor-debugging-tool> | `01-motors/motor-debugging-tool` | 可选（~738 MB），上位机标定、改 ID、升级固件 |
 | `DM-J4310P-2EC` 资料 | <https://github.com/dmBots/DM-J4310P-2EC> | `01-motors/specs/DM-J4310P-2EC` | 可选，用于 `hip_pitch`、`arm_pitch`（共 4 颗） |

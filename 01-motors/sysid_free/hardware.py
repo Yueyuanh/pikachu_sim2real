@@ -64,7 +64,7 @@ def _open_dmcan_adapter(port, bus_cfg):
 
 
 def connect(spec, port, raw_file, context):
-    dm_ctrl_dir = str(REPO / '01-motors/dm_control_python')
+    dm_ctrl_dir = str(REPO / '01-motors/dm_control_python_v1')
     if dm_ctrl_dir not in sys.path:
         sys.path.insert(0, dm_ctrl_dir)
     from DM_CAN import DM_Motor_Type, Motor, MotorControl
@@ -291,7 +291,7 @@ def scan_bus(port, specs):
     """Read-only bus scan (0xCC refresh only): report which motors reply online."""
     if not specs:
         return []
-    dm_ctrl_dir = str(REPO / '01-motors/dm_control_python')
+    dm_ctrl_dir = str(REPO / '01-motors/dm_control_python_v1')
     if dm_ctrl_dir not in sys.path:
         sys.path.insert(0, dm_ctrl_dir)
     from DM_CAN import DM_Motor_Type, Motor, MotorControl

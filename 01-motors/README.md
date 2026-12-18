@@ -3,7 +3,7 @@
 ## 本阶段目标
 
 1. 按 [`docs/hardware/udev.md`](../docs/hardware/udev.md) 固定 4 个 USB 串口：`/dev/can_lower`、`/dev/can_upper`、`/dev/ds_ttl`（3 颗德晟 DSPower 舵机）、`/dev/usb_imu`（HiPNUC HI13）。
-2. 基于已修复的 [`dm_control_python/DM_CAN.py`](dm_control_python/DM_CAN.py)（普通 USB2CAN 串口驱动）或新购双路 CAN 模块对应驱动，稳定跑通多电机 MIT 控制与状态监控。
+2. 基于已修复的 [`dm_control_python_v1/DM_CAN.py`](dm_control_python_v1/DM_CAN.py)（普通 USB2CAN 串口驱动）或新购双路 CAN 模块对应驱动，稳定跑通多电机 MIT 控制与状态监控。
 3. 实测不同挂载数量下的刷新率、延迟与收帧率，记入 [`bench_id/bench_log.md`](bench_id/bench_log.md)，确认全部 23 关节零点与正方向并提取 PMSM 包络。
 
 ---
@@ -12,7 +12,7 @@
 
 | 子目录 | Git 追踪方式 | 说明 |
 | :--- | :--- | :--- |
-| `dm_control_python/` | **直接追踪（已修复维护）** | 基于 `cmjang/DM_Control_Python` 深度修复后的达妙普通 USB2CAN 串口驱动（见下方已修复列表） |
+| `dm_control_python_v1/` | **直接追踪（已修复维护）** | 基于 `cmjang/DM_Control_Python` 深度修复后的达妙普通 USB2CAN 串口驱动（见下方已修复列表） |
 | `test/` | **直接追踪** | 4 步渐进式 MIT 联调与帧率压测脚本，详细用法见 [`test/README.md`](test/README.md) |
 | `sysid_free/` | **直接追踪代码与文档，忽略本地录包** | [网页空载辨识台](sysid_free/README.md) · 查串口、预览完整实验计划、单次采集、急停与拟合报告 |
 | `calibration/` | **直接追踪** | 三款达妙电机固定/无固定空载上位机标定截图 |
@@ -54,7 +54,7 @@ python3 01-motors/test/test_04_rate_benchmark.py --motor all --mit-zero --cycles
 
 ---
 
-## ✅ `dm_control_python/DM_CAN.py` 已修复的 5 处隐患（相对上游原版）
+## ✅ `dm_control_python_v1/DM_CAN.py` 已修复的 5 处隐患（相对上游原版）
 
 1. **`LIMIT_MIN_MAX` 失效回绕**：已修复为带返回值安全 clamp，杜绝越界指令 `uint16` 回绕。
 2. **缺失 `DM4310P` / `DM3507` 型号**：已补齐 `DM4310P = 12 ([12.5, 30, 10])` 与 `DM3507 = 13 ([12.566, 50, 5])`。

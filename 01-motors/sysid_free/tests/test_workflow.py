@@ -12,7 +12,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT.parent/'dm_control_python'))
+sys.path.insert(0, str(ROOT.parent/'dm_control_python_v1'))
 import hardware
 from DM_CAN import MotorControl, Motor, DM_Motor_Type
 from experiment import (caps_for, command_guard, decode_mit, design, encode_mit,

@@ -13,7 +13,7 @@ import unittest
 
 _TEST_DIR = Path(__file__).resolve().parent
 _MOTORS_DIR = _TEST_DIR.parent
-for _p in (str(_TEST_DIR), str(_MOTORS_DIR), str(_MOTORS_DIR / "dm_control_python")):
+for _p in (str(_TEST_DIR), str(_MOTORS_DIR), str(_MOTORS_DIR / "dm_control_python_v1")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 

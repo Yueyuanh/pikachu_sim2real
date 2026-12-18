@@ -78,7 +78,7 @@ pikachu_sim2real/
 为避免将 1.3 GB 厂商大仓与 39 MB 论文 PDF 塞入 Git 历史，所有外部依赖均已配置在 [`.gitignore`](.gitignore) 中并通过链接维护（详见 [`docs/references/README.md`](docs/references/README.md)）：
 
 ```bash
-# 1. 克隆本仓库（内置修复后的普通 USB2CAN 驱动 01-motors/dm_control_python）
+# 1. 克隆本仓库（内置修复后的普通 USB2CAN 驱动 01-motors/dm_control_python_v1）
 git clone https://github.com/Yueyuanh/pikachu_sim2real.git
 cd pikachu_sim2real
 
@@ -87,7 +87,7 @@ bash scripts/fetch_external_deps.sh --all
 ```
 
 常用外部直链：
-- 普通 USB2CAN 驱动上游参考：[cmjang/DM_Control_Python](https://github.com/cmjang/DM_Control_Python)（本仓 [`01-motors/dm_control_python`](01-motors/dm_control_python) 已修复 5 处隐患并直接收编追踪）
+- 普通 USB2CAN 驱动上游参考：[cmjang/DM_Control_Python](https://github.com/cmjang/DM_Control_Python)（本仓 [`01-motors/dm_control_python_v1`](01-motors/dm_control_python_v1) 已修复 5 处隐患并直接收编追踪）
 - 达妙 USB2CANFD 分层 SDK（协议与未来升级参考）：[dmBots/dm-motor-sdk](https://github.com/dmBots/dm-motor-sdk)
 - 达妙上位机调试软件：[dmBots/motor-debugging-tool](https://github.com/dmBots/motor-debugging-tool)
 - 电机规格与 3D 模型：[DM-J4310P-2EC](https://github.com/dmBots/DM-J4310P-2EC) · [DM-J4310-2EC](https://github.com/dmBots/DM-J4310-2EC) · [DM-J3507-2EC](https://github.com/dmBots/DM-J3507-2EC)

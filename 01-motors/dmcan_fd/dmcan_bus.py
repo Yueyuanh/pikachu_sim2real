@@ -2,7 +2,7 @@
 
 Wraps `libdmcan.so` (bundled in `01-motors/dm-motor-sdk/third_party/dmcan`) via
 ctypes with zero external Python dependencies beyond numpy, and reuses the
-verified Damiao CAN frame encoding/decoding from `01-motors/dm_control_python`.
+verified Damiao CAN frame encoding/decoding from `01-motors/dm_control_python_v1`.
 
 Design goals:
   - One physical `USB2CANFD_D` handle can drive ch0 (can_lower), ch1 (can_upper),
@@ -32,7 +32,7 @@ import numpy as np
 
 # Reuse verified Damiao motor enums, limits, and pack/unpack helpers
 _MOTORS_DIR = Path(__file__).resolve().parent.parent
-_DM_CTRL_DIR = _MOTORS_DIR / "dm_control_python"
+_DM_CTRL_DIR = _MOTORS_DIR / "dm_control_python_v1"
 if str(_DM_CTRL_DIR) not in sys.path:
     sys.path.insert(0, str(_DM_CTRL_DIR))
 
