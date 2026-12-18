@@ -13,6 +13,7 @@ reference/
 01-motors/specs/DM-J3507-2EC/
 01-motors/specs/DM-J4310-2EC/
 01-motors/specs/DM-J4310P-2EC/
+sensors/hipnuc-imu/products/
 
 # --- 2. 重型参考 PDF 与压缩包（通过 docs/references/README.md 链接获取）---
 docs/references/*.pdf
@@ -28,6 +29,8 @@ docs/references/*.pdf
 02-real2sim-pace/datasets/*.csv
 02-real2sim-pace/datasets/*.bag
 02-real2sim-pace/datasets/*.mcap
+02-real2sim-pace/datasets/runs/
+02-real2sim-pace/pace_fit/runs/
 05-real-deploy/telemetry/*.npz
 05-real-deploy/telemetry/*.h5
 05-real-deploy/telemetry/*.csv

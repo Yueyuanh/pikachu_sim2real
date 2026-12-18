@@ -1,0 +1,533 @@
+# =============================================================================
+# Pikachu V038 Real2Sim PACE 悬空辨识安全参数与渐进测试配置（SSOT）
+# 对齐源：
+#   1. pikachu_playground/mjlab_pikachu/src/mjlab/sysid/safety.py (234对真实凹面STL扫描)
+#   2. pikachu_playground/mjlab_pikachu/src/mjlab/asset_zoo/robots/pikachu/xmls/pikachu_v038/mjcf/pikachu_v038_train.xml
+#   3. configs/robot_topology.yaml & configs/actuators/nominal_actuators.yaml
+# =============================================================================
+
+version: "v038_pace_1.0"
+robot_model: "pikachu_v038"
+
+# 上游 mjlab_pikachu 路径（用于 GPU CMA-ES 拟合与 STL 校验桥接）
+mjlab:
+  repo_path: "/home/finnox/Pikachu/PikachuRobot/pikachu_playground/mjlab_pikachu"
+  python_bin: "/home/finnox/Pikachu/PikachuRobot/pikachu_playground/mjlab_pikachu/.venv/bin/python"
+  v038_xml_rel: "src/mjlab/asset_zoo/robots/pikachu/xmls/pikachu_v038/mjcf/pikachu_v038_train.xml"
+
+# 控制循环与采集时间基准（与 mjlab.sysid / pace-sim2real-mjlab 对齐）
+runtime:
+  control_freq_hz: 200.0            # 推荐采集与 PACE 拟合统一频率（dt = 0.005 s）
+  pace_dt_s: 0.005                  # 输出给 mjlab.sysid 的严格均匀时间步长
+  goto_neutral_duration_s: 3.0      # 上电使能后从当前角平滑过渡到悬空中性态的最短时长
+  goto_neutral_max_vel_rad_s: 0.6   # 平滑过渡最大角速度（rad/s ≈ 34°/s）
+  chirp_ramp_s: 0.5                 # Chirp 首尾余弦缓启停窗
+  return_neutral_duration_s: 2.0    # 扫频结束后平滑回到中性态再失能
+  damping_before_disable_s: 0.5     # 失能前纯阻尼刹车时长
+  disable_repeats: 3                # 停机/急停连续发送 0xFD 次数
+  can_wait_ms: 1.0                  # 每周期发完批量帧后等待回帧窗口（实测 1.0 ms 100% 收帧）
+
+# 全局硬件安全护栏阈值（触发任意项立即急停 3x 0xFD）
+safety:
+  require_verified_calibration: true   # 强制门禁：未通过方向+零点标定验证的关节禁止上电使能！
+  boot_zero_margin_deg: 8.0            # 上电只读自检：允许读回角超出 XML 硬限位的最大容差
+  soft_limit_margin_deg: 2.0           # 实时护栏越界容差（超出 safe_range + margin 急停）
+  max_tracking_err_deg: 25.0           # |q_des - q_meas| 跟踪发散保护阈值（首测自动收紧）
+  max_mos_temp_c: 68.0                 # MOS 温度保护（硬件过温 100°C）
+  max_rotor_temp_c: 78.0               # 线圈温度保护
+  can_timeout_ms: 40.0                 # 任一在线关节超过 40ms 未回帧触发急停
+  max_consecutive_misses: 8            # 连续丢帧上限
+  coupled_head_check: true             # 启用头部 2D 耦合区检查与手臂抬起防撞头检查
+
+# 渐进式安全测试分级（严禁跳过低级别直接整机测试！）
+stages:
+  L0_offline:
+    label: "L0 · 纯离线仿真演练"
+    require_hardware: false
+    amp_scale: 1.0
+    kp_scale: 1.0
+    kd_scale: 1.0
+    max_duration_s: 6.0
+    max_freq_hz: 2.5
+    max_tracking_err_deg: 30.0
+    description: "不连接实体电机，使用物理 Mock 仿真器跑通标定→采集→200Hz重采样→PACE格式校验全链路"
+  L1_readonly_cal:
+    label: "L1 · 上电无力矩只读巡检 + 方向/限位零点标定"
+    require_hardware: true
+    allow_enable: false
+    description: "全程 0xFD 失能状态，读取全部在线电机温度/状态/固件，逐关节手掰标定方向与限位偏置零点"
+  L2_single:
+    label: "L2 · 单关节小幅温和扫频（首动必经）"
+    require_hardware: true
+    allow_enable: true
+    max_active_joints: 1
+    amp_scale: 0.40                 # 仅使用推荐幅值的 40%
+    kp_scale: 0.60                  # 60% 温和刚度
+    kd_scale: 1.00
+    max_duration_s: 5.0
+    max_freq_hz: 1.5                # 首测频段上限 1.5 Hz
+    max_tracking_err_deg: 18.0
+    description: "一次只使能 1 颗关节，其余关节保持阻尼/失能；确认方向、零点、不撞壳、无抖动"
+  L3_limb:
+    label: "L3 · 单肢体分组温和扫频（左腿/右腿/左臂/右臂/头部）"
+    require_hardware: true
+    allow_enable: true
+    max_active_joints: 5
+    amp_scale: 0.70                 # 70% 幅值
+    kp_scale: 0.85
+    kd_scale: 1.00
+    max_duration_s: 6.0
+    max_freq_hz: 2.0
+    max_tracking_err_deg: 22.0
+    description: "按单肢体（4~5关节）同时悬空扫频，验证同肢体联动动力学与 CAN 通道带宽"
+  L4_half:
+    label: "L4 · 半身正式 PACE 扫频（legs_10 或 arms_head_10）"
+    require_hardware: true
+    allow_enable: true
+    max_active_joints: 10
+    amp_scale: 1.00                 # 100% 正式推荐 Chirp Box
+    kp_scale: 1.00
+    kd_scale: 1.00
+    max_duration_s: 8.0
+    max_freq_hz: 2.5
+    max_tracking_err_deg: 25.0
+    description: "下半身 10 关节或上半身 10 关节正式 PACE 数据采集（默认推荐辨识粒度！）"
+  L5_full:
+    label: "L5 · 全机联动 PACE 扫频（dm_20 / all_23）"
+    require_hardware: true
+    allow_enable: true
+    max_active_joints: 23
+    amp_scale: 1.00
+    kp_scale: 1.00
+    kd_scale: 1.00
+    max_duration_s: 8.0
+    max_freq_hz: 2.5
+    max_tracking_err_deg: 25.0
+    description: "全机 20 达妙电机（及 3 舵机）同步在 Chirp Box（实测 0% 碰撞，最小净空 7.11 mm）内正式采集"
+
+# 预定义关节组（与 mjlab.sysid 及单肢体分级完全一致）
+groups:
+  leg_l:        ["left_hip_pitch", "left_hip_roll", "left_hip_yaw", "left_knee", "left_ankle_pitch"]
+  leg_r:        ["right_hip_pitch", "right_hip_roll", "right_hip_yaw", "right_knee", "right_ankle_pitch"]
+  arm_l:        ["left_arm_pitch", "left_arm_roll", "left_arm_yaw", "left_elbow"]
+  arm_r:        ["right_arm_pitch", "right_arm_roll", "right_arm_yaw", "right_elbow"]
+  head_dm:      ["head_pitch", "head_roll"]
+  legs_10:      ["left_hip_pitch", "left_hip_roll", "left_hip_yaw", "left_knee", "left_ankle_pitch", "right_hip_pitch", "right_hip_roll", "right_hip_yaw", "right_knee", "right_ankle_pitch"]
+  arms_head_10: ["left_arm_pitch", "left_arm_roll", "left_arm_yaw", "left_elbow", "right_arm_pitch", "right_arm_roll", "right_arm_yaw", "right_elbow", "head_pitch", "head_roll"]
+  dm_20:        ["left_arm_pitch", "left_arm_roll", "left_arm_yaw", "left_elbow", "right_arm_pitch", "right_arm_roll", "right_arm_yaw", "right_elbow", "left_hip_pitch", "left_hip_roll", "left_hip_yaw", "left_knee", "left_ankle_pitch", "right_hip_pitch", "right_hip_roll", "right_hip_yaw", "right_knee", "right_ankle_pitch", "head_pitch", "head_roll"]
+  servos_3:     ["head_yaw", "tail_pitch", "tail_yaw"]
+  all_23:       ["left_arm_pitch", "left_arm_roll", "left_arm_yaw", "left_elbow", "right_arm_pitch", "right_arm_roll", "right_arm_yaw", "right_elbow", "left_hip_pitch", "left_hip_roll", "left_hip_yaw", "left_knee", "left_ankle_pitch", "right_hip_pitch", "right_hip_roll", "right_hip_yaw", "right_knee", "right_ankle_pitch", "head_pitch", "head_roll", "head_yaw", "tail_pitch", "tail_yaw"]
+
+# =============================================================================
+# 全机 23 关节完整物理安全与零点标定规范表
+# 字段说明：
+#   - xml_axis: V038 MJCF 旋转轴 [x, y, z]（base_link 系：+X前 +Y左 +Z上）
+#   - positive_motion_zh: FK 实测验证的“URDF 角度增大(+)”物理方向人话描述
+#   - xml_range_deg: V038 MJCF 理论硬限位 [min, max]
+#   - safe_range_deg: 真实凹面 STL >= 5 mm 安全限位 [min, max]（软件强钳位）
+#   - chirp_center_deg / chirp_amp_deg / chirp_freq_hz: 悬空 PACE 推荐扫频框
+#   - test_kp / test_kd / test_torque_nm / test_vel_rad_s: 悬空安全测试 MIT 参数与软限
+#   - recommended_cal_method:
+#       "hard_stop_low"  : 轻抵下限机械硬限位标定（推荐优先！重复精度 ±0.2°）
+#       "hard_stop_high" : 轻抵上限机械硬限位标定
+#       "fixture_zero"   : 对称大行程关节，用机身平面/垂线工装对准 URDF 0° 标定
+#   - recommended_ref_urdf_deg: 对应参考止挡/工装在 V038 URDF 中的标称角度（若实机机械限位与 XML 有偏差，现场按实测值覆写！）
+#   - cal_guide_zh: 现场手掰零点/限位标定一步步指导
+# =============================================================================
+joints:
+  # ==================== 左腿 5 DoF ====================
+  left_hip_pitch:
+    mjcf_name: "left_hip_pitch_joint"
+    xml_axis: [0, -1, 0]
+    positive_motion_zh: "左大腿【向前抬起】(+X方向)"
+    xml_range_deg: [-139.8, 139.8]
+    safe_range_deg: [-45.0, 115.0]
+    chirp_center_deg: 10.0
+    chirp_amp_deg: 22.0
+    chirp_freq_hz: [0.2, 2.5]
+    test_kp: 10.0
+    test_kd: 1.0
+    test_torque_nm: 5.0
+    test_vel_rad_s: 6.5
+    recommended_cal_method: "fixture_zero"
+    recommended_ref_urdf_deg: 0.0
+    cal_guide_zh: "大行程对称关节：让左大腿垂直向下与躯干竖直轴线平行（直腿 0° 卡具/铅垂线），以此为 0° 基准；若有后摆机械止挡，也可实测止挡角度改用 hard_stop"
+
+  left_hip_roll:
+    mjcf_name: "left_hip_roll_joint"
+    xml_axis: [1, 0, 0]
+    positive_motion_zh: "左腿【向外侧(左侧)展开】(+Y方向)"
+    xml_range_deg: [-14.9, 14.9]
+    safe_range_deg: [-5.0, 14.0]
+    chirp_center_deg: 5.0
+    chirp_amp_deg: 6.0
+    chirp_freq_hz: [0.2, 2.5]
+    test_kp: 8.0
+    test_kd: 0.8
+    test_torque_nm: 4.0
+    test_vel_rad_s: 4.0
+    recommended_cal_method: "hard_stop_high"
+    recommended_ref_urdf_deg: 14.9
+    cal_guide_zh: "【推荐限位卡零点】轻掰左腿向外展开至外侧机械硬限位（标称 +14.9°，请核对实机止挡角）并记录偏置，避免内收顶躯干误判"
+
+  left_hip_yaw:
+    mjcf_name: "left_hip_yaw_joint"
+    xml_axis: [0, 0, 1]
+    positive_motion_zh: "左脚尖【向外(左侧)旋转】(俯视逆时针)"
+    xml_range_deg: [-14.9, 14.9]
+    safe_range_deg: [-14.0, 14.0]
+    chirp_center_deg: 0.0
+    chirp_amp_deg: 10.0
+    chirp_freq_hz: [0.2, 2.5]
+    test_kp: 8.0
+    test_kd: 0.8
+    test_torque_nm: 4.0
+    test_vel_rad_s: 4.0
+    recommended_cal_method: "hard_stop_high"
+    recommended_ref_urdf_deg: 14.9
+    cal_guide_zh: "【推荐限位卡零点】轻拧左腿外旋至硬限位（标称 +14.9°）或测左右双限位取中点作为 0°（最准！）"
+
+  left_knee:
+    mjcf_name: "left_knee_joint"
+    xml_axis: [0, 1, 0]
+    positive_motion_zh: "左小腿【向后弯曲（正常屈膝）】(-X方向)"
+    xml_range_deg: [-30.0, 90.0]
+    safe_range_deg: [-25.0, 80.0]
+    chirp_center_deg: 20.0
+    chirp_amp_deg: 22.0
+    chirp_freq_hz: [0.2, 2.5]
+    test_kp: 10.0
+    test_kd: 1.0
+    test_torque_nm: 5.0
+    test_vel_rad_s: 6.5
+    recommended_cal_method: "hard_stop_low"
+    recommended_ref_urdf_deg: -30.0
+    cal_guide_zh: "【推荐限位卡零点】将左小腿向前顶至前伸机械硬限位（标称 -30.0°）或向后屈膝至后限位（+90.0°），按实测止挡角计算 URDF 直腿 0° 偏置"
+
+  left_ankle_pitch:
+    mjcf_name: "left_ankle_joint"
+    xml_axis: [0, 1, 0]
+    positive_motion_zh: "左脚尖【向下踩（跖屈）】(-Z方向)"
+    xml_range_deg: [-45.3, 60.2]
+    safe_range_deg: [-40.0, 55.0]
+    chirp_center_deg: 5.0
+    chirp_amp_deg: 22.0
+    chirp_freq_hz: [0.2, 2.5]
+    test_kp: 6.0
+    test_kd: 0.6
+    test_torque_nm: 3.5
+    test_vel_rad_s: 6.5
+    recommended_cal_method: "hard_stop_low"
+    recommended_ref_urdf_deg: -45.3
+    cal_guide_zh: "【推荐限位卡零点】将左脚掌向上勾至背屈机械硬限位（标称 -45.3°）或下踩限位（+60.2°）；直腿 0° 时脚底应严格水平"
+
+  # ==================== 右腿 5 DoF（注意左右镜像反号！） ====================
+  right_hip_pitch:
+    mjcf_name: "right_hip_pitch_joint"
+    xml_axis: [0, 1, 0]
+    positive_motion_zh: "右大腿【向后摆动】(-X方向；向前抬起为负!)"
+    xml_range_deg: [-139.8, 139.8]
+    safe_range_deg: [-115.0, 45.0]
+    chirp_center_deg: -10.0
+    chirp_amp_deg: 22.0
+    chirp_freq_hz: [0.2, 2.5]
+    test_kp: 10.0
+    test_kd: 1.0
+    test_torque_nm: 5.0
+    test_vel_rad_s: 6.5
+    recommended_cal_method: "fixture_zero"
+    recommended_ref_urdf_deg: 0.0
+    cal_guide_zh: "大行程对称关节：与左大腿齐平垂直向下为 0°；⚠️ 注意右髋 Pitch 正方向是向后摆，与左腿相反！"
+
+  right_hip_roll:
+    mjcf_name: "right_hip_roll_joint"
+    xml_axis: [1, 0, 0]
+    positive_motion_zh: "右腿【向内侧(左侧)收拢】(+Y方向；向外展开为负!)"
+    xml_range_deg: [-14.9, 14.9]
+    safe_range_deg: [-14.0, 5.0]
+    chirp_center_deg: -5.0
+    chirp_amp_deg: 6.0
+    chirp_freq_hz: [0.2, 2.5]
+    test_kp: 8.0
+    test_kd: 0.8
+    test_torque_nm: 4.0
+    test_vel_rad_s: 4.0
+    recommended_cal_method: "hard_stop_low"
+    recommended_ref_urdf_deg: -14.9
+    cal_guide_zh: "【推荐限位卡零点】轻掰右腿向外展开至外侧机械硬限位（标称 -14.9°！注意外展为负）"
+
+  right_hip_yaw:
+    mjcf_name: "right_hip_yaw_joint"
+    xml_axis: [0, 0, 1]
+    positive_motion_zh: "右脚尖【向内(左侧)旋转】(俯视逆时针；向外旋为负!)"
+    xml_range_deg: [-14.9, 14.9]
+    safe_range_deg: [-14.0, 14.0]
+    chirp_center_deg: 0.0
+    chirp_amp_deg: 10.0
+    chirp_freq_hz: [0.2, 2.5]
+    test_kp: 8.0
+    test_kd: 0.8
+    test_torque_nm: 4.0
+    test_vel_rad_s: 4.0
+    recommended_cal_method: "hard_stop_low"
+    recommended_ref_urdf_deg: -14.9
+    cal_guide_zh: "【推荐限位卡零点】轻拧右腿外旋至硬限位（标称 -14.9°）或双限位取中点作为 0°"
+
+  right_knee:
+    mjcf_name: "right_knee_joint"
+    xml_axis: [0, -1, 0]
+    positive_motion_zh: "右小腿【向前伸展】(+X方向；正常向后屈膝为负!)"
+    xml_range_deg: [-90.0, 30.0]
+    safe_range_deg: [-80.0, 25.0]
+    chirp_center_deg: -20.0
+    chirp_amp_deg: 22.0
+    chirp_freq_hz: [0.2, 2.5]
+    test_kp: 10.0
+    test_kd: 1.0
+    test_torque_nm: 5.0
+    test_vel_rad_s: 6.5
+    recommended_cal_method: "hard_stop_high"
+    recommended_ref_urdf_deg: 30.0
+    cal_guide_zh: "【推荐限位卡零点】⚠️ 与左膝镜像！将右小腿向前顶至前伸硬限位（标称 +30.0°）或向后屈膝限位（-90.0°）标定偏置"
+
+  right_ankle_pitch:
+    mjcf_name: "right_ankle_joint"
+    xml_axis: [0, -1, 0]
+    positive_motion_zh: "右脚尖【向上勾（背屈）】(+Z方向；向下踩为负!)"
+    xml_range_deg: [-60.2, 45.3]
+    safe_range_deg: [-55.0, 40.0]
+    chirp_center_deg: -5.0
+    chirp_amp_deg: 22.0
+    chirp_freq_hz: [0.2, 2.5]
+    test_kp: 6.0
+    test_kd: 0.6
+    test_torque_nm: 3.5
+    test_vel_rad_s: 6.5
+    recommended_cal_method: "hard_stop_high"
+    recommended_ref_urdf_deg: 45.3
+    cal_guide_zh: "【推荐限位卡零点】⚠️ 与左踝镜像！将右脚掌向上勾至背屈硬限位（标称 +45.3°）；直腿 0° 时脚底严格水平"
+
+  # ==================== 左臂 4 DoF（注意 URDF q=0 为双臂水平平举 T-pose！） ====================
+  left_arm_pitch:
+    mjcf_name: "left_arm_pitch_joint"
+    xml_axis: [0, -1, 0]
+    positive_motion_zh: "臂下垂时左臂【向前摆动】(+X方向)"
+    xml_range_deg: [-135.0, 135.0]
+    safe_range_deg: [-120.0, 120.0]
+    chirp_center_deg: 0.0
+    chirp_amp_deg: 25.0
+    chirp_freq_hz: [0.2, 2.5]
+    test_kp: 8.0
+    test_kd: 0.8
+    test_torque_nm: 4.0
+    test_vel_rad_s: 7.0
+    recommended_cal_method: "fixture_zero"
+    recommended_ref_urdf_deg: 0.0
+    cal_guide_zh: "肩部前/后摆基准面与躯干冠状面平行对齐为 0°（臂自然下垂垂直于躯干侧壁正下方）"
+
+  left_arm_roll:
+    mjcf_name: "left_arm_roll_joint"
+    xml_axis: [1, 0, 0]
+    positive_motion_zh: "左臂【向上抬起（朝大头方向）】(+Z方向；向下垂落贴体为负!)"
+    xml_range_deg: [-90.0, 90.0]
+    safe_range_deg: [-70.0, 30.0]
+    chirp_center_deg: -30.0
+    chirp_amp_deg: 20.0
+    chirp_freq_hz: [0.2, 2.5]
+    test_kp: 8.0
+    test_kd: 0.8
+    test_torque_nm: 4.0
+    test_vel_rad_s: 6.0
+    recommended_cal_method: "hard_stop_low"
+    recommended_ref_urdf_deg: -90.0
+    cal_guide_zh: "【重要！易错】URDF 0° 是左臂水平向左平举(T-pose)！向下贴近身体垂落到底约为 -90°（实测限位角），强烈建议用下垂限位或水平量角尺标定，绝不可把自然下垂误设为 0°！"
+
+  left_arm_yaw:
+    mjcf_name: "left_arm_yaw_joint"
+    xml_axis: [0, -1, 0]
+    positive_motion_zh: "臂下垂屈肘时，左前臂【向后转】(手腕向 -X 摆动)"
+    xml_range_deg: [-135.0, 135.0]
+    safe_range_deg: [-120.0, 120.0]
+    chirp_center_deg: 0.0
+    chirp_amp_deg: 25.0
+    chirp_freq_hz: [0.2, 2.5]
+    test_kp: 4.0
+    test_kd: 0.3
+    test_torque_nm: 1.8
+    test_vel_rad_s: 7.0
+    recommended_cal_method: "fixture_zero"
+    recommended_ref_urdf_deg: 0.0
+    cal_guide_zh: "⚠️ DM3507 (MIT 12.566/50/5)！平举时肘关节转轴与机身 +X 前方对齐（肘仅在额状面内上下弯）为 0°"
+
+  left_elbow:
+    mjcf_name: "left_elbow_joint"
+    xml_axis: [1, 0, 0]
+    positive_motion_zh: "平举时左小臂【向上弯曲】(+Z方向，与上臂成折角)"
+    xml_range_deg: [-90.0, 90.0]
+    safe_range_deg: [-80.0, 80.0]
+    chirp_center_deg: 0.0
+    chirp_amp_deg: 25.0
+    chirp_freq_hz: [0.2, 2.5]
+    test_kp: 8.0
+    test_kd: 0.8
+    test_torque_nm: 3.5
+    test_vel_rad_s: 7.0
+    recommended_cal_method: "fixture_zero"
+    recommended_ref_urdf_deg: 0.0
+    cal_guide_zh: "左小臂与左大臂完全拉成一条直线（180° 伸直）为 URDF 0°；若有 ±90° 硬限位亦可双限位取中点"
+
+  # ==================== 右臂 4 DoF ====================
+  right_arm_pitch:
+    mjcf_name: "right_arm_pitch_joint"
+    xml_axis: [0, 1, 0]
+    positive_motion_zh: "臂下垂时右臂【向后摆动】(-X方向；向前摆动为负!)"
+    xml_range_deg: [-135.0, 135.0]
+    safe_range_deg: [-120.0, 120.0]
+    chirp_center_deg: 0.0
+    chirp_amp_deg: 25.0
+    chirp_freq_hz: [0.2, 2.5]
+    test_kp: 8.0
+    test_kd: 0.8
+    test_torque_nm: 4.0
+    test_vel_rad_s: 7.0
+    recommended_cal_method: "fixture_zero"
+    recommended_ref_urdf_deg: 0.0
+    cal_guide_zh: "与左肩对齐，右臂垂直位于肩轴正下方冠状面内为 0°；⚠️ 正方向为向后摆"
+
+  right_arm_roll:
+    mjcf_name: "right_arm_roll_joint"
+    xml_axis: [1, 0, 0]
+    positive_motion_zh: "右臂【向下垂落（贴身体方向）】(-Z方向；向上抬起撞头为负!)"
+    xml_range_deg: [-90.0, 90.0]
+    safe_range_deg: [-30.0, 70.0]
+    chirp_center_deg: 30.0
+    chirp_amp_deg: 20.0
+    chirp_freq_hz: [0.2, 2.5]
+    test_kp: 8.0
+    test_kd: 0.8
+    test_torque_nm: 4.0
+    test_vel_rad_s: 6.0
+    recommended_cal_method: "hard_stop_high"
+    recommended_ref_urdf_deg: 90.0
+    cal_guide_zh: "【重要！易错】URDF 0° 是右臂水平向右平举(T-pose)！向下贴近身体垂落到底约为 +90°（与左臂相反），严禁把自然下垂误设为 0°！"
+
+  right_arm_yaw:
+    mjcf_name: "right_arm_yaw_joint"
+    xml_axis: [0, 1, 0]
+    positive_motion_zh: "臂下垂屈肘时，右前臂【向前转】(手腕向 +X 摆动)"
+    xml_range_deg: [-135.0, 135.0]
+    safe_range_deg: [-120.0, 120.0]
+    chirp_center_deg: 0.0
+    chirp_amp_deg: 25.0
+    chirp_freq_hz: [0.2, 2.5]
+    test_kp: 4.0
+    test_kd: 0.3
+    test_torque_nm: 1.8
+    test_vel_rad_s: 7.0
+    recommended_cal_method: "fixture_zero"
+    recommended_ref_urdf_deg: 0.0
+    cal_guide_zh: "⚠️ DM3507 (MIT 12.566/50/5)！平举时肘关节转轴与机身 +X 前方对齐为 0°"
+
+  right_elbow:
+    mjcf_name: "right_elbow_joint"
+    xml_axis: [1, 0, 0]
+    positive_motion_zh: "平举时右小臂【向下弯曲】(-Z方向；向上弯曲为负!)"
+    xml_range_deg: [-90.0, 90.0]
+    safe_range_deg: [-80.0, 80.0]
+    chirp_center_deg: 0.0
+    chirp_amp_deg: 25.0
+    chirp_freq_hz: [0.2, 2.5]
+    test_kp: 8.0
+    test_kd: 0.8
+    test_torque_nm: 3.5
+    test_vel_rad_s: 7.0
+    recommended_cal_method: "fixture_zero"
+    recommended_ref_urdf_deg: 0.0
+    cal_guide_zh: "右小臂与右大臂完全拉直为 URDF 0°；⚠️ 正方向为向下弯，与左肘方向一致（同为 +X 轴）"
+
+  # ==================== 头部 2 DM4310 + 1 DSPower 舵机（🔴 高风险防撞区） ====================
+  head_pitch:
+    mjcf_name: "head_pitch_joint"
+    xml_axis: [0, 1, 0]
+    positive_motion_zh: "大头【向前低头（点头发力）】(+X方向；向后抬头为负!)"
+    xml_range_deg: [-45.0, 45.0]
+    safe_range_deg: [-35.0, 10.0]
+    chirp_center_deg: -13.0
+    chirp_amp_deg: 17.0
+    chirp_freq_hz: [0.2, 2.0]
+    test_kp: 6.0
+    test_kd: 0.6
+    test_torque_nm: 3.0
+    test_vel_rad_s: 4.5
+    recommended_cal_method: "hard_stop_low"
+    recommended_ref_urdf_deg: -45.0
+    cal_guide_zh: "🔴 高风险！向前低头 > +15° 撞躯干！建议向后仰头至后仰限位（实测标称 -45°）或目视平视 0° 用水平仪标定；绝对不要靠向前顶躯干来卡限位！"
+
+  head_roll:
+    mjcf_name: "head_roll_joint"
+    xml_axis: [1, 0, 0]
+    positive_motion_zh: "大头【向右侧歪头】(-Y方向；向左侧歪头为负!)"
+    xml_range_deg: [-45.0, 45.0]
+    safe_range_deg: [-10.0, 12.0]
+    chirp_center_deg: 1.0
+    chirp_amp_deg: 8.0
+    chirp_freq_hz: [0.2, 2.0]
+    test_kp: 6.0
+    test_kd: 0.6
+    test_torque_nm: 3.0
+    test_vel_rad_s: 3.0
+    recommended_cal_method: "fixture_zero"
+    recommended_ref_urdf_deg: 0.0
+    cal_guide_zh: "🔴 高风险！左右不对称（<-11° 撞颈座、>+15° 撞右肩）！请用水平仪对正大头双眼连线水平为 0° 标定，禁止大力掰头顶壳！"
+
+  head_yaw:
+    mjcf_name: "head_yaw_joint"
+    xml_axis: [0, 0, 1]
+    positive_motion_zh: "大头【向左转头】(俯视逆时针)"
+    xml_range_deg: [-45.0, 45.0]
+    safe_range_deg: [-40.0, 40.0]
+    chirp_center_deg: 0.0
+    chirp_amp_deg: 25.0
+    chirp_freq_hz: [0.2, 2.0]
+    test_kp: 4.0
+    test_kd: 0.3
+    test_torque_nm: 1.5
+    test_vel_rad_s: 4.5
+    recommended_cal_method: "fixture_zero"
+    recommended_ref_urdf_deg: 0.0
+    cal_guide_zh: "DSPower 舵机：大头面朝正前方 (+X) 对齐机身中线为 0°"
+
+  # ==================== 尾部 2 DSPower 舵机 ====================
+  tail_pitch:
+    mjcf_name: "tail_pitch_joint"
+    xml_axis: [0, 1, 0]
+    positive_motion_zh: "尾巴【向上翘起贴背】(+X/+Z方向；向下压为负!)"
+    xml_range_deg: [-70.0, 15.0]
+    safe_range_deg: [-65.0, 10.0]
+    chirp_center_deg: -28.0
+    chirp_amp_deg: 22.0
+    chirp_freq_hz: [0.2, 2.0]
+    test_kp: 4.0
+    test_kd: 0.3
+    test_torque_nm: 1.5
+    test_vel_rad_s: 4.5
+    recommended_cal_method: "hard_stop_high"
+    recommended_ref_urdf_deg: 15.0
+    cal_guide_zh: "DSPower 舵机：非对称限位 [-70°, +15°]，上翘至背侧止挡（+15°）或按装机舵盘中位标定"
+
+  tail_yaw:
+    mjcf_name: "tail_yaw_joint"
+    xml_axis: [0, 0, 1]
+    positive_motion_zh: "尾巴【向右侧摆动】(俯视逆时针，尾部在 -X 侧)"
+    xml_range_deg: [-90.0, 90.0]
+    safe_range_deg: [-80.0, 80.0]
+    chirp_center_deg: 0.0
+    chirp_amp_deg: 30.0
+    chirp_freq_hz: [0.2, 2.0]
+    test_kp: 4.0
+    test_kd: 0.3
+    test_torque_nm: 1.5
+    test_vel_rad_s: 4.5
+    recommended_cal_method: "fixture_zero"
+    recommended_ref_urdf_deg: 0.0
+    cal_guide_zh: "DSPower 舵机：尾巴居中对齐机身脊柱中线为 0°"
