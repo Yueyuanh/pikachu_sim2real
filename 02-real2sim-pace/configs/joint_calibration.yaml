@@ -24,256 +24,256 @@
 # =============================================================================
 
 metadata:
-  robot_model: "pikachu_v038"
+  robot_model: pikachu_v038
   schema_version: 1
-  last_updated: "2026-12-18 (UNVERIFIED TEMPLATE)"
-  notes: "初始模板，上真机前请逐关节运行 calibration/calibrate_zero_and_dir.py 完成标定与确认。"
-
+  last_updated: 2026-12-18 (20 DM motors direction-aligned)
+  notes: 20 颗达妙电机方向已通过 Digital Twin SYNC_MIRROR 实机手掰对齐（仅 left_elbow=+1，其余 19 颗=-1）；零点偏置
+    verified_zero 仍待实机限位/零点标定确认。
 joints:
   left_hip_pitch:
-    direction: 1
-    calibration_mode: "fixture_zero"
-    ref_stop_name: "straight_leg_zero"
+    direction: -1
+    calibration_mode: fixture_zero
+    ref_stop_name: straight_leg_zero
     ref_urdf_rad: 0.0
-    motor_at_ref_rad: 0.0
+    motor_at_ref_rad: -0.0
     motor_zero_rad: 0.0
     hardware_zero_written: false
-    verified_direction: false
+    verified_direction: true
     verified_zero: false
     calibrated_at: null
-    note: ""
+    note: 实测反向 -> direction=-1
   left_hip_roll:
-    direction: 1
-    calibration_mode: "hard_stop_high"
-    ref_stop_name: "outer_abduction_stop"
+    direction: -1
+    calibration_mode: hard_stop_high
+    ref_stop_name: outer_abduction_stop
     ref_urdf_rad: 0.260054
-    motor_at_ref_rad: 0.260054
+    motor_at_ref_rad: -0.260054
     motor_zero_rad: 0.0
     hardware_zero_written: false
-    verified_direction: false
+    verified_direction: true
     verified_zero: false
     calibrated_at: null
-    note: ""
+    note: 实测反向 -> direction=-1
   left_hip_yaw:
-    direction: 1
-    calibration_mode: "hard_stop_high"
-    ref_stop_name: "outer_yaw_stop"
+    direction: -1
+    calibration_mode: hard_stop_high
+    ref_stop_name: outer_yaw_stop
     ref_urdf_rad: 0.260054
-    motor_at_ref_rad: 0.260054
+    motor_at_ref_rad: -0.260054
     motor_zero_rad: 0.0
     hardware_zero_written: false
-    verified_direction: false
+    verified_direction: true
     verified_zero: false
     calibrated_at: null
-    note: ""
+    note: 实测反向 -> direction=-1
   left_knee:
-    direction: 1
-    calibration_mode: "hard_stop_low"
-    ref_stop_name: "front_extension_stop"
+    direction: -1
+    calibration_mode: hard_stop_low
+    ref_stop_name: front_extension_stop
     ref_urdf_rad: -0.523599
-    motor_at_ref_rad: -0.523599
-    motor_zero_rad: 0.0
-    hardware_zero_written: false
-    verified_direction: false
-    verified_zero: false
-    calibrated_at: null
-    note: ""
-  left_ankle_pitch:
-    direction: 1
-    calibration_mode: "hard_stop_low"
-    ref_stop_name: "dorsiflexion_stop"
-    ref_urdf_rad: -0.790634
-    motor_at_ref_rad: -0.790634
-    motor_zero_rad: 0.0
-    hardware_zero_written: false
-    verified_direction: false
-    verified_zero: false
-    calibrated_at: null
-    note: ""
-  right_hip_pitch:
-    direction: 1
-    calibration_mode: "fixture_zero"
-    ref_stop_name: "straight_leg_zero"
-    ref_urdf_rad: 0.0
-    motor_at_ref_rad: 0.0
-    motor_zero_rad: 0.0
-    hardware_zero_written: false
-    verified_direction: false
-    verified_zero: false
-    calibrated_at: null
-    note: ""
-  right_hip_roll:
-    direction: 1
-    calibration_mode: "hard_stop_low"
-    ref_stop_name: "outer_abduction_stop"
-    ref_urdf_rad: -0.260054
-    motor_at_ref_rad: -0.260054
-    motor_zero_rad: 0.0
-    hardware_zero_written: false
-    verified_direction: false
-    verified_zero: false
-    calibrated_at: null
-    note: ""
-  right_hip_yaw:
-    direction: 1
-    calibration_mode: "hard_stop_low"
-    ref_stop_name: "outer_yaw_stop"
-    ref_urdf_rad: -0.260054
-    motor_at_ref_rad: -0.260054
-    motor_zero_rad: 0.0
-    hardware_zero_written: false
-    verified_direction: false
-    verified_zero: false
-    calibrated_at: null
-    note: ""
-  right_knee:
-    direction: 1
-    calibration_mode: "hard_stop_high"
-    ref_stop_name: "front_extension_stop"
-    ref_urdf_rad: 0.523599
     motor_at_ref_rad: 0.523599
     motor_zero_rad: 0.0
     hardware_zero_written: false
-    verified_direction: false
+    verified_direction: true
     verified_zero: false
     calibrated_at: null
-    note: ""
-  right_ankle_pitch:
-    direction: 1
-    calibration_mode: "hard_stop_high"
-    ref_stop_name: "dorsiflexion_stop"
-    ref_urdf_rad: 0.790634
+    note: 实测反向 -> direction=-1
+  left_ankle_pitch:
+    direction: -1
+    calibration_mode: hard_stop_low
+    ref_stop_name: dorsiflexion_stop
+    ref_urdf_rad: -0.790634
     motor_at_ref_rad: 0.790634
     motor_zero_rad: 0.0
     hardware_zero_written: false
-    verified_direction: false
+    verified_direction: true
     verified_zero: false
     calibrated_at: null
-    note: ""
+    note: 实测反向 -> direction=-1
+  right_hip_pitch:
+    direction: -1
+    calibration_mode: fixture_zero
+    ref_stop_name: straight_leg_zero
+    ref_urdf_rad: 0.0
+    motor_at_ref_rad: -0.0
+    motor_zero_rad: 0.0
+    hardware_zero_written: false
+    verified_direction: true
+    verified_zero: false
+    calibrated_at: null
+    note: 实测反向 -> direction=-1
+  right_hip_roll:
+    direction: -1
+    calibration_mode: hard_stop_low
+    ref_stop_name: outer_abduction_stop
+    ref_urdf_rad: -0.260054
+    motor_at_ref_rad: 0.260054
+    motor_zero_rad: 0.0
+    hardware_zero_written: false
+    verified_direction: true
+    verified_zero: false
+    calibrated_at: null
+    note: 实测反向 -> direction=-1
+  right_hip_yaw:
+    direction: -1
+    calibration_mode: hard_stop_low
+    ref_stop_name: outer_yaw_stop
+    ref_urdf_rad: -0.260054
+    motor_at_ref_rad: 0.260054
+    motor_zero_rad: 0.0
+    hardware_zero_written: false
+    verified_direction: true
+    verified_zero: false
+    calibrated_at: null
+    note: 实测反向 -> direction=-1
+  right_knee:
+    direction: -1
+    calibration_mode: hard_stop_high
+    ref_stop_name: front_extension_stop
+    ref_urdf_rad: 0.523599
+    motor_at_ref_rad: -0.523599
+    motor_zero_rad: 0.0
+    hardware_zero_written: false
+    verified_direction: true
+    verified_zero: false
+    calibrated_at: null
+    note: 实测反向 -> direction=-1
+  right_ankle_pitch:
+    direction: -1
+    calibration_mode: hard_stop_high
+    ref_stop_name: dorsiflexion_stop
+    ref_urdf_rad: 0.790634
+    motor_at_ref_rad: -0.790634
+    motor_zero_rad: 0.0
+    hardware_zero_written: false
+    verified_direction: true
+    verified_zero: false
+    calibrated_at: null
+    note: 实测反向 -> direction=-1
   left_arm_pitch:
-    direction: 1
-    calibration_mode: "fixture_zero"
-    ref_stop_name: "arm_coronal_zero"
+    direction: -1
+    calibration_mode: fixture_zero
+    ref_stop_name: arm_coronal_zero
     ref_urdf_rad: 0.0
-    motor_at_ref_rad: 0.0
+    motor_at_ref_rad: -0.0
     motor_zero_rad: 0.0
     hardware_zero_written: false
-    verified_direction: false
+    verified_direction: true
     verified_zero: false
     calibrated_at: null
-    note: ""
+    note: 实测反向 -> direction=-1
   left_arm_roll:
-    direction: 1
-    calibration_mode: "hard_stop_low"
-    ref_stop_name: "arm_down_side_stop"
+    direction: -1
+    calibration_mode: hard_stop_low
+    ref_stop_name: arm_down_side_stop
     ref_urdf_rad: -1.570796
-    motor_at_ref_rad: -1.570796
-    motor_zero_rad: 0.0
-    hardware_zero_written: false
-    verified_direction: false
-    verified_zero: false
-    calibrated_at: null
-    note: ""
-  left_arm_yaw:
-    direction: 1
-    calibration_mode: "fixture_zero"
-    ref_stop_name: "elbow_axis_front_zero"
-    ref_urdf_rad: 0.0
-    motor_at_ref_rad: 0.0
-    motor_zero_rad: 0.0
-    hardware_zero_written: false
-    verified_direction: false
-    verified_zero: false
-    calibrated_at: null
-    note: ""
-  left_elbow:
-    direction: 1
-    calibration_mode: "fixture_zero"
-    ref_stop_name: "straight_arm_zero"
-    ref_urdf_rad: 0.0
-    motor_at_ref_rad: 0.0
-    motor_zero_rad: 0.0
-    hardware_zero_written: false
-    verified_direction: false
-    verified_zero: false
-    calibrated_at: null
-    note: ""
-  right_arm_pitch:
-    direction: 1
-    calibration_mode: "fixture_zero"
-    ref_stop_name: "arm_coronal_zero"
-    ref_urdf_rad: 0.0
-    motor_at_ref_rad: 0.0
-    motor_zero_rad: 0.0
-    hardware_zero_written: false
-    verified_direction: false
-    verified_zero: false
-    calibrated_at: null
-    note: ""
-  right_arm_roll:
-    direction: 1
-    calibration_mode: "hard_stop_high"
-    ref_stop_name: "arm_down_side_stop"
-    ref_urdf_rad: 1.570796
     motor_at_ref_rad: 1.570796
     motor_zero_rad: 0.0
     hardware_zero_written: false
-    verified_direction: false
+    verified_direction: true
     verified_zero: false
     calibrated_at: null
-    note: ""
+    note: 实测反向 -> direction=-1（URDF 0°为水平侧平举）
+  left_arm_yaw:
+    direction: -1
+    calibration_mode: fixture_zero
+    ref_stop_name: elbow_axis_front_zero
+    ref_urdf_rad: 0.0
+    motor_at_ref_rad: -0.0
+    motor_zero_rad: 0.0
+    hardware_zero_written: false
+    verified_direction: true
+    verified_zero: false
+    calibrated_at: null
+    note: 实测反向 -> direction=-1（DM3507 独立量程 12.566/50/5）
+  left_elbow:
+    direction: 1
+    calibration_mode: fixture_zero
+    ref_stop_name: straight_arm_zero
+    ref_urdf_rad: 0.0
+    motor_at_ref_rad: 0.0
+    motor_zero_rad: 0.0
+    hardware_zero_written: false
+    verified_direction: true
+    verified_zero: false
+    calibrated_at: null
+    note: 全机 20 达妙电机中唯一同向 -> direction=+1
+  right_arm_pitch:
+    direction: -1
+    calibration_mode: fixture_zero
+    ref_stop_name: arm_coronal_zero
+    ref_urdf_rad: 0.0
+    motor_at_ref_rad: -0.0
+    motor_zero_rad: 0.0
+    hardware_zero_written: false
+    verified_direction: true
+    verified_zero: false
+    calibrated_at: null
+    note: 实测反向 -> direction=-1
+  right_arm_roll:
+    direction: -1
+    calibration_mode: hard_stop_high
+    ref_stop_name: arm_down_side_stop
+    ref_urdf_rad: 1.570796
+    motor_at_ref_rad: -1.570796
+    motor_zero_rad: 0.0
+    hardware_zero_written: false
+    verified_direction: true
+    verified_zero: false
+    calibrated_at: null
+    note: 实测反向 -> direction=-1（URDF 0°为水平侧平举）
   right_arm_yaw:
-    direction: 1
-    calibration_mode: "fixture_zero"
-    ref_stop_name: "elbow_axis_front_zero"
+    direction: -1
+    calibration_mode: fixture_zero
+    ref_stop_name: elbow_axis_front_zero
     ref_urdf_rad: 0.0
-    motor_at_ref_rad: 0.0
+    motor_at_ref_rad: -0.0
     motor_zero_rad: 0.0
     hardware_zero_written: false
-    verified_direction: false
+    verified_direction: true
     verified_zero: false
     calibrated_at: null
-    note: ""
+    note: 实测反向 -> direction=-1（DM3507 独立量程 12.566/50/5）
   right_elbow:
-    direction: 1
-    calibration_mode: "fixture_zero"
-    ref_stop_name: "straight_arm_zero"
+    direction: -1
+    calibration_mode: fixture_zero
+    ref_stop_name: straight_arm_zero
     ref_urdf_rad: 0.0
-    motor_at_ref_rad: 0.0
+    motor_at_ref_rad: -0.0
     motor_zero_rad: 0.0
     hardware_zero_written: false
-    verified_direction: false
+    verified_direction: true
     verified_zero: false
     calibrated_at: null
-    note: ""
+    note: 实测反向 -> direction=-1
   head_pitch:
-    direction: 1
-    calibration_mode: "hard_stop_low"
-    ref_stop_name: "head_look_up_stop"
+    direction: -1
+    calibration_mode: hard_stop_low
+    ref_stop_name: head_look_up_stop
     ref_urdf_rad: -0.785398
-    motor_at_ref_rad: -0.785398
+    motor_at_ref_rad: 0.785398
     motor_zero_rad: 0.0
     hardware_zero_written: false
-    verified_direction: false
+    verified_direction: true
     verified_zero: false
     calibrated_at: null
-    note: ""
+    note: 实测反向 -> direction=-1
   head_roll:
-    direction: 1
-    calibration_mode: "fixture_zero"
-    ref_stop_name: "head_level_zero"
+    direction: -1
+    calibration_mode: fixture_zero
+    ref_stop_name: head_level_zero
     ref_urdf_rad: 0.0
-    motor_at_ref_rad: 0.0
+    motor_at_ref_rad: -0.0
     motor_zero_rad: 0.0
     hardware_zero_written: false
-    verified_direction: false
+    verified_direction: true
     verified_zero: false
     calibrated_at: null
-    note: ""
+    note: 实测反向 -> direction=-1
   head_yaw:
     direction: 1
-    calibration_mode: "fixture_zero"
-    ref_stop_name: "head_front_zero"
+    calibration_mode: fixture_zero
+    ref_stop_name: head_front_zero
     ref_urdf_rad: 0.0
     motor_at_ref_rad: 0.0
     motor_zero_rad: 0.0
@@ -281,11 +281,11 @@ joints:
     verified_direction: false
     verified_zero: false
     calibrated_at: null
-    note: ""
+    note: 舵机待接入实测方向
   tail_pitch:
     direction: 1
-    calibration_mode: "hard_stop_high"
-    ref_stop_name: "tail_up_stop"
+    calibration_mode: hard_stop_high
+    ref_stop_name: tail_up_stop
     ref_urdf_rad: 0.261799
     motor_at_ref_rad: 0.261799
     motor_zero_rad: 0.0
@@ -293,11 +293,11 @@ joints:
     verified_direction: false
     verified_zero: false
     calibrated_at: null
-    note: ""
+    note: 舵机待接入实测方向
   tail_yaw:
     direction: 1
-    calibration_mode: "fixture_zero"
-    ref_stop_name: "tail_center_zero"
+    calibration_mode: fixture_zero
+    ref_stop_name: tail_center_zero
     ref_urdf_rad: 0.0
     motor_at_ref_rad: 0.0
     motor_zero_rad: 0.0
@@ -305,4 +305,4 @@ joints:
     verified_direction: false
     verified_zero: false
     calibrated_at: null
-    note: ""
+    note: 舵机待接入实测方向

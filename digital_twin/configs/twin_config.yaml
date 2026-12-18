@@ -1,0 +1,59 @@
+# =============================================================================
+# Pikachu V038 统一数字孪生 & 软硬件标准中枢配置
+# 贯穿 Stage 01 ~ Stage 05：可视化映射 / 方向与零点校验 / 悬空测试 / 落地仿真 / 回放
+# =============================================================================
+
+server:
+  host: "0.0.0.0"
+  port: 8080
+  target_fps: 60.0
+  physics_dt: 0.005              # 200 Hz 仿真步长（与 PACE / mjlab.sysid 对齐）
+  open_browser: false
+
+default_mode: "in_air"           # sync_mirror | in_air | on_ground | replay
+in_air_mount_height_m: 0.65      # 悬空固定基座高度（与 PACE 悬空一致）
+
+# 上游 mjlab 仓库与资产路径
+mjlab:
+  repo_path: "/home/finnox/Pikachu/PikachuRobot/pikachu_playground/mjlab_pikachu"
+  python_bin: "/home/finnox/Pikachu/PikachuRobot/pikachu_playground/mjlab_pikachu/.venv/bin/python"
+
+# 硬件 CAN 总线读取设置（SYNC_MIRROR 全程只读/失能，绝不主动使能电机！）
+hardware:
+  auto_connect: false            # 启动时是否默认连接实机 USB2CANFD（可通过 --hw 开启）
+  readonly_only: true            # true=仅发 0xCC 状态查询；false=首连先发 0xFD 失能再查询
+  poll_hz: 100.0                 # 后台轮询 20 颗电机频率
+  wait_ms: 1.5
+  mapping_path: "digital_twin/configs/real2twin_mapping.yaml"
+  calibration_path: "02-real2sim-pace/configs/joint_calibration.yaml"
+
+# HiPNUC HI13/HI91/HI83 串口 IMU 配置（兼容 sensors/hipnuc-imu 官方解码器）
+imu:
+  auto_connect: false            # 启动时是否自动连接实体 IMU（可通过 --imu 开启）
+  port: "/dev/usb_imu"           # 若不存在将自动回退尝试 /dev/ttyUSB0
+  baudrate: 115200
+  # IMU 传感器坐标系 -> 机器人 base_link (+X前 +Y左 +Z上) 安装旋转偏置 [roll, pitch, yaw] (度)
+  # 可在 Viser 液态玻璃面板中实时微调并保存
+  mount_rpy_deg: [0.0, 0.0, 0.0]
+  zero_yaw_on_connect: true      # 连接后自动将当前朝向置为相对 Yaw = 0°
+  use_imu_in_mirror: true        # SYNC_MIRROR 模式下将真实 IMU 姿态映射到 3D 躯干
+  use_imu_in_air: false          # IN_AIR 模式下可选跟随真实 IMU 旋转机身
+
+# 地面物理仿真默认 PD 与动力学选项
+simulation:
+  apply_identified_pace: true    # 若 configs/actuators/identified_pace.yaml 状态为 IDENTIFIED 则自动注入
+  ground_friction: 0.85
+  pd_gains:
+    j4310_kp: 45.0
+    j4310_kd: 2.2
+    j3507_kp: 12.0
+    j3507_kd: 0.6
+    servo_kp: 10.0
+    servo_kd: 0.5
+
+# 安全监看阈值（同步展示在液态玻璃 HUD）
+safety:
+  warn_temp_c: 55.0
+  trip_temp_c: 68.0
+  soft_limit_margin_deg: 2.0
+  max_tilt_warn_deg: 45.0

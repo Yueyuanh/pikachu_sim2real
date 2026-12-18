@@ -1,0 +1,145 @@
+<div class="lg-stack" data-lg-stack>
+  <section class="lg-card" aria-label="Pikachu Digital Twin Telemetry">
+    <div class="lg-header">
+      <div class="lg-brand">
+        <span class="lg-dot" data-lg-dot data-tone="pass"></span>
+        <div>
+          <div class="lg-title">Pikachu V038 · 数字孪生</div>
+          <div class="lg-sub" data-lg-exp>mjlab 统一软硬件标准中枢</div>
+        </div>
+      </div>
+      <button class="lg-icon-btn" data-lg-hide title="隐藏悬浮层 (Z)">×</button>
+    </div>
+
+    <div class="lg-mode-row">
+      <span class="lg-mode-pill" data-lg-mode>悬空固定 · In-Air</span>
+      <span class="lg-fps" data-lg-fps>60 Hz</span>
+    </div>
+
+    <div class="lg-section-title">
+      <span>IMU 机身姿态 (base_link)</span>
+      <span data-lg-imu-src>offline</span>
+    </div>
+    <div class="lg-grid3">
+      <div class="lg-metric"><span>Roll</span><b data-lg-roll>+0.0°</b></div>
+      <div class="lg-metric"><span>Pitch</span><b data-lg-pitch>+0.0°</b></div>
+      <div class="lg-metric"><span>Yaw</span><b data-lg-yaw>+0.0°</b></div>
+    </div>
+    <div class="lg-bar-track"><div class="lg-bar-fill" data-lg-tilt-bar></div></div>
+
+    <div class="lg-section-title">
+      <span>双路 4 通道 CAN 在线状态</span>
+      <span data-lg-hw-meta>0/20 · 0°C</span>
+    </div>
+    <div class="lg-grid2">
+      <div class="lg-ch-pill"><span>左腿 ch0</span><b data-lg-ch="lower/ch0" data-full="false">0/5</b></div>
+      <div class="lg-ch-pill"><span>右腿 ch1</span><b data-lg-ch="lower/ch1" data-full="false">0/5</b></div>
+      <div class="lg-ch-pill"><span>左臂 ch0</span><b data-lg-ch="upper/ch0" data-full="false">0/4</b></div>
+      <div class="lg-ch-pill"><span>右臂+头 ch1</span><b data-lg-ch="upper/ch1" data-full="false">0/6</b></div>
+    </div>
+
+    <div class="lg-safety" data-lg-safety data-tone="pass">
+      安全监看正常 · 23-DoF 无干涉 / 无故障
+    </div>
+
+    <div class="lg-footer">
+      <span><kbd>Z</kbd>显隐面板</span>
+      <span data-lg-pace>PACE: 名义参数</span>
+      <span data-lg-height>Z=0.65m</span>
+    </div>
+  </section>
+
+  <!-- Left Status Panel: Live 20-Motor Telemetry Monitor -->
+  <section class="lg-card lg-motor-card" aria-label="20-Motor Live Status Monitor">
+    <div class="lg-motor-hdr">
+      <div class="lg-motor-hdr-left">
+        <span class="lg-title-sm">20 电机实时状态</span>
+        <span class="lg-motor-summary" data-lg-motor-summary>仿真遥测</span>
+      </div>
+      <button class="lg-icon-btn" data-lg-motor-min title="折叠/展开电机状态列表">−</button>
+    </div>
+
+    <div class="lg-motor-body" data-lg-motor-body>
+      <div class="lg-seg-tabs" data-lg-motor-tabs>
+        <button class="lg-seg-btn" data-mfilter="all" data-active="true">全部</button>
+        <button class="lg-seg-btn" data-mfilter="leg_l">左腿</button>
+        <button class="lg-seg-btn" data-mfilter="leg_r">右腿</button>
+        <button class="lg-seg-btn" data-mfilter="arm_l">左臂</button>
+        <button class="lg-seg-btn" data-mfilter="upper_r">右臂+头</button>
+      </div>
+      <div class="lg-motor-table-wrap">
+        <table class="lg-motor-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>关节</th>
+              <th>角度</th>
+              <th>速度</th>
+              <th>力矩</th>
+              <th>温度</th>
+            </tr>
+          </thead>
+          <tbody data-lg-motor-tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+
+<button class="lg-reopen" data-lg-show hidden>显示数字孪生 HUD <kbd>Z</kbd></button>
+
+<!-- Bottom Apple Liquid Glass Live Multi-Curve Oscilloscope Dock (collapsed by default) -->
+<section class="lg-chart-dock" data-lg-chart-dock aria-label="Real-time Multi-Parameter Curves" hidden>
+  <div class="lg-chart-bar">
+    <div class="lg-chart-title">
+      <span class="lg-chart-badge">LIVE</span>
+      <b>实时多参数叠加曲线</b>
+      <span class="lg-chart-count" data-lg-series-count>0 条曲线</span>
+    </div>
+
+    <div class="lg-param-checks" data-lg-param-checks>
+      <label class="lg-chk"><input type="checkbox" value="q" checked /><span>角度 q (°)</span></label>
+      <label class="lg-chk"><input type="checkbox" value="dq" /><span>速度 dq</span></label>
+      <label class="lg-chk"><input type="checkbox" value="tau" /><span>力矩 τ</span></label>
+      <label class="lg-chk"><input type="checkbox" value="t_mos" /><span>温度 °C</span></label>
+      <label class="lg-chk"><input type="checkbox" value="imu" /><span>IMU 姿态</span></label>
+    </div>
+
+    <div class="lg-chart-actions">
+      <button class="lg-pill-btn" data-lg-motor-toggle title="勾选要叠加显示的电机">电机多选</button>
+      <button class="lg-pill-btn" data-lg-norm-btn title="多单位叠加时可切换 0~100% 归一化">原始值</button>
+      <select class="lg-mini-select" data-lg-win-sel title="时间窗口">
+        <option value="5">5s</option>
+        <option value="10" selected>10s</option>
+        <option value="20">20s</option>
+        <option value="30">30s</option>
+      </select>
+      <button class="lg-pill-btn" data-lg-pause-btn title="暂停/继续波形刷新">暂停</button>
+      <button class="lg-pill-btn" data-lg-clear-btn title="清空历史曲线缓冲">清空</button>
+      <button class="lg-pill-btn" data-lg-tall-btn title="切换曲线面板高度">加高</button>
+      <button class="lg-icon-btn" data-lg-chart-min title="收起曲线面板">−</button>
+    </div>
+  </div>
+
+  <div class="lg-motor-drawer" data-lg-motor-drawer hidden>
+    <div class="lg-drawer-quick">
+      <span>快捷勾选：</span>
+      <button class="lg-qbtn" data-lg-group="leg_l">左腿(5)</button>
+      <button class="lg-qbtn" data-lg-group="leg_r">右腿(5)</button>
+      <button class="lg-qbtn" data-lg-group="arm_l">左臂(4)</button>
+      <button class="lg-qbtn" data-lg-group="upper_r">右臂+头(6)</button>
+      <button class="lg-qbtn" data-lg-group="all">全选20</button>
+      <button class="lg-qbtn" data-lg-group="none">清空电机</button>
+    </div>
+    <div class="lg-motor-grid" data-lg-motor-grid></div>
+  </div>
+
+  <div class="lg-legend-strip" data-lg-legend></div>
+
+  <div class="lg-canvas-wrap" data-lg-canvas-wrap>
+    <canvas data-lg-canvas></canvas>
+    <div class="lg-tooltip" data-lg-tooltip hidden></div>
+  </div>
+</section>
+
+<button class="lg-chart-reopen" data-lg-chart-reopen>展开底部实时曲线</button>

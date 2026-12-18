@@ -1,0 +1,436 @@
+# =============================================================================
+# Pikachu V038 真实机器人 <-> 数字孪生 (MJCF) 23-DoF 关节映射参数表 (SSOT)
+#
+# 换算公式（Motor Raw <-> Digital Twin / URDF）：
+#   正向（真机读回 -> 数字孪生仿真）：
+#     q_sim   = direction * (q_motor_raw - motor_zero_rad) + radians(sim_zero_offset_deg)
+#     dq_sim  = direction * dq_motor_raw
+#     tau_sim = direction * tau_motor_raw
+#
+#   逆向（数字孪生目标 -> 真机 MIT 下发）：
+#     q_motor_des  = motor_zero_rad + direction * (q_sim_des - radians(sim_zero_offset_deg))
+#     dq_motor_des = direction * dq_sim_des
+#     tau_motor_ff = direction * tau_sim_ff
+#
+# 实机对齐记录（2026-12-18 现场手掰 SYNC_MIRROR 逐关节实测）：
+#   - 20 颗达妙电机中，仅 left_elbow (0x34/0xC4) 与 V038 URDF 转轴同向（direction = +1）；
+#   - 其余 19 颗达妙电机均与 URDF 转轴反向，已统一设为 direction = -1。
+#   - 修改本文件任意 direction / motor_zero_rad / sim_zero_offset_deg 后，
+#     在 Viser 右侧栏点击「热重载标定」即可免重启立即生效！
+# =============================================================================
+
+metadata:
+  robot_model: "pikachu_v038"
+  schema_version: 1
+  last_updated: "2026-12-18"
+  alignment_status: "20 DM motors direction-aligned (left_elbow=+1, other 19=-1); 3 servos pending"
+
+joints:
+  # ---------------------------------------------------------------------------
+  # 左臂 (can_upper / ch0 · 0x31~0x34)
+  # ---------------------------------------------------------------------------
+  left_arm_pitch:
+    index: 0
+    mjcf_name: "left_arm_pitch_joint"
+    bus: "can_upper"
+    channel: 0
+    id: "0x31/0xC1"
+    actuator: "DM4310P"
+    urdf_axis: [0, -1, 0]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-135.0, 135.0]
+    safe_limit_deg: [-120.0, 120.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1"
+
+  left_arm_roll:
+    index: 1
+    mjcf_name: "left_arm_roll_joint"
+    bus: "can_upper"
+    channel: 0
+    id: "0x32/0xC2"
+    actuator: "DM4310"
+    urdf_axis: [1, 0, 0]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-90.0, 90.0]
+    safe_limit_deg: [-70.0, 30.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1（URDF 0°为水平侧平举）"
+
+  left_arm_yaw:
+    index: 2
+    mjcf_name: "left_arm_yaw_joint"
+    bus: "can_upper"
+    channel: 0
+    id: "0x33/0xC3"
+    actuator: "DM3507"
+    urdf_axis: [0, -1, 0]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-135.0, 135.0]
+    safe_limit_deg: [-120.0, 120.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1（DM3507 独立量程 12.566/50/5）"
+
+  left_elbow:
+    index: 3
+    mjcf_name: "left_elbow_joint"
+    bus: "can_upper"
+    channel: 0
+    id: "0x34/0xC4"
+    actuator: "DM4310"
+    urdf_axis: [1, 0, 0]
+    direction: 1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-90.0, 90.0]
+    safe_limit_deg: [-80.0, 80.0]
+    verified_direction: true
+    verified_zero: false
+    note: "全机 20 达妙电机中唯一同向 -> direction=+1"
+
+  # ---------------------------------------------------------------------------
+  # 右臂 (can_upper / ch1 · 0x41~0x44)
+  # ---------------------------------------------------------------------------
+  right_arm_pitch:
+    index: 4
+    mjcf_name: "right_arm_pitch_joint"
+    bus: "can_upper"
+    channel: 1
+    id: "0x41/0xD1"
+    actuator: "DM4310P"
+    urdf_axis: [0, 1, 0]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-135.0, 135.0]
+    safe_limit_deg: [-120.0, 120.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1"
+
+  right_arm_roll:
+    index: 5
+    mjcf_name: "right_arm_roll_joint"
+    bus: "can_upper"
+    channel: 1
+    id: "0x42/0xD2"
+    actuator: "DM4310"
+    urdf_axis: [1, 0, 0]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-90.0, 90.0]
+    safe_limit_deg: [-30.0, 70.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1（URDF 0°为水平侧平举）"
+
+  right_arm_yaw:
+    index: 6
+    mjcf_name: "right_arm_yaw_joint"
+    bus: "can_upper"
+    channel: 1
+    id: "0x43/0xD3"
+    actuator: "DM3507"
+    urdf_axis: [0, 1, 0]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-135.0, 135.0]
+    safe_limit_deg: [-120.0, 120.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1（DM3507 独立量程 12.566/50/5）"
+
+  right_elbow:
+    index: 7
+    mjcf_name: "right_elbow_joint"
+    bus: "can_upper"
+    channel: 1
+    id: "0x44/0xD4"
+    actuator: "DM4310"
+    urdf_axis: [1, 0, 0]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-90.0, 90.0]
+    safe_limit_deg: [-80.0, 80.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1"
+
+  # ---------------------------------------------------------------------------
+  # 左腿 (can_lower / ch0 · 0x11~0x15)
+  # ---------------------------------------------------------------------------
+  left_hip_pitch:
+    index: 8
+    mjcf_name: "left_hip_pitch_joint"
+    bus: "can_lower"
+    channel: 0
+    id: "0x11/0xA1"
+    actuator: "DM4310P"
+    urdf_axis: [0, -1, 0]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-139.8, 139.8]
+    safe_limit_deg: [-45.0, 115.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1"
+
+  left_hip_roll:
+    index: 9
+    mjcf_name: "left_hip_roll_joint"
+    bus: "can_lower"
+    channel: 0
+    id: "0x12/0xA2"
+    actuator: "DM4310"
+    urdf_axis: [1, 0, 0]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-14.9, 14.9]
+    safe_limit_deg: [-5.0, 14.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1"
+
+  left_hip_yaw:
+    index: 10
+    mjcf_name: "left_hip_yaw_joint"
+    bus: "can_lower"
+    channel: 0
+    id: "0x13/0xA3"
+    actuator: "DM4310"
+    urdf_axis: [0, 0, 1]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-14.9, 14.9]
+    safe_limit_deg: [-14.0, 14.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1"
+
+  left_knee:
+    index: 11
+    mjcf_name: "left_knee_joint"
+    bus: "can_lower"
+    channel: 0
+    id: "0x14/0xA4"
+    actuator: "DM4310"
+    urdf_axis: [0, 1, 0]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-30.0, 90.0]
+    safe_limit_deg: [-25.0, 80.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1"
+
+  left_ankle_pitch:
+    index: 12
+    mjcf_name: "left_ankle_joint"
+    bus: "can_lower"
+    channel: 0
+    id: "0x15/0xA5"
+    actuator: "DM4310"
+    urdf_axis: [0, 1, 0]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-45.3, 60.2]
+    safe_limit_deg: [-40.0, 55.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1"
+
+  # ---------------------------------------------------------------------------
+  # 右腿 (can_lower / ch1 · 0x21~0x25)
+  # ---------------------------------------------------------------------------
+  right_hip_pitch:
+    index: 13
+    mjcf_name: "right_hip_pitch_joint"
+    bus: "can_lower"
+    channel: 1
+    id: "0x21/0xB1"
+    actuator: "DM4310P"
+    urdf_axis: [0, 1, 0]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-139.8, 139.8]
+    safe_limit_deg: [-115.0, 45.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1"
+
+  right_hip_roll:
+    index: 14
+    mjcf_name: "right_hip_roll_joint"
+    bus: "can_lower"
+    channel: 1
+    id: "0x22/0xB2"
+    actuator: "DM4310"
+    urdf_axis: [1, 0, 0]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-14.9, 14.9]
+    safe_limit_deg: [-14.0, 5.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1"
+
+  right_hip_yaw:
+    index: 15
+    mjcf_name: "right_hip_yaw_joint"
+    bus: "can_lower"
+    channel: 1
+    id: "0x23/0xB3"
+    actuator: "DM4310"
+    urdf_axis: [0, 0, 1]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-14.9, 14.9]
+    safe_limit_deg: [-14.0, 14.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1"
+
+  right_knee:
+    index: 16
+    mjcf_name: "right_knee_joint"
+    bus: "can_lower"
+    channel: 1
+    id: "0x24/0xB4"
+    actuator: "DM4310"
+    urdf_axis: [0, -1, 0]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-90.0, 30.0]
+    safe_limit_deg: [-80.0, 25.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1"
+
+  right_ankle_pitch:
+    index: 17
+    mjcf_name: "right_ankle_joint"
+    bus: "can_lower"
+    channel: 1
+    id: "0x25/0xB5"
+    actuator: "DM4310"
+    urdf_axis: [0, -1, 0]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-60.2, 45.3]
+    safe_limit_deg: [-55.0, 40.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1"
+
+  # ---------------------------------------------------------------------------
+  # 头部达妙电机 (can_upper / ch1 · 0x51~0x52)
+  # ---------------------------------------------------------------------------
+  head_pitch:
+    index: 18
+    mjcf_name: "head_pitch_joint"
+    bus: "can_upper"
+    channel: 1
+    id: "0x51/0xE1"
+    actuator: "DM4310"
+    urdf_axis: [0, 1, 0]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-45.0, 45.0]
+    safe_limit_deg: [-35.0, 10.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1"
+
+  head_roll:
+    index: 19
+    mjcf_name: "head_roll_joint"
+    bus: "can_upper"
+    channel: 1
+    id: "0x52/0xE2"
+    actuator: "DM4310"
+    urdf_axis: [1, 0, 0]
+    direction: -1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-45.0, 45.0]
+    safe_limit_deg: [-10.0, 12.0]
+    verified_direction: true
+    verified_zero: false
+    note: "实测反向 -> direction=-1"
+
+  # ---------------------------------------------------------------------------
+  # 3 颗德晟舵机 (servo_bus · 尚未接入联调，待实测确认)
+  # ---------------------------------------------------------------------------
+  head_yaw:
+    index: 20
+    mjcf_name: "head_yaw_joint"
+    bus: "servo_bus"
+    channel: 0
+    id: "SERVO#1"
+    actuator: "DSPOWER_SERVO"
+    urdf_axis: [0, 0, 1]
+    direction: 1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-45.0, 45.0]
+    safe_limit_deg: [-40.0, 40.0]
+    verified_direction: false
+    verified_zero: false
+    note: "舵机待接入实测方向"
+
+  tail_pitch:
+    index: 21
+    mjcf_name: "tail_pitch_joint"
+    bus: "servo_bus"
+    channel: 0
+    id: "SERVO#2"
+    actuator: "DSPOWER_SERVO"
+    urdf_axis: [0, 1, 0]
+    direction: 1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-70.0, 15.0]
+    safe_limit_deg: [-65.0, 10.0]
+    verified_direction: false
+    verified_zero: false
+    note: "舵机待接入实测方向"
+
+  tail_yaw:
+    index: 22
+    mjcf_name: "tail_yaw_joint"
+    bus: "servo_bus"
+    channel: 0
+    id: "SERVO#3"
+    actuator: "DSPOWER_SERVO"
+    urdf_axis: [0, 0, 1]
+    direction: 1
+    motor_zero_rad: 0.0
+    sim_zero_offset_deg: 0.0
+    urdf_limit_deg: [-90.0, 90.0]
+    safe_limit_deg: [-80.0, 80.0]
+    verified_direction: false
+    verified_zero: false
+    note: "舵机待接入实测方向"

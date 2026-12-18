@@ -1,0 +1,841 @@
+/* =============================================================================
+ * Pikachu V038 Digital Twin — Apple Liquid Glass Design System for Viser
+ * 参考并升级 mjlab_pikachu/src/mjlab/viewer/viser/sim2sim_controls.css
+ * ============================================================================= */
+
+#pikachu-twin-hud, [data-pikachu-panel] {
+  --lg-text: var(--mantine-color-text, #1a2433);
+  --lg-muted: #5a6b82;
+  --lg-border: rgba(255, 255, 255, .68);
+  --lg-inner-line: rgba(110, 134, 168, .18);
+  --lg-accent: #007aff;
+  --lg-green: #22a06b;
+  --lg-amber: #d97706;
+  --lg-red: #e11d48;
+  color: var(--lg-text);
+  font: 12.5px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Microsoft YaHei", Inter, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+#pikachu-twin-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 42;
+  pointer-events: none;
+}
+#pikachu-twin-hud * { box-sizing: border-box; }
+#pikachu-twin-hud [hidden] { display: none !important; }
+
+/* Floating Top-Left Apple Liquid Glass Telemetry + 20-Motor Status Stack */
+#pikachu-twin-hud .lg-stack {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  width: 344px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 70px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#pikachu-twin-hud .lg-card {
+  pointer-events: auto;
+  padding: 13px 15px;
+  border-radius: 22px;
+  border: 1px solid var(--lg-border);
+  background: linear-gradient(
+    148deg,
+    rgba(252, 254, 255, .82) 0%,
+    rgba(238, 245, 255, .66) 55%,
+    rgba(246, 250, 255, .74) 100%
+  );
+  -webkit-backdrop-filter: blur(34px) saturate(185%);
+  backdrop-filter: blur(34px) saturate(185%);
+  box-shadow:
+    0 20px 56px rgba(18, 34, 62, .16),
+    0 2px 10px rgba(18, 34, 62, .06),
+    inset 0 1px 0 rgba(255, 255, 255, .94),
+    inset 0 -1px 0 rgba(255, 255, 255, .32);
+  transition: transform 180ms ease, box-shadow 180ms ease;
+}
+
+#pikachu-twin-hud .lg-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+#pikachu-twin-hud .lg-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+#pikachu-twin-hud .lg-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--lg-green);
+  box-shadow: 0 0 0 3px rgba(34, 160, 107, .20), 0 0 10px rgba(34, 160, 107, .55);
+  flex-shrink: 0;
+}
+#pikachu-twin-hud .lg-dot[data-tone="warning"] {
+  background: var(--lg-amber);
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, .22), 0 0 10px rgba(217, 119, 6, .55);
+}
+#pikachu-twin-hud .lg-dot[data-tone="trip"] {
+  background: var(--lg-red);
+  box-shadow: 0 0 0 3px rgba(225, 29, 72, .25), 0 0 12px rgba(225, 29, 72, .65);
+}
+
+#pikachu-twin-hud .lg-title {
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+#pikachu-twin-hud .lg-sub {
+  font-size: 10.5px;
+  color: var(--lg-muted);
+}
+
+#pikachu-twin-hud .lg-icon-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid rgba(110, 134, 168, .22);
+  background: rgba(255, 255, 255, .52);
+  color: var(--lg-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 0;
+  transition: background 140ms ease;
+}
+#pikachu-twin-hud .lg-icon-btn:hover { background: rgba(255, 255, 255, .88); color: var(--lg-text); }
+
+/* Mode Pill Banner */
+#pikachu-twin-hud .lg-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: 14px;
+  background: rgba(0, 122, 255, .10);
+  border: 1px solid rgba(0, 122, 255, .20);
+  margin-bottom: 10px;
+}
+#pikachu-twin-hud .lg-mode-pill {
+  font-size: 12px;
+  font-weight: 650;
+  color: #0066d6;
+}
+#pikachu-twin-hud .lg-fps {
+  font-size: 10.5px;
+  color: var(--lg-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Telemetry Grid */
+#pikachu-twin-hud .lg-section-title {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  color: var(--lg-muted);
+  margin: 8px 0 5px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+#pikachu-twin-hud .lg-grid3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+#pikachu-twin-hud .lg-grid2 {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+#pikachu-twin-hud .lg-metric {
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .44);
+  border: 1px solid rgba(110, 134, 168, .15);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .75);
+}
+#pikachu-twin-hud .lg-metric span {
+  display: block;
+  font-size: 9.5px;
+  color: var(--lg-muted);
+}
+#pikachu-twin-hud .lg-metric b {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  margin-top: 1px;
+}
+
+/* Tilt progress bar */
+#pikachu-twin-hud .lg-bar-track {
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(110, 134, 168, .18);
+  overflow: hidden;
+  margin-top: 6px;
+}
+#pikachu-twin-hud .lg-bar-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #34c759, #007aff);
+  transition: width 120ms ease;
+}
+#pikachu-twin-hud .lg-bar-fill[data-warn="true"] {
+  background: linear-gradient(90deg, #ff9f0a, #ff3b30);
+}
+
+/* 4-Channel CAN status pills */
+#pikachu-twin-hud .lg-ch-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .42);
+  border: 1px solid rgba(110, 134, 168, .15);
+  font-size: 11px;
+}
+#pikachu-twin-hud .lg-ch-pill b[data-full="true"] { color: var(--lg-green); }
+#pikachu-twin-hud .lg-ch-pill b[data-full="false"] { color: var(--lg-muted); }
+
+/* Safety Banner */
+#pikachu-twin-hud .lg-safety {
+  margin-top: 9px;
+  padding: 7px 10px;
+  border-radius: 13px;
+  font-size: 11px;
+  line-height: 1.45;
+  border: 1px solid rgba(34, 160, 107, .25);
+  background: rgba(34, 160, 107, .10);
+  color: #16794f;
+}
+#pikachu-twin-hud .lg-safety[data-tone="warning"] {
+  border-color: rgba(217, 119, 6, .32);
+  background: rgba(217, 119, 6, .12);
+  color: #a15504;
+}
+#pikachu-twin-hud .lg-safety[data-tone="trip"] {
+  border-color: rgba(225, 29, 72, .38);
+  background: rgba(225, 29, 72, .14);
+  color: #be123c;
+  font-weight: 600;
+}
+
+#pikachu-twin-hud .lg-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 9px;
+  padding-top: 7px;
+  border-top: 1px solid var(--lg-inner-line);
+  font-size: 10px;
+  color: var(--lg-muted);
+}
+#pikachu-twin-hud kbd {
+  font: 600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(110, 134, 168, .26);
+  background: rgba(255, 255, 255, .58);
+  margin-right: 3px;
+}
+
+#pikachu-twin-hud .lg-reopen {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  pointer-events: auto;
+  padding: 8px 14px;
+  border-radius: 99px;
+  border: 1px solid var(--lg-border);
+  background: linear-gradient(145deg, rgba(252, 254, 255, .86), rgba(235, 244, 255, .74));
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: 0 12px 32px rgba(18, 34, 62, .16), inset 0 1px 0 rgba(255, 255, 255, .92);
+  color: var(--lg-text);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* =============================================================================
+ * Right-side Viser Floating Mantine Panel — Apple Liquid Glass Surface
+ * ============================================================================= */
+[data-pikachu-panel].mantine-Paper-root {
+  --mantine-color-dimmed: var(--lg-muted);
+  --sw-section-inset: 12px;
+  width: 26.5rem !important;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px) !important;
+  border-radius: 24px !important;
+  border: 1px solid rgba(255, 255, 255, .68) !important;
+  background: linear-gradient(
+    148deg,
+    rgba(252, 254, 255, .84) 0%,
+    rgba(236, 244, 255, .70) 100%
+  ) !important;
+  -webkit-backdrop-filter: blur(34px) saturate(185%) !important;
+  backdrop-filter: blur(34px) saturate(185%) !important;
+  box-shadow:
+    0 24px 64px rgba(16, 30, 56, .18),
+    inset 0 1px 0 rgba(255, 255, 255, .94) !important;
+  overflow: hidden;
+}
+
+[data-pikachu-panel][data-ui-hidden="true"] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+[data-pikachu-panel] .mantine-ScrollArea-viewport {
+  overscroll-behavior: contain;
+  overflow-x: hidden !important;
+  scrollbar-width: none;
+  padding-right: 0 !important;
+}
+[data-pikachu-panel] .mantine-ScrollArea-scrollbar,
+[data-pikachu-panel] .mantine-ScrollArea-corner { display: none !important; }
+[data-pikachu-panel] .mantine-ScrollArea-viewport::-webkit-scrollbar { display: none; }
+
+[data-pikachu-panel] [data-pikachu-section] {
+  min-width: 0;
+  margin: 6px 10px;
+  padding-bottom: 2px;
+  border-radius: 15px !important;
+  border-color: rgba(110, 134, 168, .15) !important;
+  background: rgba(255, 255, 255, .34) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .72) !important;
+}
+
+[data-pikachu-panel] [data-pikachu-section] > .mantine-Paper-root:first-child {
+  position: relative;
+  top: auto; left: auto; transform: none;
+  display: flex; align-items: center; justify-content: space-between;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: transparent;
+  font-size: .82rem;
+  font-weight: 600;
+}
+
+[data-pikachu-panel] [data-pikachu-folder-spacer] { display: none !important; }
+
+[data-pikachu-panel] .mantine-Input-input {
+  border-radius: 10px !important;
+  background: rgba(255, 255, 255, .58) !important;
+  border-color: rgba(110, 134, 168, .22) !important;
+}
+
+[data-pikachu-panel] .mantine-Button-root {
+  border-radius: 12px !important;
+  padding-inline: 8px !important;
+  min-width: 0 !important;
+  transition: background 150ms ease, transform 120ms ease, box-shadow 150ms ease;
+}
+[data-pikachu-panel] .mantine-Button-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-pikachu-panel] .mantine-Button-root[data-variant="filled"] {
+  background: linear-gradient(180deg, #1b8bff 0%, #0070ec 100%);
+  box-shadow: 0 4px 12px rgba(0, 122, 255, .24), inset 0 1px 0 rgba(255, 255, 255, .28);
+}
+[data-pikachu-panel] .mantine-Button-root[style*="--button-bg: var(--mantine-color-red-filled)"],
+[data-pikachu-panel] .mantine-Button-root[data-color="red"] {
+  background: linear-gradient(180deg, #ff3b30 0%, #d70015 100%) !important;
+  color: #ffffff !important;
+  font-weight: 700 !important;
+  box-shadow: 0 6px 18px rgba(225, 29, 72, .35), inset 0 1px 0 rgba(255, 255, 255, .32) !important;
+}
+
+/* Dark Mode Apple Liquid Glass Adaptation */
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud,
+[data-mantine-color-scheme="dark"] [data-pikachu-panel] {
+  --lg-text: #eef3fb;
+  --lg-muted: #9eb0c8;
+  --lg-border: rgba(255, 255, 255, .20);
+  --lg-inner-line: rgba(255, 255, 255, .10);
+}
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-card,
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-reopen,
+[data-mantine-color-scheme="dark"] [data-pikachu-panel].mantine-Paper-root {
+  background: linear-gradient(
+    145deg,
+    rgba(36, 43, 58, .78) 0%,
+    rgba(22, 27, 39, .68) 100%
+  ) !important;
+  border-color: rgba(255, 255, 255, .20) !important;
+  box-shadow:
+    0 24px 68px rgba(0, 0, 0, .42),
+    inset 0 1px 0 rgba(255, 255, 255, .16) !important;
+}
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-metric,
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-ch-pill,
+[data-mantine-color-scheme="dark"] [data-pikachu-panel] [data-pikachu-section] {
+  background: rgba(255, 255, 255, .055) !important;
+  border-color: rgba(255, 255, 255, .11) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08) !important;
+}
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-mode-pill { color: #64b5ff; }
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-safety { color: #5ce1a3; }
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-safety[data-tone="warning"] { color: #ffc061; }
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-safety[data-tone="trip"] { color: #ff809a; }
+[data-mantine-color-scheme="dark"] [data-pikachu-panel] .mantine-Input-input {
+  background: rgba(255, 255, 255, .07) !important;
+  border-color: rgba(255, 255, 255, .14) !important;
+}
+
+/* Compact Sidebar Markdown Tables (Live 20-Motor Status Monitor) */
+[data-pikachu-panel] table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10.5px;
+  line-height: 1.35;
+  margin-top: 4px;
+}
+[data-pikachu-panel] th,
+[data-pikachu-panel] td {
+  padding: 3px 4px;
+  border-bottom: 1px solid var(--lg-inner-line);
+  white-space: nowrap;
+}
+[data-pikachu-panel] th {
+  font-weight: 650;
+  color: var(--lg-muted);
+  font-size: 10px;
+}
+
+/* =============================================================================
+ * Bottom Apple Liquid Glass Multi-Curve Oscilloscope Dock
+ * ============================================================================= */
+#pikachu-twin-hud .lg-chart-dock {
+  position: absolute;
+  left: 16px;
+  right: calc(26.5rem + 32px);
+  bottom: 14px;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 13px 11px;
+  border-radius: 22px;
+  border: 1px solid var(--lg-border);
+  background: linear-gradient(
+    148deg,
+    rgba(252, 254, 255, .84) 0%,
+    rgba(238, 245, 255, .70) 55%,
+    rgba(246, 250, 255, .78) 100%
+  );
+  -webkit-backdrop-filter: blur(34px) saturate(185%);
+  backdrop-filter: blur(34px) saturate(185%);
+  box-shadow:
+    0 20px 56px rgba(16, 30, 56, .18),
+    0 2px 10px rgba(16, 30, 56, .06),
+    inset 0 1px 0 rgba(255, 255, 255, .94);
+}
+@media (max-width: 1120px) {
+  #pikachu-twin-hud .lg-chart-dock { right: 16px; }
+}
+
+#pikachu-twin-hud .lg-chart-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#pikachu-twin-hud .lg-chart-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+}
+#pikachu-twin-hud .lg-chart-badge {
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  background: rgba(34, 160, 107, .16);
+  color: #16794f;
+  border: 1px solid rgba(34, 160, 107, .32);
+}
+#pikachu-twin-hud .lg-chart-count {
+  font-size: 10.5px;
+  color: var(--lg-muted);
+}
+
+#pikachu-twin-hud .lg-param-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+#pikachu-twin-hud .lg-chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, .52);
+  border: 1px solid rgba(110, 134, 168, .20);
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+  user-select: none;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+#pikachu-twin-hud .lg-chk:hover { background: rgba(255, 255, 255, .86); }
+#pikachu-twin-hud .lg-chk input {
+  margin: 0;
+  accent-color: var(--lg-accent);
+  cursor: pointer;
+}
+
+#pikachu-twin-hud .lg-chart-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+#pikachu-twin-hud .lg-pill-btn,
+#pikachu-twin-hud .lg-qbtn,
+#pikachu-twin-hud .lg-mini-select {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 99px;
+  border: 1px solid rgba(110, 134, 168, .24);
+  background: rgba(255, 255, 255, .58);
+  color: var(--lg-text);
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+#pikachu-twin-hud .lg-pill-btn:hover,
+#pikachu-twin-hud .lg-qbtn:hover {
+  background: rgba(255, 255, 255, .92);
+}
+#pikachu-twin-hud .lg-pill-btn[data-active="true"] {
+  background: rgba(0, 122, 255, .15);
+  border-color: rgba(0, 122, 255, .42);
+  color: #0066d6;
+  font-weight: 650;
+}
+
+#pikachu-twin-hud .lg-motor-drawer {
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, .48);
+  border: 1px solid rgba(110, 134, 168, .18);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#pikachu-twin-hud .lg-drawer-quick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--lg-muted);
+}
+#pikachu-twin-hud .lg-motor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 4px 6px;
+  max-height: 112px;
+  overflow-y: auto;
+}
+#pikachu-twin-hud .lg-mchk {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .46);
+  border: 1px solid rgba(110, 134, 168, .14);
+  font-size: 10.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#pikachu-twin-hud .lg-mchk input {
+  margin: 0;
+  accent-color: var(--lg-accent);
+}
+#pikachu-twin-hud .lg-mchk code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  color: #0066d6;
+}
+
+#pikachu-twin-hud .lg-legend-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 44px;
+  overflow-y: auto;
+}
+#pikachu-twin-hud .lg-leg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, .52);
+  border: 1px solid rgba(110, 134, 168, .18);
+  font-size: 10.5px;
+}
+#pikachu-twin-hud .lg-leg-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+#pikachu-twin-hud .lg-leg-val {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+}
+
+#pikachu-twin-hud .lg-canvas-wrap {
+  position: relative;
+  width: 100%;
+  height: 162px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: rgba(14, 23, 38, .86);
+  border: 1px solid rgba(255, 255, 255, .20);
+  transition: height 180ms ease;
+}
+#pikachu-twin-hud .lg-chart-dock[data-tall="true"] .lg-canvas-wrap {
+  height: 278px;
+}
+#pikachu-twin-hud .lg-canvas-wrap canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+#pikachu-twin-hud .lg-tooltip {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  max-width: 260px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: rgba(12, 19, 34, .88);
+  border: 1px solid rgba(255, 255, 255, .18);
+  color: #eef4ff;
+  font-size: 10.5px;
+  line-height: 1.45;
+  pointer-events: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+#pikachu-twin-hud .lg-chart-reopen {
+  position: absolute;
+  left: 16px;
+  bottom: 14px;
+  pointer-events: auto;
+  padding: 8px 14px;
+  border-radius: 99px;
+  border: 1px solid var(--lg-border);
+  background: linear-gradient(145deg, rgba(252, 254, 255, .86), rgba(235, 244, 255, .74));
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: 0 12px 32px rgba(18, 34, 62, .16), inset 0 1px 0 rgba(255, 255, 255, .92);
+  color: var(--lg-text);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Dark mode overrides for bottom chart dock */
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-chart-dock,
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-chart-reopen {
+  background: linear-gradient(145deg, rgba(34, 42, 58, .82) 0%, rgba(20, 26, 38, .74) 100%) !important;
+  border-color: rgba(255, 255, 255, .20) !important;
+}
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-chk,
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-pill-btn,
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-qbtn,
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-mini-select,
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-leg-chip,
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-mchk,
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-motor-drawer {
+  background: rgba(255, 255, 255, .07) !important;
+  border-color: rgba(255, 255, 255, .14) !important;
+  color: #eef3fb !important;
+}
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-mchk code { color: #7ac0ff; }
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-chart-badge {
+  background: rgba(52, 211, 153, .16);
+  color: #5ce1a3;
+}
+
+/* =============================================================================
+ * Left Status Panel: 20-Motor Live Telemetry Monitor Card
+ * ============================================================================= */
+#pikachu-twin-hud .lg-motor-card {
+  padding: 11px 13px 12px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+#pikachu-twin-hud .lg-motor-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#pikachu-twin-hud .lg-motor-hdr-left {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+#pikachu-twin-hud .lg-title-sm {
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+#pikachu-twin-hud .lg-motor-summary {
+  font-size: 10.5px;
+  color: var(--lg-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+#pikachu-twin-hud .lg-motor-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 8px;
+  min-height: 0;
+}
+#pikachu-twin-hud .lg-seg-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3px;
+  padding: 3px;
+  border-radius: 11px;
+  background: rgba(110, 134, 168, .12);
+}
+#pikachu-twin-hud .lg-seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--lg-muted);
+  font-size: 10.5px;
+  font-weight: 550;
+  padding: 4px 2px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+#pikachu-twin-hud .lg-seg-btn[data-active="true"] {
+  background: rgba(255, 255, 255, .86);
+  color: var(--lg-text);
+  font-weight: 650;
+  box-shadow: 0 1px 4px rgba(18, 34, 62, .10);
+}
+#pikachu-twin-hud .lg-motor-table-wrap {
+  overflow-y: auto;
+  max-height: clamp(160px, calc(100dvh - 465px), 460px);
+  scrollbar-width: thin;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .38);
+  border: 1px solid rgba(110, 134, 168, .15);
+}
+#pikachu-twin-hud .lg-motor-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+#pikachu-twin-hud .lg-motor-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: rgba(242, 247, 255, .92);
+  color: var(--lg-muted);
+  font-size: 9.5px;
+  font-weight: 650;
+  text-align: right;
+  padding: 5px 5px;
+  border-bottom: 1px solid var(--lg-inner-line);
+}
+#pikachu-twin-hud .lg-motor-table thead th:nth-child(1),
+#pikachu-twin-hud .lg-motor-table thead th:nth-child(2) { text-align: left; }
+#pikachu-twin-hud .lg-motor-table tbody td {
+  padding: 3.5px 5px;
+  border-bottom: 1px solid rgba(110, 134, 168, .10);
+  text-align: right;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+#pikachu-twin-hud .lg-motor-table tbody td:nth-child(1),
+#pikachu-twin-hud .lg-motor-table tbody td:nth-child(2) { text-align: left; }
+#pikachu-twin-hud .lg-motor-table tbody td:nth-child(2) {
+  font-family: inherit;
+  color: var(--lg-text);
+  font-weight: 500;
+}
+#pikachu-twin-hud .lg-motor-table tbody tr:last-child td { border-bottom: 0; }
+#pikachu-twin-hud .lg-mdot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 5px;
+  vertical-align: middle;
+  background: #94a3b8;
+}
+#pikachu-twin-hud .lg-mdot[data-st="on"] {
+  background: var(--lg-green);
+  box-shadow: 0 0 6px rgba(34, 160, 107, .55);
+}
+#pikachu-twin-hud .lg-mdot[data-st="off"] { background: var(--lg-red); }
+#pikachu-twin-hud .lg-mdot[data-st="err"] {
+  background: var(--lg-amber);
+  box-shadow: 0 0 6px rgba(217, 119, 6, .6);
+}
+#pikachu-twin-hud .lg-mdot[data-st="sim"] { background: var(--lg-accent); }
+#pikachu-twin-hud .lg-merr {
+  color: var(--lg-red);
+  font-weight: 650;
+}
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-motor-table-wrap {
+  background: rgba(255, 255, 255, .04);
+  border-color: rgba(255, 255, 255, .10);
+}
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-motor-table thead th {
+  background: rgba(28, 35, 49, .95);
+}
+[data-mantine-color-scheme="dark"] #pikachu-twin-hud .lg-seg-btn[data-active="true"] {
+  background: rgba(255, 255, 255, .16);
+  color: #ffffff;
+}

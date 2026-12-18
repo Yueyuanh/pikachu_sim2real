@@ -3,8 +3,8 @@
 > **文档定位**：本文件是 `pikachu_sim2real` 仓库的**实时状态单一真源（Living Handover Doc）**，供人类协作者与任意新接手的 AI Agent 在 1 分钟内掌握：整体 Pipeline 跑到哪一步、已做哪些测试与数据、踩过和修过哪些 Bug、以及下一步该做什么。
 > **维护约定**（已在根目录 [`AGENTS.md`](../AGENTS.md) 设为自动规则）：每次运行完测试、修复 Bug、推进阶段或用户主动要求记录时，均须同步更新本文档。
 
-- **最后更新时间**：`2026-12-18 16:36 (+08:00)`
-- **当前所处阶段**：**Stage 01 · 双路 `USB2CANFD_D` V2 固件实机跑通（`1550.6 Hz`）+ Stage 02 · `02-real2sim-pace` 完整安全标定/分级采集/拟合回灌工程与操作手册已落盘（离线 14/14 PASS）**
+- **最后更新时间**：`2026-12-18 19:43 (+08:00)`
+- **当前所处阶段**：**Stage 01 4 通道双适配器联调就绪 + Stage 02 PACE 工程就绪 + 新增 `digital_twin/` 软硬件统一数字孪生中枢（mjlab 后端 + HiPNUC IMU + Apple Liquid Glass Viser UI，离线 4/4 PASS）**
 - **云端仓库**：<https://github.com/Yueyuanh/pikachu_sim2real.git>
 - **上游训练仓**：`/home/finnox/Pikachu/PikachuRobot/pikachu_playground/mjlab_pikachu`（已完成初版 23-DoF 模型训练与同仿真环境 Sim2Sim）
 - **历史部署参考仓**：`/home/finnox/Pikachu/PikachuRobot/pikachu_deploy`（上一代 14-DoF 实机部署代码，含 `DSPowerProtocol.py` 与 `HiPNUC HI13` 驱动参考）
@@ -20,6 +20,7 @@
 | **Stage 03** | [`03-model-bridge/`](../03-model-bridge/README.md) | ⚪ 未开始 | 已定义 `policy.onnx + policy_meta.yaml + scene.xml` 交付契约 | 待从 `mjlab_pikachu` 导出初版 23-DoF ONNX 与 MJCF 快照，并编写 `verify_contract.py` | 契约脚本 0 报错锁定 23-DoF 关节映射与 IO 签名 |
 | **Stage 04** | [`04-sim2sim-onnx/`](../04-sim2sim-onnx/README.md) | ⚪ 未开始 | 已确定部署同源 `policy_core` 架构（与真机 100% 共享） | 依赖 Stage 03 策略包与 Stage 02 辨识延迟/摩擦 | 原生 MuJoCo + ONNX Runtime 独立验收通过（**上真机前强制红线**） |
 | **Stage 05** | [`05-real-deploy/`](../05-real-deploy/README.md) | ⚪ 未开始 | 已完成安全检查表、6 态 FSM 设计与 `deploy_safety.yaml` 配置模板 | 依赖 Stage 01~04 全部通过；首版用 **Python** 跑通 | 吊装首测 → 轻触地站立 → 23-DoF 全身行走 + 黑匣子录包回流 |
+| **横贯底座** | [`digital_twin/`](../digital_twin/README.md) | 🟢 **首版已就绪** | 1. 建成软硬件统一标准契约（`RobotStateSnapshot` / `TwinExperiment` 23-DoF）与实机映射参数表 [`digital_twin/configs/real2twin_mapping.yaml`](../digital_twin/configs/real2twin_mapping.yaml)（已完成整机 20 颗达妙电机方向实测对齐：仅 `left_elbow=+1`，其余 19 颗 `-1`，同步写入 Stage 02 `joint_calibration.yaml`，支持热重载）<br>2. 1:1 复刻 `mjlab/sim2sim` 场景配置（无限延伸深蓝棋盘格地面、`sun` 阴影主光+`headlight`、多色部位 V038 机身、官方 `SkyboxControls`），`ON_GROUND` 默认稳定运动学站立贴地<br>3. 贴地移位机（`z=0`）+ 手臂后方横轴 + 2 条竖直吊绳（避开头部无干涉）+ 后方 2 根硬支撑杆（悬空自动显示、落地自动隐藏）<br>4. 极简无 emoji 的 **Apple Liquid Glass Viser UI**：左侧悬浮状态栏集成遥测 HUD 与 20 电机实时状态表，右侧栏为快捷联调/急停/2 列分行一键设零（会话多重确认），底部多选叠加实时曲线默认折叠（12/12 离线单测通过） | 待实机零点偏置标定（`verified_zero`）与 HI13 IMU 实测接入 | 实机合闸零力矩下 Viser 1:1 同向+同零点实时镜像 20 电机 + IMU 姿态，作为后续所有实验上机前预演标准平台 |
 
 ---
 
@@ -46,6 +47,7 @@
 
 | 日期 | 测试项 / 脚本 | 测试对象与环境 | 状态 | 实测结果摘要 | 备注 |
 | :--- | :--- | :--- | :---: | :--- | :--- |
+| 2026-12-18 | `digital_twin/tests/test_digital_twin.py` (4项) + `02-real2sim-pace/tests/test_pace_pipeline.py` (8项) | 实机 20 电机方向实测对齐（`real2twin_mapping.yaml` + `joint_calibration.yaml`）+ 1:1 `mjlab/sim2sim` 场景 + 2 竖直吊绳/贴地移位机 + 左侧 20 电机实时表 + 地面稳定站立 + IMU 断连保护 | ✅ **12/12 PASS** | 校验 `real2twin_mapping.yaml` 20 颗达妙电机方向（仅 `left_elbow=+1`，其余 19 颗 `-1`，`reload_calibration()=20`）；校验 Stage 02 PACE 8/8 零回归；校验 `ON_GROUND` 脚底贴地 `<1 mm` 不滑倒、IMU 缺口串口不报错、设零重启重锁全通过 | 全程离线无实体电机使能 |
 | 2026-12-18 | `test_00_scan_robot.py --readonly` + `test_offline_dmcan_fd.py` (6项) + `test_pace_pipeline.py` (8项) | 实机双台 `USB2CANFD_D` (`B0CA..` lower ch0/1 + `9873..` upper ch0/1，均 V2 固件) 只读 4 路开启校验 + 全离线 14 项单测 | ✅ **适配器 4 路全开 / 14/14 离线 PASS** | 两台双路适配器 4 个通道全部成功打开；检出系统 `/etc/udev/rules.d/99-pikachu-usb.rules` 序列号与现接线对调；当时整机尚未上电（0/20 回包），待用户合闸上电后实跑 `test_00_scan_robot.py` | 全程纯只读不使能；已同步更新 `robot_topology.yaml` 逐关节 `channel: 0/1` 与 `99-pikachu-usb.rules` |
 | 2026-12-18 | `02-real2sim-pace/tests/test_pace_pipeline.py` (8项) + `01-motors/test/test_offline_dmcan_fd.py` (6项) + `run_excitation.py --stage L0_offline --group legs_10 --mock-sim` | 纯离线 `MockOfflineRig` (10 关节含反向+限位偏置+编码器零偏) + `mjlab.sysid.cli.validate_trajectory_data` 跨仓校验 | ✅ **14/14 PASS** | 双限位自动标定精确找回反装方向与零偏（URDF 0° 复核误差 `<=0.03°`）；标定门禁/L2单关节约束/8重护栏/`BUG-017` ID 叠加全覆盖；L4/L0 模拟采集 200 Hz 重采样产物 `chirp_data.pt` 通过上游 `mjlab.sysid` 严格校验，验收与 YAML/JSON 导出闭环全通 | 无实体电机使能；同时验证更新 `robot_topology.yaml` 对 Stage 01 零回归 |
 | 2026-12-18 | `test_04_rate_benchmark.py --motor all --channel 0 --cycles 500` | 实机 `USB2CANFD_D` (V2 固件, `ch0`, 经典 CAN 1 Mbps) + 3 颗异构电机 (`0x11/0x12/0x33`) | ✅ **PASS** | 发帧 **1550.6 Hz**，`mean=0.61 ms`、`P95=0.67 ms`、`P99=0.71 ms`、`max=0.75 ms`；收帧 `443/442/442` (~88.5%，即 `1372 Hz` 跑满经典 CAN 1 Mbps 物理线速上限)；MOS 27–30 °C | 抖动较老串口 (`max 3.93 ms`) 降 5 倍+；`--wait-ms 0.9~1.0` 可 100% 收帧，详记入 `bench_log.md` |
@@ -99,6 +101,9 @@
 | **BUG-020** | 2026-12-17 | `sysid_free/Damiao_SysID_kit/bench.yaml` | 实机 `0x11 DM4310P` 使能成功且 481.4 Hz / 100% 收帧，但电机几乎不转（`q=0.000 rad`, `tau=±0.027 N·m`） | 旧 `bench.yaml` 给 DM4310P/DM4310 设了 `S: kp=1.0, amp=0.02 rad`（最大力矩 `0.02 N·m`），远低于 10:1 行星减速静摩擦（~0.15–0.25 N·m），且力矩限幅仅 `0.15/0.60 N·m` | 调整 `bench.yaml` 激励增益、幅值与限幅（DM4310/P：`S` `kp=6, amp=0.20 rad`，`B/P1/V` `kp=8~15, amp=0.35~0.40 rad`；DM3507：`S` `kp=2.5, amp=0.20 rad`，`B/P1/V` `kp=3~5.5, amp=0.30~0.35 rad`），重建 `manifest.csv`，前端新增 `摆幅/Kp/Kd` 实时调节与未转动告警 | 🟡 已修复，待实机复测 |
 | **BUG-021** | 2026-12-18 | `USB2CANFD_D` 固件 / `01-motors/dmcan_fd/` | 装好 udev 后 `dmcan_device_open` 成功，但 `enable_channel(ch0)` 报 `tx credit sync failed`、`initial tx credit is 0`、`DMCAN_ERR_IO(5)` | `transport_check` 实测新到货 `USB2CANFD_D` 出厂刷的是老版 **V1 固件（`app v1.0.0.3`）**，而 `libdmcan v2.1.0` 仅兼容 **V2.0.0+** 固件 | 用户已将模块刷至 V2 固件，实测 3 电机 `1550.6 Hz / max 0.75 ms` 全通；`dmcan_bus.py` 保留 V1 早期检测提示防错用 | ✅ 已关闭 |
 | **BUG-022** | 2026-12-18 | `configs/robot_topology.yaml` | 旧版 `soft_limit_rad` 与 V038 XML/STL 实际安全范围不符（如 `right_knee` 镜像符号反、`hip_roll` `±0.8 rad` 远超 `±0.26 rad`、`arm_roll` 未防撞头），且 3 颗舵机仍为占位名 `servo_joint_1..3` | 建仓初期沿用粗略对称占位值，尚未与 V038 重新对齐后的 MJCF 和 STL 净空扫描结果同步 | 全面对齐 `pikachu_v038_train.xml` 与 `mjlab/sysid/safety.py`：补全 23 关节 `mjcf_name`、真实舵机名 `head_yaw/tail_pitch/tail_yaw`、`BIPED_JOINT_POS` 默认角与 STL 安全软限位，同步通过 Stage 01+02 全部 14 项离线测试 | ✅ 已关闭 |
+| **BUG-023** | 2026-12-18 | `digital_twin/core/mjlab_backend.py` | Digital Twin 首版 3D 场景无灯光、画面发暗无立体阴影 | `MjlabViserScene` 内部调用 `configure_scene_appearance()` 会关闭 Viser 默认灯光与 HDRI，改由 `mj_model` 读取 `<light>` 与 `<headlight>`，而 `pikachu_v038_train.xml` 本身不含 `<light>` 与 `<visual><headlight>` | 对齐 `mjlab/sim2sim` `scene.xml` 与 `TerrainEntityCfg`（无限蓝色棋盘格 + `sun` 阴影主光 + `headlight` + `SkyboxControls`），离线测试通过 | ✅ 已关闭 |
+| **BUG-024** | 2026-12-18 | `digital_twin/ui/{viser_app,hanging_rig}.py` | 移位机离地悬空 `0.65 m`、吊绳与后支撑杆悬在机器人上方未衔接 | ① `ViserMujocoScene` 默认 `camera_tracking_enabled=True` 自动对地面与机器人叠加 `scene_offset = -base_link.xpos = (0,0,-0.65)`，导致移位机留在 `z=0` 浮在 `-0.65` 地面之上、机器人沉在下方；② `viser` `GlbHandle.scale` 动态设三元组不生效 | ① 设置 `self.scene.camera_tracking_enabled = False` 并令 `HangingRigVisual` 同步跟随 `scene_offset`，确保移位机四轮贴地 `z=0`、机器人悬空 `z=0.65` 且吊绳/双后撑杆精准衔接；② 吊绳与支撑杆改按真实长度生成 GLB；③ 恢复机器人多色部位配色；4/4 单测通过 | ✅ 已关闭 |
+| **BUG-025** | 2026-12-18 | `digital_twin/core/imu_driver.py` | 未接 HiPNUC IMU 时点击同步，后台线程 `hipnuc-imu-rx` 报 `TypeError: Decoder.feed() got an unexpected keyword argument 'received_time_ns'` | ① `_resolve_port()` 在 `/dev/usb_imu` 不存在时盲目回退打开了本机其他设备的 `/dev/ttyUSB0` 或 `/dev/ttyACM0`；② `_run_loop()` 调用官方 `Decoder.feed(chunk, received_time_ns=...)` 多传了非法关键字参数，且缺少线程级异常兜底与无数据超时保护 | ① `_resolve_port()` 不再擅自抢占其他串口（仅显式 `auto` 才探测），端口不存在直接优雅返回 `False`；② 修正为 `decoder.feed(chunk)` 并加完整 `try/except` 异常兜底、2s 无有效帧判定与 1.5s 断流看门狗；新增缺口串口+乱码+HI91 真帧单测，4/4 PASS | ✅ 已关闭 |
 | **BUG-014** | 2026-12-17 | 辨识台启动 | 重复启动报 Errno 98 | 8765 已有工作台监听 | 捕获端口占用，检查本机 /health 并提示地址和当前权限，其他程序占用则提示换端口。实测重复只读启动正常退出 | ✅ 已关闭 |
 | **BUG-015** | 2026-12-17 | 空载辨识报告 | 延迟与扫频只能看静态图片，模型误差缺失 | 原模板未嵌入对应数据 | 内嵌延迟、扫频和残差，统一联动图，保留 PNG 导出。在模拟 B/P1/V 与 B/L 上验证 | ✅ 已关闭 |
 
@@ -140,6 +145,40 @@
 ## 七、迭代变更日志（按时间倒序追加）
 
 ### `2026-12-18`
+- **完成实机 20 颗达妙电机到数字孪生的方向对齐并新增 `digital_twin/configs/real2twin_mapping.yaml` 参数表**：
+  - 按实机 `SYNC_MIRROR` 逐关节手掰结果，在 [`digital_twin/configs/real2twin_mapping.yaml`](../digital_twin/configs/real2twin_mapping.yaml) 固化全部 23-DoF 映射参数表（含索引、MJCF 名、总线/通道/CAN ID、执行器型号、URDF 轴、软硬限位、`direction`、`motor_zero_rad` 与 `sim_zero_offset_deg`）：**仅 `left_elbow` (`0x34/0xC4`) 为 `direction: +1`，其余 19 颗达妙电机均为 `direction: -1`**（3 颗舵机待接入实测）。
+  - 在 [`twin_config.yaml`](../digital_twin/configs/twin_config.yaml)、[`hardware_bridge.py`](../digital_twin/core/hardware_bridge.py) 与 [`viser_app.py`](../digital_twin/ui/viser_app.py) 接入 `real2twin_mapping.yaml` 并支持界面「热重载标定」免重启生效；同步将 20 颗电机方向写入 [`02-real2sim-pace/configs/joint_calibration.yaml`](../02-real2sim-pace/configs/joint_calibration.yaml) 保持双仓一致。
+  - `digital_twin` 4/4 + `02-real2sim-pace` 8/8 共 **12/12 单元测试全部通过**。
+- **修复未接 IMU 时 `hipnuc-imu-rx` 线程报错并补全串口断连保护（`BUG-025`）**：
+  - 在 [`digital_twin/core/imu_driver.py`](../digital_twin/core/imu_driver.py) 修正官方 `Decoder.feed(chunk)` 调用签名（移除多余 `received_time_ns` 参数）；取消 `_resolve_port()` 在 `/dev/usb_imu` 缺失时擅自打开无关 `/dev/ttyUSB0` / `/dev/ttyACM0` 的行为；为整个 `_run_loop()` 加上完整 `try/except` 异常隔离、乱码忽略、2 s 无有效帧检测及 1.5 s 断流超时保护。
+  - 在 [`viser_app.py`](../digital_twin/ui/viser_app.py) 与 [`liquid_glass.css`](../digital_twin/ui/liquid_glass.css) 将「电机一键设零」的 4 组 20 颗电机按钮重排为每行 2 键的多行竖向布局（单颗尾项独立成键），彻底解决单行 5~6 键被裁切的问题；4/4 单测通过。
+  - 在 [`digital_twin/core/mjlab_backend.py`](../digital_twin/core/mjlab_backend.py) 将 `ON_GROUND` 默认切为纯运动学稳定地面站立（`enable_ground_physics=False`）：自动将最低脚底精确贴合 `z=0.000`、锁定直立姿态不打滑不倾倒（后续 Stage 04 接入平衡策略后再开启物理仿真）；4/4 单测通过。
+  - 在 [`digital_twin/tests/test_digital_twin.py`](../digital_twin/tests/test_digital_twin.py) 新增缺失串口与乱码+HI91 混合帧回归校验，4/4 PASS；同时修正 [`viser_app.py`](../digital_twin/ui/viser_app.py) 启动日志改用 `self.server.get_port()` 打印实际顺延端口，避免与默认 `8080` 显示不一致。
+- **校准 2 条竖直吊绳至手臂后方横轴、将 20 电机实时监看迁移至左侧状态栏并全面清理 UI emoji**：
+  - 在 [`hanging_rig.py`](../digital_twin/ui/hanging_rig.py) 将 4 条斜绳改为手臂后方横轴（`local x=-0.005, z=+0.166`）两侧垂直上拉的 **2 条竖直吊绳**（`|y|=0.178 m` → 吊钩 `|y|=0.180 m`，偏角 `0.3°`，距头部最宽处 `±0.161 m` 留出 `17 mm+` 净空、零干涉）。
+  - 将 20 电机实时状态表从右侧栏迁移至左侧 Apple Liquid Glass 悬浮状态栏（[`liquid_glass.{html,css,js}`](../digital_twin/ui/liquid_glass.js)），采用纯 CSS 状态指示灯、5 档分通道切换与可折叠表格，18 Hz 原地更新无闪烁。
+  - 彻底清理 `digital_twin/` 全部 UI 与状态文案中的 emoji（自动化巡检 `Emoji hits: 0`）；4/4 单测 + `node --check` 全部通过。
+- **修复移位机离地/脱节问题（`BUG-024`）并恢复机器人多色部位配色**：
+  - 根治 `ViserMujocoScene` 默认 `camera_tracking_enabled=True` 将地面与机器人整体下移 `-0.65 m` 导致移位机浮空、吊绳/双后杆悬在机器人上方的根因：在 [`viser_app.py`](../digital_twin/ui/viser_app.py) 关闭 `camera_tracking_enabled` 并把 `scene._scene_offset` 同步给 [`hanging_rig.py`](../digital_twin/ui/hanging_rig.py)；同时吊绳与双后杆改按实际几何长度生成（避免 `GlbHandle.scale` 非均匀缩放失效），现移位机四轮严丝合缝贴地 `z=0`、机器人悬空 `z=0.65` 与吊绳/双后支撑杆精准衔接。
+  - 在 [`mjlab_backend.py`](../digital_twin/core/mjlab_backend.py) 恢复多色部位配色（皮卡丘黄躯干/头 + 橙尾 + 左蓝/右青四肢），保留 `mjlab/sim2sim` 无限蓝色棋盘格、主光阴影与 `SkyboxControls`；4/4 单测全绿通过。
+- **对齐 `mjlab/sim2sim` 原生场景质感，集成悬空移位机/吊绳/后方双硬支撑杆，并将底部实时曲线改为默认折叠**：
+  - 严格对齐 `mjlab_pikachu/src/mjlab/{scene/scene.xml,terrains/terrain_entity.py,viewer/viser/skybox.py}`：在 [`mjlab_backend.py`](../digital_twin/core/mjlab_backend.py) 改回无限延伸蓝色棋盘格平面（`size="0 0 0.05"`、`texrepeat="4 4"`、`markrgb="0.8 0.8 0.8"`）、`sun` 平行主光实时阴影与原版 V038 哑光 CAD 材质，并在 [`viser_app.py`](../digital_twin/ui/viser_app.py) 直接接入 `mjlab` 官方 `SkyboxControls`（兼容本地 `skybox/field-skyboxes` 摄影天空与地面投影）。
+  - 从 `/home/finnox/Pikachu/disneyRobotURDF/URDF/disney_robot_BDX` 复制移位机 5 个 STL 网格（总计 `1.2 MB`）及 `liftingMachine.xml` 至 [`digital_twin/assets/lifting_machine/`](../digital_twin/assets/lifting_machine/)；新增 [`digital_twin/ui/hanging_rig.py`](../digital_twin/ui/hanging_rig.py) 精确装配移位机、4 条顶部吊绳及 `base_link` 后背至移位机横梁的 **2 根硬质支撑杆**（纯视觉无碰撞，悬空模式自动显示并随 `base_link` 动态更新，`ON_GROUND` 自动隐藏）。
+  - 将底部多参数实时曲线示波器改为默认折叠状态（[`liquid_glass.html`](../digital_twin/ui/liquid_glass.html)、[`liquid_glass.js`](../digital_twin/ui/liquid_glass.js)、[`viser_app.py`](../digital_twin/ui/viser_app.py)），左下角保留一键展开胶囊按钮；4/4 单元测试 + JS 语法校验全绿通过。
+- **修复 `digital_twin/` 场景灯光（`BUG-023`），新增右侧栏 20 电机实时监看、底部多选叠加实时曲线与会话级多重确认一键设零（`0xFE`）**：
+  - 修复灯光缺失（`BUG-023`）：在 [`mjlab_backend.py`](../digital_twin/core/mjlab_backend.py) 为 V038 注入 3 点影棚平行光（主光带地面阴影 + 补光 + 轮廓光）与 `<visual><headlight active="1"/>`，配合 [`viser_app.py`](../digital_twin/ui/viser_app.py) 深蓝渐变天幕，让 `MjlabViserScene` 完整渲染 3D 光影与阴影。
+  - 在 [`hardware_bridge.py`](../digital_twin/core/hardware_bridge.py) 增加线程锁 `_bus_lock` 与 `set_motor_zero()`（严格先发 `2×0xFD` 失能 → `0xFE` 写入电机内部零点 → `0xCC` 复核回读），并完善 `MockHardwareMirror` 离线镜像验证。
+  - 在 [`liquid_glass.{html,css,js}`](../digital_twin/ui/liquid_glass.js) 构建底部 **Apple Liquid Glass 实时多参数叠加曲线示波器**（High-DPI Canvas 18 Hz 刷新），支持多选勾选叠加 `q / dq / τ / T_mos / IMU` 与任意多颗电机、原始值/归一化 `0~100%` 切换、5~30 s 视窗、十字准星悬浮读数、暂停/清空/加高/收起，并与右侧栏曲线面板双向联动。
+  - 在 [`viser_app.py`](../digital_twin/ui/viser_app.py) 升级右侧栏为 4 Hz 持续刷新的 **「📡 20 电机实时状态监看 (4通道)」**（支持按 4 通道筛选），并新增 **「🎯 电机一键设零 (0xFE · 会话多重确认)」**（纯内存会话态：默认锁定 → 须完成 ①勾选安全确认 → ②第 1 次确认 → ③最终解锁；解锁一次后本会话 20 颗电机均一键直设无需复审，重启自动重锁）。
+  - 扩展 [`test_digital_twin.py`](../digital_twin/tests/test_digital_twin.py) 覆盖全部 4 项新功能与重启重锁校验，**4/4 PASS** 且 `node --check liquid_glass.js` 零错误。
+- **升级 `digital_twin/` 快捷联调面板、硬件急停与 `mjlab` 蓝色棋盘格地面**：
+  - 在 [`digital_twin/core/hardware_bridge.py`](../digital_twin/core/hardware_bridge.py) 新增 `scan_all_motors()`（3 轮 4 通道只读巡检，输出 20 颗电机逐颗在线状态/角度/温度及分通道统计）与 `emergency_stop_all(repeats=3)`（对双路 `USB2CANFD_D` 全部 20 颗电机连发 `3×0xFD` 硬件失能指令）。
+  - 在 [`digital_twin/core/mjlab_backend.py`](../digital_twin/core/mjlab_backend.py) 将地面材质更换为与 `mjlab` 一致的经典蓝色棋盘格（`rgb1=0.2 0.3 0.4`, `rgb2=0.1 0.2 0.3`），并新增 `estop_active / trigger_estop / clear_estop` 安全联动状态。
+  - 在 [`digital_twin/ui/viser_app.py`](../digital_twin/ui/viser_app.py) & [`liquid_glass.css`](../digital_twin/ui/liquid_glass.css) 顶栏置顶 `⚡ 快捷联调与紧急急停` 面板，集成苹果高亮红色急停按钮 `🛑 紧急急停 (连发 3×0xFD 失能)` 与 `🔍 电机在线检测 / ▶ 一键同步状态 / ⏹ 同步断连` 一键联调按钮组，并附带 `20 电机在线巡检明细 (4通道)` 逐颗诊断表；离线测试 4/4 全绿通过。
+- **新增 `digital_twin/` 软硬件统一数字孪生中枢（mjlab 后端 + HiPNUC IMU + Apple Liquid Glass Viser UI）**：
+  - 先按 Conventional Commits 干净提交前两轮改动（`edf51bc` Stage 02 PACE 工程、`3529c07` Stage 01 20 电机扫描与 udev 修正），并将 43 MB 第三方 `sensors/hipnuc-imu/products/` 加入 `.gitignore`。
+  - 新增 [`digital_twin/`](../digital_twin/README.md) 统一标准数字孪生：`core/state_bus.py` 定义 23-DoF 标准契约；`core/imu_driver.py` 复用 `sensors/hipnuc-imu` 官方 `Decoder` + Linux 原生 `termios`（零 `pyserial` 依赖）实现 HiPNUC IMU 接入、安装旋转偏置与一键 Yaw 归零；`core/hardware_bridge.py` 实现 4 通道双 `USB2CANFD_D` 无力矩只读镜像与标定热重载；`core/mjlab_backend.py` & `core/experiment_hooks.py` 支持 `SYNC_MIRROR / IN_AIR / ON_GROUND / REPLAY` 四大模式热切换与统一 `TwinExperiment` 实验插件（内置安全 Chirp、单关节正弦与录包回放）；`ui/liquid_glass.{css,html,js}` & `ui/viser_app.py` 复刻并升级 `mjlab_pikachu` 的苹果液态玻璃 Viser 界面与悬浮遥测 HUD。
+  - `digital_twin/tests/test_digital_twin.py` 4/4 全绿通过，`launch.py` 支持系统 `python3` 自动切换至 `mjlab_pikachu/.venv`。
 - **新增整机 20 电机 4 通道失能/在线扫描脚本并校准双适配器序列号与 udev 映射**：
   - 按整机实际接线同步更新 [`configs/robot_topology.yaml`](../configs/robot_topology.yaml)（逐关节写入 `channel: 0/1`）、[`05-real-deploy/launch/99-pikachu-usb.rules`](../05-real-deploy/launch/99-pikachu-usb.rules)、[`01-motors/test/_common.py`](../01-motors/test/_common.py)、[`02-real2sim-pace/common/{config,hardware_io}.py`](../02-real2sim-pace/common/hardware_io.py) 与操作手册：`can_lower = B0CA927B448C54187977A7A4D8AA1E98`（`ch0` 左腿 / `ch1` 右腿），`can_upper = 987313FA003F94271B301410CE4E9CE7`（`ch0` 左臂 / `ch1` 右臂+头）。
   - 新增 [`01-motors/test/test_00_scan_robot.py`](../01-motors/test/test_00_scan_robot.py) 并在 [`01-motors/test/README.md`](../01-motors/test/README.md) 补充 Step 0 整机在线检测说明：全程绝不使能，支持 `0xFD` 失能+`0xCC` 探测、`--readonly` 纯只读、`--check-regs` 量程核对、`--watch` 手掰查线、自动 udev 序列号校验及未登记 CAN ID 异常帧捕获。
