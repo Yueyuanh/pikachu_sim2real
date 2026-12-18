@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 import sys
+import threading
 import time
 import xml.etree.ElementTree as ET
 from typing import Any
@@ -37,6 +38,7 @@ from .experiment_hooks import (  # noqa: E402
 )
 from .hardware_bridge import BaseHardwareMirror  # noqa: E402
 from .imu_driver import BaseImuSource  # noqa: E402
+from .pd_tuner import PDTuningManager, pose_command_bounds_rad  # noqa: E402
 from .state_bus import (  # noqa: E402
     CANONICAL_MJCF_JOINTS,
     MJCF_TO_IDX,
@@ -76,12 +78,13 @@ def build_v038_twin_mj_model(
     if compiler is not None:
         compiler.set("meshdir", str((V038_ASSET_DIR / "meshes").resolve()))
 
-    # Add simulation option
+    # Add simulation option (2 ms implicitfast timestep for rock-solid PD dynamics with zero jitter)
     option = root.find("option")
     if option is None:
         option = ET.SubElement(root, "option")
-    option.set("timestep", str(float(twin_cfg.get("server", {}).get("physics_dt", 0.005))))
+    option.set("timestep", str(min(0.002, float(twin_cfg.get("server", {}).get("physics_dt", 0.002)))))
     option.set("gravity", "0 0 -9.81")
+    option.set("integrator", "implicitfast")
 
     # Match mjlab/sim2sim scene.xml visual & lighting defaults verbatim
     visual = root.find("visual")
@@ -215,6 +218,43 @@ def build_v038_twin_mj_model(
             ctrlrange=f"{-lim:g} {lim:g}",
         )
 
+    # Always inject physical motor rotor reflected inertia (armature) & nominal damping
+    # so lightweight distal links never suffer numerical jitter during PD simulation.
+    nominal_armature = {
+        "DM4310P": (0.002206, 0.04, 0.04),
+        "DM4310": (0.002206, 0.04, 0.04),
+        "DM3507": (0.000328, 0.015, 0.015),
+        "DSPOWER_SERVO": (0.000400, 0.03, 0.02),
+    }
+    for j_el in root.iter("joint"):
+        jname_mjcf = j_el.attrib.get("name", "")
+        if jname_mjcf in pace_cfg.by_mjcf:
+            act = pace_cfg.by_mjcf[jname_mjcf].actuator
+            arm, dmp, frl = nominal_armature.get(act, (0.0022, 0.04, 0.03))
+            j_el.set("armature", f"{arm:.6f}")
+            j_el.set("damping", f"{dmp:.6f}")
+            j_el.set("frictionloss", f"{frl:.6f}")
+
+    # Add toggleable MuJoCo weld fixing base_link to the hoist at mount_height in SIM_PD_TUNE.
+    # Without a physical weld, a freejoint base falls at -9.81 m/s^2 during mj_step(), creating
+    # zero-G weightlessness! With this weld active, base_link is physically supported by the hoist
+    # and every limb experiences true 1g (9.81 m/s^2) gravity & gravitational steady-state droop.
+    mount_z = float(twin_cfg.get("in_air_mount_height_m", 0.65))
+    eq_el = root.find("equality")
+    if eq_el is None:
+        eq_el = ET.SubElement(root, "equality")
+    ET.SubElement(
+        eq_el,
+        "weld",
+        name="hoist_base_weld",
+        body1="world",
+        body2="base_link",
+        relpose=f"0 0 {mount_z:.4f} 1 0 0 0",
+        active="false",
+        solref="0.002 1.0",
+        solimp="0.99 0.999 0.001",
+    )
+
     model = mujoco.MjSpec.from_string(ET.tostring(root, encoding="unicode")).compile()
 
     # Optionally inject identified PACE armature/damping/friction if available
@@ -262,9 +302,15 @@ class MjlabDigitalTwinBackend:
             twin_cfg, self.pace_cfg
         )
         self.mj_data = mujoco.MjData(self.mj_model)
+        # Reentrant lock serializing ALL MuJoCo C calls (mj_step/mj_forward/mj_resetData)
+        # across the 60 Hz main loop thread and Viser's WebSocket GUI callback threads.
+        self._mj_lock = threading.RLock()
 
         self.dt = float(self.mj_model.opt.timestep)
         self.mount_height = float(twin_cfg.get("in_air_mount_height_m", 0.65))
+        self._hoist_weld_id = mujoco.mj_name2id(
+            self.mj_model, mujoco.mjtObj.mjOBJ_EQUALITY, "hoist_base_weld"
+        )
 
         # Index mappings between canonical 23-DoF vector and MuJoCo qpos/qvel/ctrl
         self._qpos_adrs = np.array(
@@ -307,6 +353,7 @@ class MjlabDigitalTwinBackend:
         default_mode_str = str(twin_cfg.get("default_mode", "in_air"))
         self.mode: TwinMode = TwinMode(default_mode_str)
         self.paused: bool = False
+        self.sync_paused: bool = False
         self.estop_active: bool = False
         self.estop_reason: str = ""
         self._last_snapshot: RobotStateSnapshot | None = None
@@ -336,6 +383,36 @@ class MjlabDigitalTwinBackend:
         self._replay_accum_s: float = 0.0
         self._pending_push = np.zeros(3, dtype=np.float64)
 
+        # Per-joint PD controller tuner (SIM_PD_TUNE -> REAL_PD_TUNE)
+        self.pd_tuner = PDTuningManager(
+            self.pace_cfg,
+            safety_margin_deg=float(twin_cfg.get("safety", {}).get("soft_limit_margin_deg", 3.0)),
+        )
+        self._check_mj_data = mujoco.MjData(self.mj_model)
+        self.last_interference_ok: bool = True
+        self.last_interference_msg: str = "无干涉"
+        self.last_interference_mm: float = 50.0
+        # Mouse-drag direct body-point external force (mjswan / MuJoCo style)
+        self._drag_body_id: int = -1
+        self._drag_local_pt = np.zeros(3, dtype=np.float64)
+        self._drag_target_w: np.ndarray | None = None
+        self._drag_stiffness: float = 110.0
+        self._drag_max_force_n: float = 28.0
+        self._last_drag_force_w = np.zeros(3, dtype=np.float64)
+        self._pulse_joint_idx: int = -1
+        self._pulse_tau_nm: float = 0.0
+        self._pulse_until_s: float = 0.0
+        # Map each joint mjcf_name to its child body id & list of draggable limb bodies
+        self._joint_child_body_id: dict[str, int] = {}
+        self._draggable_body_ids: list[int] = []
+        for mjcf_name in CANONICAL_MJCF_JOINTS:
+            jid = mujoco.mj_name2id(self.mj_model, mujoco.mjtObj.mjOBJ_JOINT, mjcf_name)
+            if jid >= 0:
+                bid = int(self.mj_model.jnt_bodyid[jid])
+                self._joint_child_body_id[mjcf_name] = bid
+                if bid not in self._draggable_body_ids:
+                    self._draggable_body_ids.append(bid)
+
         self.reset_pose("hanging_neutral" if self.mode != TwinMode.ON_GROUND else "biped_stand")
 
     def _build_presets(self) -> dict[str, tuple[np.ndarray, np.ndarray, float]]:
@@ -362,19 +439,38 @@ class MjlabDigitalTwinBackend:
         }
 
     def set_mode(self, new_mode: TwinMode) -> None:
-        self.mode = new_mode
-        if new_mode == TwinMode.ON_GROUND:
-            self.active_experiment.on_stop()
-            self.active_experiment = HoldPoseExperiment(self.presets["biped_stand"][0])
-            self.reset_pose("biped_stand")
-        elif new_mode == TwinMode.IN_AIR:
-            self.reset_pose("hanging_neutral")
-        elif new_mode == TwinMode.SYNC_MIRROR:
-            self._place_floating_base(np.array([0.0, 0.0, self.mount_height]), np.array([1.0, 0.0, 0.0, 0.0]))
-            mujoco.mj_forward(self.mj_model, self.mj_data)
-        elif new_mode == TwinMode.REPLAY:
-            self.replay_frame = 0
-            self._replay_accum_s = 0.0
+        # Leaving REAL_PD_TUNE MUST always disarm any active hardware MIT PD output!
+        if self.mode == TwinMode.REAL_PD_TUNE and new_mode != TwinMode.REAL_PD_TUNE:
+            if self.hw_mirror is not None and self.hw_mirror.pd_active:
+                self.hw_mirror.disarm_pd_control(reason="切换运行模式自动失能")
+        with self._mj_lock:
+            self.pd_tuner.cancel_pose()
+            self.mode = new_mode
+            self.clear_drag_force()
+            if new_mode == TwinMode.ON_GROUND:
+                self.active_experiment.on_stop()
+                self.active_experiment = HoldPoseExperiment(self.presets["biped_stand"][0])
+                self.reset_pose("biped_stand")
+            elif new_mode == TwinMode.IN_AIR:
+                self.reset_pose("hanging_neutral")
+            elif new_mode == TwinMode.SYNC_MIRROR:
+                self._place_floating_base(np.array([0.0, 0.0, self.mount_height]), np.array([1.0, 0.0, 0.0, 0.0]))
+                mujoco.mj_forward(self.mj_model, self.mj_data)
+            elif new_mode == TwinMode.REPLAY:
+                self.replay_frame = 0
+                self._replay_accum_s = 0.0
+            elif new_mode == TwinMode.SIM_PD_TUNE:
+                self._place_floating_base(np.array([0.0, 0.0, self.mount_height]), np.array([1.0, 0.0, 0.0, 0.0]))
+                plan = self.pd_tuner.build_control_plan(float(self.mj_data.time), is_real=False)
+                q_init = self.pd_tuner.build_full_23dof_targets(plan)
+                self.mj_data.qpos[self._qpos_adrs] = q_init
+                self.mj_data.qvel[:] = 0.0
+                self.pd_tuner.waveform_t0 = float(self.mj_data.time)
+                mujoco.mj_forward(self.mj_model, self.mj_data)
+            elif new_mode == TwinMode.REAL_PD_TUNE:
+                self._place_floating_base(np.array([0.0, 0.0, self.mount_height]), np.array([1.0, 0.0, 0.0, 0.0]))
+                self.pd_tuner.waveform_t0 = time.monotonic()
+                mujoco.mj_forward(self.mj_model, self.mj_data)
 
     def _snap_feet_to_ground(self, base_quat: np.ndarray | None = None) -> None:
         """Keep robot planted upright on z=0 floor with zero slip/fall (kinematic ON_GROUND)."""
@@ -398,25 +494,37 @@ class MjlabDigitalTwinBackend:
     def reset_pose(self, preset_name: str = "hanging_neutral") -> None:
         if preset_name not in self.presets:
             raise KeyError(f"未知预设姿态: {preset_name}")
-        q_j, quat, z_ground = self.presets[preset_name]
-        self._ground_base_quat = quat_normalize(quat)
-        z = self.mount_height if self.mode in (TwinMode.IN_AIR, TwinMode.SYNC_MIRROR, TwinMode.REPLAY) else z_ground
-        mujoco.mj_resetData(self.mj_model, self.mj_data)
-        self._place_floating_base(np.array([0.0, 0.0, z], dtype=np.float64), quat)
-        self.mj_data.qpos[self._qpos_adrs] = q_j
-        self.mj_data.qvel[:] = 0.0
-        self.manual_target_q = q_j.copy()
-        if isinstance(self.active_experiment, HoldPoseExperiment):
-            self.active_experiment.set_target(q_j)
-        if self.mode == TwinMode.ON_GROUND and not self.enable_ground_physics:
-            self._snap_feet_to_ground(quat)
-        else:
-            mujoco.mj_forward(self.mj_model, self.mj_data)
+        with self._mj_lock:
+            q_j, quat, z_ground = self.presets[preset_name]
+            self._ground_base_quat = quat_normalize(quat)
+            z = (
+                self.mount_height
+                if self.mode in (
+                    TwinMode.IN_AIR,
+                    TwinMode.SYNC_MIRROR,
+                    TwinMode.REPLAY,
+                    TwinMode.SIM_PD_TUNE,
+                    TwinMode.REAL_PD_TUNE,
+                )
+                else z_ground
+            )
+            mujoco.mj_resetData(self.mj_model, self.mj_data)
+            self._place_floating_base(np.array([0.0, 0.0, z], dtype=np.float64), quat)
+            self.mj_data.qpos[self._qpos_adrs] = q_j
+            self.mj_data.qvel[:] = 0.0
+            self.manual_target_q = q_j.copy()
+            if isinstance(self.active_experiment, HoldPoseExperiment):
+                self.active_experiment.set_target(q_j)
+            if self.mode == TwinMode.ON_GROUND and not self.enable_ground_physics:
+                self._snap_feet_to_ground(quat)
+            else:
+                mujoco.mj_forward(self.mj_model, self.mj_data)
 
     def set_experiment(self, exp: TwinExperiment) -> None:
-        self.active_experiment.on_stop()
-        self.active_experiment = exp
-        self.active_experiment.on_start(self.mj_data.qpos[self._qpos_adrs].copy())
+        with self._mj_lock:
+            self.active_experiment.on_stop()
+            self.active_experiment = exp
+            self.active_experiment.on_start(self.mj_data.qpos[self._qpos_adrs].copy())
 
     def set_manual_joint(self, mjcf_name: str, angle_rad: float) -> None:
         idx = MJCF_TO_IDX[mjcf_name]
@@ -438,17 +546,236 @@ class MjlabDigitalTwinBackend:
         """Apply an impulsive velocity push in ON_GROUND mode to test balance robustness."""
         self._pending_push = np.array([float(fx), float(fy), float(fz)], dtype=np.float64)
 
+    def get_joint_child_world_pos(self, jname: str) -> np.ndarray:
+        """World-frame position of the active joint's child link CoM/anchor (for mouse-drag gizmo)."""
+        mjcf = self.pace_cfg.by_name[jname].mjcf_name
+        bid = self._joint_child_body_id.get(mjcf, -1)
+        if bid < 0:
+            return np.array([0.0, 0.0, self.mount_height], dtype=np.float64)
+        with self._mj_lock:
+            return np.asarray(self.mj_data.xipos[bid], dtype=np.float64).copy()
+
+    def get_draggable_body_spheres(self) -> list[list[float]]:
+        """Return compact [[body_id, x, y, z, radius], ...] for direct mouse ray-picking in JS."""
+        spheres: list[list[float]] = []
+        with self._mj_lock:
+            for bid in self._draggable_body_ids:
+                # Prefer visual geom bounds on this body for accurate clickable silhouette
+                g_start = int(self.mj_model.body_geomadr[bid])
+                g_num = int(self.mj_model.body_geomnum[bid])
+                added = False
+                for gid in range(g_start, g_start + g_num):
+                    r = float(self.mj_model.geom_rbound[gid])
+                    if r <= 1e-4:
+                        continue
+                    gname = mujoco.mj_id2name(self.mj_model, mujoco.mjtObj.mjOBJ_GEOM, gid) or ""
+                    if gname.endswith("_collision") and g_num > 1:
+                        continue
+                    p = self.mj_data.geom_xpos[gid]
+                    rad = max(0.038, min(0.14, r * 0.92))
+                    spheres.append([int(bid), round(float(p[0]), 4), round(float(p[1]), 4), round(float(p[2]), 4), round(rad, 4)])
+                    added = True
+                if not added:
+                    p = self.mj_data.xipos[bid]
+                    spheres.append([int(bid), round(float(p[0]), 4), round(float(p[1]), 4), round(float(p[2]), 4), 0.055])
+        return spheres
+
+    def set_direct_drag_force(
+        self,
+        hit_pos_w: np.ndarray,
+        target_pos_w: np.ndarray,
+        *,
+        stiffness: float = 110.0,
+        new_grab: bool = False,
+        body_id: int | None = None,
+    ) -> None:
+        """Apply mjswan/MuJoCo-style mouse drag force directly on the grabbed robot body point."""
+        hit = np.asarray(hit_pos_w, dtype=np.float64).reshape(3)
+        tgt = np.asarray(target_pos_w, dtype=np.float64).reshape(3)
+        with self._mj_lock:
+            if new_grab or self._drag_body_id < 0:
+                best_bid = -1
+                if body_id is not None and int(body_id) in self._draggable_body_ids:
+                    best_bid = int(body_id)
+                else:
+                    best_d = 1e9
+                    for bid in self._draggable_body_ids:
+                        d = float(np.linalg.norm(self.mj_data.xipos[bid] - hit))
+                        if d < best_d:
+                            best_d = d
+                            best_bid = bid
+                if best_bid < 0:
+                    return
+                self._drag_body_id = best_bid
+                bpos = np.asarray(self.mj_data.xpos[best_bid], dtype=np.float64)
+                brot = np.asarray(self.mj_data.xmat[best_bid], dtype=np.float64).reshape(3, 3)
+                self._drag_local_pt = brot.T @ (hit - bpos)
+            self._drag_target_w = tgt.copy()
+            self._drag_stiffness = max(0.0, min(400.0, float(stiffness)))
+
+    def set_drag_force_target(
+        self,
+        jname: str,
+        target_pos_w: np.ndarray | None,
+        *,
+        stiffness: float = 110.0,
+    ) -> None:
+        """Attach virtual spring force to active joint's child link (used by tests/tools)."""
+        with self._mj_lock:
+            if target_pos_w is None:
+                self.clear_drag_force()
+                return
+            mjcf = self.pace_cfg.by_name[jname].mjcf_name
+            bid = self._joint_child_body_id.get(mjcf, -1)
+            if bid < 0:
+                return
+            self._drag_body_id = bid
+            self._drag_local_pt = np.asarray(self.mj_model.body_ipos[bid], dtype=np.float64).copy()
+            self._drag_target_w = np.asarray(target_pos_w, dtype=np.float64).reshape(3).copy()
+            self._drag_stiffness = max(0.0, min(400.0, float(stiffness)))
+
+    def clear_drag_force(self) -> None:
+        with self._mj_lock:
+            self._drag_body_id = -1
+            self._drag_local_pt[:] = 0.0
+            self._drag_target_w = None
+            self._last_drag_force_w[:] = 0.0
+
+    def get_drag_arrow(self) -> tuple[np.ndarray, np.ndarray, float] | None:
+        """Return (anchor_pos_w, mouse_target_w, force_norm_n) when mouse-drag force is active."""
+        with self._mj_lock:
+            if self._drag_body_id < 0 or self._drag_target_w is None:
+                return None
+            bpos = np.asarray(self.mj_data.xpos[self._drag_body_id], dtype=np.float64)
+            brot = np.asarray(self.mj_data.xmat[self._drag_body_id], dtype=np.float64).reshape(3, 3)
+            anchor_w = bpos + brot @ self._drag_local_pt
+            fnorm = float(np.linalg.norm(self._last_drag_force_w))
+            if fnorm < 0.2:
+                return None
+            return anchor_w, self._drag_target_w.copy(), fnorm
+
+    def apply_joint_pulse(self, jname: str, tau_nm: float, *, duration_s: float = 0.22) -> None:
+        """Inject a brief disturbance torque pulse onto one joint in SIM_PD_TUNE."""
+        with self._mj_lock:
+            mjcf = self.pace_cfg.by_name[jname].mjcf_name
+            self._pulse_joint_idx = MJCF_TO_IDX[mjcf]
+            self._pulse_tau_nm = max(-4.0, min(4.0, float(tau_nm)))
+            self._pulse_until_s = float(self.mj_data.time) + max(0.05, float(duration_s))
+
+    def check_pose_interference(
+        self,
+        q_rad: np.ndarray,
+        *,
+        active_mjcf_names: set[str] | None = None,
+        use_xml_limits: bool = False,
+        whole_pose: bool = False,
+    ) -> tuple[bool, float, str]:
+        """Real-time V038 self-interference & active-joint limit check using MuJoCo FK.
+
+        When `active_mjcf_names` is provided, unpowered/non-enabled joints are ignored for
+        joint-limit checks (e.g. hanging unpowered arms at -82 deg while tuning legs).
+        When `use_xml_limits` is True, real URDF/XML mechanical limits are checked instead
+        of the conservative STL safe-box.
+
+        Returns `(is_safe, min_clearance_mm, reason)`.
+        """
+        with self._mj_lock:
+            return self._check_pose_interference_unlocked(
+                q_rad,
+                active_mjcf_names=active_mjcf_names,
+                use_xml_limits=use_xml_limits,
+                whole_pose=whole_pose,
+            )
+
+    def _check_pose_interference_unlocked(
+        self,
+        q_rad: np.ndarray,
+        *,
+        active_mjcf_names: set[str] | None = None,
+        use_xml_limits: bool = False,
+        whole_pose: bool = False,
+    ) -> tuple[bool, float, str]:
+        q = np.asarray(q_rad, dtype=np.float64).reshape(NUM_DOF)
+        # 1. Per-joint limit check (ONLY enabled joints when active_mjcf_names is specified!)
+        tol = math.radians(2.5)
+        lim_label = "真实机械限位" if use_xml_limits else "安全防干涉限位"
+        for i, mjcf_name in enumerate(CANONICAL_MJCF_JOINTS):
+            if active_mjcf_names is not None and mjcf_name not in active_mjcf_names:
+                continue
+            jrec = self.pace_cfg.by_mjcf[mjcf_name]
+            lo, hi = (
+                pose_command_bounds_rad(self.pace_cfg, jrec.name, use_xml_limits=use_xml_limits)
+                if whole_pose else (jrec.xml_range_rad if use_xml_limits else jrec.safe_range_rad)
+            )
+            if float(q[i]) < lo - tol or float(q[i]) > hi + tol:
+                return (
+                    False,
+                    0.0,
+                    f"关节 {mjcf_name} ({math.degrees(q[i]):+.1f}°) 越过{lim_label} [{math.degrees(lo):.0f}°, {math.degrees(hi):.0f}°]",
+                )
+
+        # 2. Run FK on isolated MjData to measure real 3D body-to-body clearances
+        d = self._check_mj_data
+        d.qpos[0:3] = [0.0, 0.0, self.mount_height]
+        d.qpos[3:7] = [1.0, 0.0, 0.0, 0.0]
+        d.qpos[self._qpos_adrs] = q
+        mujoco.mj_forward(self.mj_model, d)
+
+        # Map active joints to limb prefixes so unpowered limbs don't falsely trip unrelated tuning
+        active_limbs: set[str] | None = None
+        if active_mjcf_names is not None:
+            active_limbs = set()
+            for mn in active_mjcf_names:
+                if mn.startswith("left_hip") or mn.startswith("left_knee") or mn.startswith("left_ankle"):
+                    active_limbs.add("left_leg")
+                elif mn.startswith("right_hip") or mn.startswith("right_knee") or mn.startswith("right_ankle"):
+                    active_limbs.add("right_leg")
+                elif mn.startswith("left_arm") or mn.startswith("left_elbow"):
+                    active_limbs.add("left_arm")
+                elif mn.startswith("right_arm") or mn.startswith("right_elbow"):
+                    active_limbs.add("right_arm")
+                elif mn.startswith("head_"):
+                    active_limbs.add("head")
+
+        critical_pairs = (
+            ("head_yaw_link", "left_elbow_link", 0.145, "头部与左小臂干涉风险", ("head", "left_arm")),
+            ("head_yaw_link", "right_elbow_link", 0.145, "头部与右小臂干涉风险", ("head", "right_arm")),
+            ("head_yaw_link", "left_arm_roll_link", 0.135, "头部与左大臂干涉风险", ("head", "left_arm")),
+            ("head_yaw_link", "right_arm_roll_link", 0.135, "头部与右大臂干涉风险", ("head", "right_arm")),
+            ("left_knee_link", "right_knee_link", 0.095, "左右膝盖碰撞干涉风险", ("left_leg", "right_leg")),
+            ("left_ankle_link", "right_ankle_link", 0.085, "左右脚踝碰撞干涉风险", ("left_leg", "right_leg")),
+        )
+        min_clr_mm = 999.0
+        for b1, b2, min_dist_m, label, pair_limbs in critical_pairs:
+            if active_limbs is not None and not (active_limbs & set(pair_limbs)):
+                continue
+            id1 = mujoco.mj_name2id(self.mj_model, mujoco.mjtObj.mjOBJ_BODY, b1)
+            id2 = mujoco.mj_name2id(self.mj_model, mujoco.mjtObj.mjOBJ_BODY, b2)
+            if id1 < 0 or id2 < 0:
+                continue
+            dist_m = float(np.linalg.norm(d.xipos[id1] - d.xipos[id2]))
+            clr_mm = (dist_m - min_dist_m) * 1000.0
+            if clr_mm < min_clr_mm:
+                min_clr_mm = clr_mm
+            if clr_mm < 0.0:
+                return False, round(clr_mm, 1), f"{label} (净空 {clr_mm:.1f} mm)"
+
+        return True, round(min_clr_mm, 1), f"无干涉 (最小净空 {min_clr_mm:.0f} mm)"
+
     def trigger_estop(self, reason: str = "操作员点击紧急急停") -> str:
         """Immediately halt simulation/experiments and broadcast 3x 0xFD disable to hardware."""
-        self.estop_active = True
-        self.paused = True
-        self.active_experiment.on_stop()
-        self.active_experiment = HoldPoseExperiment(self.mj_data.qpos[self._qpos_adrs].copy())
-        hw_msg = "未连接硬件"
-        if self.hw_mirror is not None:
-            _, hw_msg = self.hw_mirror.emergency_stop_all(repeats=3)
-        self.estop_reason = f"急停生效 ({reason}) · {hw_msg}"
-        return self.estop_reason
+        with self._mj_lock:
+            self.pd_tuner.cancel_pose()
+            self.estop_active = True
+            self.paused = True
+            self.clear_drag_force()
+            self.active_experiment.on_stop()
+            self.active_experiment = HoldPoseExperiment(self.mj_data.qpos[self._qpos_adrs].copy())
+            hw_msg = "未连接硬件"
+            if self.hw_mirror is not None:
+                hw_msg = self.hw_mirror.disarm_pd_control(reason=reason)
+            self.estop_reason = f"急停生效 ({reason}) · {hw_msg}"
+            return self.estop_reason
 
     def clear_estop(self) -> None:
         """Release software E-STOP latch (does NOT enable any physical motors)."""
@@ -486,15 +813,34 @@ class MjlabDigitalTwinBackend:
             tone = "trip"
             warnings.extend(coupled)
 
+        # In PD tuning modes, only check limits on participating joints (ignore unpowered hanging limbs)
+        pd_active_mjcf: set[str] | None = None
+        use_xml_lim = False
+        if self.mode in (TwinMode.SIM_PD_TUNE, TwinMode.REAL_PD_TUNE):
+            use_xml_lim = bool(self.pd_tuner.use_xml_limits)
+            plan_now = self.pd_tuner.build_control_plan(
+                time.monotonic() if self.mode == TwinMode.REAL_PD_TUNE else float(self.mj_data.time),
+                is_real=(self.mode == TwinMode.REAL_PD_TUNE),
+                advance_pose=False,
+            )
+            pd_active_mjcf = {cmd.mjcf_name for cmd in plan_now.values()}
+
         over_limit: list[str] = []
         for i, name in enumerate(CANONICAL_MJCF_JOINTS):
+            if pd_active_mjcf is not None and name not in pd_active_mjcf:
+                continue
             jrec = self.pace_cfg.by_mjcf[name]
-            lo, hi = jrec.safe_range_rad
+            lo, hi = (
+                pose_command_bounds_rad(self.pace_cfg, jrec.name, use_xml_limits=use_xml_lim)
+                if self.pd_tuner.pose_name is not None
+                else (jrec.xml_range_rad if use_xml_lim else jrec.safe_range_rad)
+            )
             if q_pos[i] < lo - margin_rad or q_pos[i] > hi + margin_rad:
                 over_limit.append(f"{jrec.name}({math.degrees(q_pos[i]):+.1f}°)")
         if over_limit:
             tone = "warning" if tone == "pass" else tone
-            warnings.append("超出 STL 安全软限位: " + ", ".join(over_limit[:4]))
+            lbl_lim = "真实机械限位" if use_xml_lim else "STL 安全软限位"
+            warnings.append(f"超出{lbl_lim}: " + ", ".join(over_limit[:4]))
 
         if hw_faults:
             tone = "trip"
@@ -516,6 +862,10 @@ class MjlabDigitalTwinBackend:
 
     def step(self, dt_wall: float | None = None, *, substeps: int = 1) -> RobotStateSnapshot:
         """Advance Digital Twin by one update cycle and return the canonical snapshot."""
+        with self._mj_lock:
+            return self._step_unlocked(dt_wall=dt_wall, substeps=substeps)
+
+    def _step_unlocked(self, dt_wall: float | None = None, *, substeps: int = 1) -> RobotStateSnapshot:
         now = time.monotonic()
         imu_read = self.imu_source.get_latest() if self.imu_source is not None else ImuReading()
         hw_snap = self.hw_mirror.get_snapshot() if self.hw_mirror is not None else None
@@ -524,22 +874,25 @@ class MjlabDigitalTwinBackend:
         exp_name = self.active_experiment.name
 
         if self.mode == TwinMode.SYNC_MIRROR:
-            exp_name = "live_hardware_mirror"
-            base_quat = (
-                imu_read.quat_wxyz
-                if (self.use_imu_in_mirror and imu_read.connected)
-                else np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
-            )
-            self._place_floating_base(np.array([0.0, 0.0, self.mount_height]), base_quat)
-            if hw_snap is not None and hw_snap["summary"].connected:
-                # Mirror online joints; keep offline joints (e.g. servos) at neutral/last
-                q_cur = self.mj_data.qpos[self._qpos_adrs].copy()
-                on_mask = hw_snap["joint_online"]
-                q_cur[on_mask] = hw_snap["joint_pos"][on_mask]
-                self.mj_data.qpos[self._qpos_adrs] = q_cur
-                self.mj_data.qvel[self._qvel_adrs] = hw_snap["joint_vel"]
-                q_target = q_cur.copy()
-            mujoco.mj_forward(self.mj_model, self.mj_data)
+            exp_name = "live_hardware_mirror(paused)" if self.sync_paused else "live_hardware_mirror"
+            if not self.sync_paused:
+                base_quat = (
+                    imu_read.quat_wxyz
+                    if (self.use_imu_in_mirror and imu_read.connected)
+                    else np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
+                )
+                self._place_floating_base(np.array([0.0, 0.0, self.mount_height]), base_quat)
+                if hw_snap is not None and hw_snap["summary"].connected:
+                    # Mirror online joints; keep offline joints (e.g. servos) at neutral/last
+                    q_cur = self.mj_data.qpos[self._qpos_adrs].copy()
+                    on_mask = hw_snap["joint_online"]
+                    q_cur[on_mask] = hw_snap["joint_pos"][on_mask]
+                    self.mj_data.qpos[self._qpos_adrs] = q_cur
+                    self.mj_data.qvel[self._qvel_adrs] = hw_snap["joint_vel"]
+                    q_target = q_cur.copy()
+                mujoco.mj_forward(self.mj_model, self.mj_data)
+            else:
+                q_target = self.mj_data.qpos[self._qpos_adrs].copy()
 
         elif self.mode == TwinMode.IN_AIR:
             base_quat = (
@@ -588,6 +941,8 @@ class MjlabDigitalTwinBackend:
                         self.mj_data.time += self.dt
                 self._snap_feet_to_ground()
             else:
+                if self._hoist_weld_id >= 0:
+                    self.mj_data.eq_active[self._hoist_weld_id] = 0
                 if np.any(self._pending_push != 0.0):
                     self.mj_data.qvel[0:3] += self._pending_push
                     self._pending_push[:] = 0.0
@@ -641,6 +996,130 @@ class MjlabDigitalTwinBackend:
                 q_target = self.replay_clip.q_target[idx].copy()
             mujoco.mj_forward(self.mj_model, self.mj_data)
 
+        elif self.mode == TwinMode.SIM_PD_TUNE:
+            exp_name = f"sim_pd:{self.pd_tuner.active_joint}({self.pd_tuner.waveform})"
+            plan = self.pd_tuner.build_control_plan(float(self.mj_data.time), is_real=False)
+            q_target = self.pd_tuner.build_full_23dof_targets(plan)
+            controlled_idxs = {cmd.idx for cmd in plan.values()}
+            if self._hoist_weld_id >= 0:
+                self.mj_data.eq_active[self._hoist_weld_id] = 1
+            if not self.paused:
+                for _ in range(max(1, substeps)):
+                    plan = self.pd_tuner.build_control_plan(float(self.mj_data.time), is_real=False)
+                    q_target = self.pd_tuner.build_full_23dof_targets(plan)
+                    # Keep base_link welded to hoist (1g real gravity acts on all limbs!)
+                    # Hold non-controlled joints completely calm at their target so ONLY the tuned
+                    # joint + its serial chain move dynamically (eliminates whole-body jitter!)
+                    for i in range(NUM_DOF):
+                        if i not in controlled_idxs:
+                            self.mj_data.qpos[self._qpos_adrs[i]] = q_target[i]
+                            self.mj_data.qvel[self._qvel_adrs[i]] = 0.0
+
+                    q_now = self.mj_data.qpos[self._qpos_adrs]
+                    dq_now = self.mj_data.qvel[self._qvel_adrs]
+
+                    tau = np.zeros(NUM_DOF, dtype=np.float64)
+                    for cmd in plan.values():
+                        tau[cmd.idx] = cmd.kp * (cmd.q_des_rad - q_now[cmd.idx]) - cmd.kd * dq_now[cmd.idx]
+                    if self._pulse_joint_idx >= 0 and float(self.mj_data.time) <= self._pulse_until_s:
+                        tau[self._pulse_joint_idx] += self._pulse_tau_nm
+                    else:
+                        self._pulse_joint_idx = -1
+                    tau = np.clip(tau, -self.effort_limit, self.effort_limit)
+                    self.mj_data.ctrl[self._ctrl_ids] = tau
+
+                    # Apply mjswan-style direct mouse-drag force at clicked point on body
+                    self.mj_data.xfrc_applied[:] = 0.0
+                    if self._drag_body_id >= 0 and self._drag_target_w is not None:
+                        bpos = np.asarray(self.mj_data.xpos[self._drag_body_id], dtype=np.float64)
+                        brot = np.asarray(self.mj_data.xmat[self._drag_body_id], dtype=np.float64).reshape(3, 3)
+                        anchor_w = bpos + brot @ self._drag_local_pt
+                        com_w = np.asarray(self.mj_data.xipos[self._drag_body_id], dtype=np.float64)
+                        f_w = self._drag_stiffness * (self._drag_target_w - anchor_w)
+                        fnorm = float(np.linalg.norm(f_w))
+                        if fnorm > self._drag_max_force_n:
+                            f_w = f_w * (self._drag_max_force_n / fnorm)
+                        self._last_drag_force_w = f_w
+                        self.mj_data.xfrc_applied[self._drag_body_id, :3] = f_w
+                        self.mj_data.xfrc_applied[self._drag_body_id, 3:6] = np.cross(anchor_w - com_w, f_w)
+                    else:
+                        self._last_drag_force_w[:] = 0.0
+
+                    mujoco.mj_step(self.mj_model, self.mj_data)
+                    for i in range(NUM_DOF):
+                        if i not in controlled_idxs:
+                            self.mj_data.qpos[self._qpos_adrs[i]] = q_target[i]
+                            self.mj_data.qvel[self._qvel_adrs[i]] = 0.0
+                mujoco.mj_forward(self.mj_model, self.mj_data)
+            else:
+                self._place_floating_base(
+                    np.array([0.0, 0.0, self.mount_height], dtype=np.float64),
+                    np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64),
+                )
+                mujoco.mj_forward(self.mj_model, self.mj_data)
+            active_mjcf = {cmd.mjcf_name for cmd in plan.values()}
+            ok_i, clr_mm, msg_i = self.check_pose_interference(
+                self.mj_data.qpos[self._qpos_adrs],
+                active_mjcf_names=active_mjcf,
+                use_xml_limits=bool(self.pd_tuner.use_xml_limits),
+                whole_pose=self.pd_tuner.pose_name is not None,
+            )
+            self.last_interference_ok = ok_i
+            self.last_interference_mm = clr_mm
+            self.last_interference_msg = msg_i
+
+        elif self.mode == TwinMode.REAL_PD_TUNE:
+            exp_name = f"real_pd:{self.pd_tuner.active_joint}({self.pd_tuner.waveform})"
+            base_quat = (
+                imu_read.quat_wxyz
+                if (self.use_imu_in_mirror and imu_read.connected)
+                else np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
+            )
+            self._place_floating_base(np.array([0.0, 0.0, self.mount_height]), base_quat)
+            if hw_snap is not None and hw_snap["summary"].connected:
+                q_cur = self.mj_data.qpos[self._qpos_adrs].copy()
+                on_mask = hw_snap["joint_online"]
+                q_cur[on_mask] = hw_snap["joint_pos"][on_mask]
+                self.mj_data.qpos[self._qpos_adrs] = q_cur
+                self.mj_data.qvel[self._qvel_adrs] = hw_snap["joint_vel"]
+            mujoco.mj_forward(self.mj_model, self.mj_data)
+
+            plan = self.pd_tuner.build_control_plan(now, is_real=True, advance_pose=not self.paused)
+            q_target = self.pd_tuner.build_full_23dof_targets(plan)
+            active_mjcf = {cmd.mjcf_name for cmd in plan.values()}
+            use_xml = bool(self.pd_tuner.use_xml_limits)
+
+            q_meas_all = self.mj_data.qpos[self._qpos_adrs]
+            q_des_check = q_meas_all.copy()
+            for cmd in plan.values():
+                q_des_check[cmd.idx] = cmd.q_des_rad
+
+            ok_meas, clr_m, msg_m = self.check_pose_interference(
+                q_meas_all,
+                active_mjcf_names=active_mjcf,
+                use_xml_limits=use_xml,
+                whole_pose=self.pd_tuner.pose_name is not None,
+            )
+            ok_des, clr_d, msg_d = self.check_pose_interference(
+                q_des_check,
+                active_mjcf_names=active_mjcf,
+                use_xml_limits=use_xml,
+                whole_pose=self.pd_tuner.pose_name is not None,
+            )
+            self.last_interference_ok = ok_meas and ok_des
+            self.last_interference_mm = min(clr_m, clr_d)
+            self.last_interference_msg = msg_m if not ok_meas else (msg_d if not ok_des else msg_m)
+
+            if self.hw_mirror is not None and self.hw_mirror.pd_active:
+                if not self.last_interference_ok:
+                    self.trigger_estop(reason=f"仿真实时干涉拦截: {self.last_interference_msg}")
+                elif not self.paused:
+                    self.hw_mirror.update_pd_targets(plan)
+            elif self.hw_mirror is not None and self.hw_mirror.pd_trip_reason and not self.estop_active:
+                self.pd_tuner.cancel_pose()
+                self.estop_active = True
+                self.estop_reason = self.hw_mirror.pd_trip_reason
+
         snap = self._pack_snapshot(now, imu_read, hw_snap, q_target, exp_name)
         self._last_snapshot = snap
         return snap
@@ -660,7 +1139,7 @@ class MjlabDigitalTwinBackend:
         q_vel = self.mj_data.qvel[self._qvel_adrs].copy()
         q_tau = (
             hw_snap["joint_tau"].copy()
-            if (self.mode == TwinMode.SYNC_MIRROR and hw_snap is not None)
+            if (self.mode in (TwinMode.SYNC_MIRROR, TwinMode.REAL_PD_TUNE) and hw_snap is not None)
             else self.mj_data.ctrl[self._ctrl_ids].copy()
         )
         if hw_snap is not None:

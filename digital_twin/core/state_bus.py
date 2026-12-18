@@ -51,10 +51,12 @@ MJCF_TO_IDX: dict[str, int] = {name: i for i, name in enumerate(CANONICAL_MJCF_J
 class TwinMode(str, Enum):
     """Operating modes of the unified Pikachu V038 Digital Twin."""
 
-    SYNC_MIRROR = "sync_mirror"  # Live real-hardware + IMU mirroring (motors stay disabled / read-only)
-    IN_AIR = "in_air"            # Fixed-base hanging mode (z=0.65m): manual sliders, poses, chirp preview
-    ON_GROUND = "on_ground"      # Full 6-DoF floating-base MuJoCo physics + ground contact + PD/policy test
-    REPLAY = "replay"            # Playback recorded raw_hardware_log.npz / chirp_data.pt with shadow target
+    SYNC_MIRROR = "sync_mirror"   # Live real-hardware + IMU mirroring (motors stay disabled / read-only)
+    IN_AIR = "in_air"             # Fixed-base hanging mode (z=0.65m): manual sliders, poses, chirp preview
+    ON_GROUND = "on_ground"       # Kinematic stable standing on z=0 floor (physics optional)
+    REPLAY = "replay"             # Playback recorded raw_hardware_log.npz / chirp_data.pt with shadow target
+    SIM_PD_TUNE = "sim_pd_tune"   # Hanging fixed-base MuJoCo PD tuning + mouse-drag disturbance
+    REAL_PD_TUNE = "real_pd_tune" # Real-hardware per-joint PD tuning with 8-layer safety & interference guard
 
     @property
     def label_zh(self) -> str:
@@ -63,6 +65,8 @@ class TwinMode(str, Enum):
             TwinMode.IN_AIR: "悬空固定 · In-Air",
             TwinMode.ON_GROUND: "地面站立 · On-Ground",
             TwinMode.REPLAY: "轨迹回放 · Replay",
+            TwinMode.SIM_PD_TUNE: "仿真 PD 调试 · Sim PD",
+            TwinMode.REAL_PD_TUNE: "实机 PD 调试 · Real PD",
         }[self]
 
 

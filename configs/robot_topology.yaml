@@ -72,6 +72,7 @@ imu:
 #   - direction: +1 或 -1（阶段 1/2 逐关节手掰标定确认，确保与 V038 MJCF 正方向一致）
 #   - zero_offset_rad: 机械零点偏置 motor_zero_rad（即 q_robot=0 对应的电机读数；见 02-real2sim-pace/configs/joint_calibration.yaml）
 #   - default_pos_rad: V038 默认站立姿态 BIPED_JOINT_POS（与 mjlab_pikachu pikachu_v038_constants.py 严格一致）
+#   - pd_pose_limit_rad: 用户指定的整机慢速姿态指令范围（已含余量）；仅整机姿态使用，PACE扫频仍走原安全框
 #   - soft_limit_rad: V038 真实凹面 STL 净空扫描验证的不干涉软限位（>= 5 mm，见 docs/v038_rom_and_interference.md）
 # -----------------------------------------------------------------------------
 joints:
@@ -91,13 +92,13 @@ joints:
 
   # === 左臂 4 DoF (can_upper · SN=9873..CE7 · ch0) ===
   - {real_idx: 10, name: "left_arm_pitch",    mjcf_name: "left_arm_pitch_joint",    group: "arm_l", bus: "can_upper", channel: 0, actuator: "DM4310P", tx_id: 0x31, rx_id: 0xC1, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-2.0944, 2.0944]}
-  - {real_idx: 11, name: "left_arm_roll",     mjcf_name: "left_arm_roll_joint",     group: "arm_l", bus: "can_upper", channel: 0, actuator: "DM4310",  tx_id: 0x32, rx_id: 0xC2, direction: 1, zero_offset_rad: 0.0, default_pos_rad: -0.9250, soft_limit_rad: [-1.2217, 0.5236]}
+  - {real_idx: 11, name: "left_arm_roll",     mjcf_name: "left_arm_roll_joint",     group: "arm_l", bus: "can_upper", channel: 0, actuator: "DM4310",  tx_id: 0x32, rx_id: 0xC2, direction: 1, zero_offset_rad: 0.0, default_pos_rad: -0.9250, soft_limit_rad: [-1.2217, 0.5236], pd_pose_limit_rad: [-1.4835298642, 0.4712388980]}
   - {real_idx: 12, name: "left_arm_yaw",      mjcf_name: "left_arm_yaw_joint",      group: "arm_l", bus: "can_upper", channel: 0, actuator: "DM3507",  tx_id: 0x33, rx_id: 0xC3, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-2.0944, 2.0944]}
   - {real_idx: 13, name: "left_elbow",        mjcf_name: "left_elbow_joint",        group: "arm_l", bus: "can_upper", channel: 0, actuator: "DM4310",  tx_id: 0x34, rx_id: 0xC4, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-1.3963, 1.3963]}
 
   # === 右臂 4 DoF (can_upper · SN=9873..CE7 · ch1) ===
   - {real_idx: 14, name: "right_arm_pitch",   mjcf_name: "right_arm_pitch_joint",   group: "arm_r", bus: "can_upper", channel: 1, actuator: "DM4310P", tx_id: 0x41, rx_id: 0xD1, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-2.0944, 2.0944]}
-  - {real_idx: 15, name: "right_arm_roll",    mjcf_name: "right_arm_roll_joint",    group: "arm_r", bus: "can_upper", channel: 1, actuator: "DM4310",  tx_id: 0x42, rx_id: 0xD2, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.9250, soft_limit_rad: [-0.5236, 1.2217]}
+  - {real_idx: 15, name: "right_arm_roll",    mjcf_name: "right_arm_roll_joint",    group: "arm_r", bus: "can_upper", channel: 1, actuator: "DM4310",  tx_id: 0x42, rx_id: 0xD2, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.9250, soft_limit_rad: [-0.5236, 1.2217], pd_pose_limit_rad: [-0.4712388980, 1.4835298642]}
   - {real_idx: 16, name: "right_arm_yaw",     mjcf_name: "right_arm_yaw_joint",     group: "arm_r", bus: "can_upper", channel: 1, actuator: "DM3507",  tx_id: 0x43, rx_id: 0xD3, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-2.0944, 2.0944]}
   - {real_idx: 17, name: "right_elbow",       mjcf_name: "right_elbow_joint",       group: "arm_r", bus: "can_upper", channel: 1, actuator: "DM4310",  tx_id: 0x44, rx_id: 0xD4, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-1.3963, 1.3963]}
 

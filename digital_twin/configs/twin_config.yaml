@@ -51,6 +51,11 @@ simulation:
     servo_kp: 10.0
     servo_kd: 0.5
 
+# 整机归零 / 直立姿态：从当前反馈角度缓慢进入，跨度大时自动延长
+pd_tuning:
+  pose_min_duration_s: 6.0
+  pose_max_speed_deg_s: 8.0
+
 # 安全监看阈值（同步展示在液态玻璃 HUD）
 safety:
   warn_temp_c: 55.0
