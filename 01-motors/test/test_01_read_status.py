@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """
 Step 1（绝对安全，不使能电机）：
-读取 0x11/0xA1 (DM4310P) 与 0x12/0xA2 (DM4310) 的寄存器参数，
-并持续刷新打印位置、速度、力矩、错误码与 MOS/线圈温度。手掰电机即可验证通信与解算。
+按「通道/电机标识 | 通信ID | MIT量程 | 机械/固件」表格读取寄存器参数，
+并按「通道/电机标识 | 运动反馈 | 温度与状态」表格持续刷新打印。手掰电机即可验证通信与解算。
 
-用法示例：
-    python3 01-motors/test/test_01_read_status.py
-    python3 01-motors/test/test_01_read_status.py --port /dev/ttyACM0 --motor both --duration 10
+用法示例（默认双路 USB2CANFD_D，按 robot_topology.yaml 自动分通道 ch0=腿 / ch1=臂头）：
+    python3 01-motors/test/test_01_read_status.py --list-devices
+    python3 01-motors/test/test_01_read_status.py --motor all
+    python3 01-motors/test/test_01_read_status.py --motor all --channel 0
+    python3 01-motors/test/test_01_read_status.py --motor legs --duration 10
+    python3 01-motors/test/test_01_read_status.py --backend serial --port /dev/ttyACM0 --motor 33
 """
 
 from __future__ import annotations
@@ -16,69 +19,144 @@ import time
 
 from _common import (
     DM_variable,
+    add_bus_args,
     create_test_motors,
-    default_can_port,
+    describe_bus,
+    enumerate_dmcan_devices,
+    format_ctrl_mode,
     format_err,
     open_controller,
+    refresh_all,
+    render_table,
 )
 
 
+def _fmt_hex(v) -> str:
+    return "-" if v is None else f"0x{int(v):02X}"
+
+
+def _fmt_float(v, digits: int = 3) -> str:
+    return "-" if v is None else f"{float(v):.{digits}f}"
+
+
+def _print_devices() -> None:
+    devs = enumerate_dmcan_devices()
+    if not devs:
+        print("[WARN] 未检测到在线达妙 USB2CANFD 设备。")
+        return
+    rows = [
+        [
+            str(d["index"]),
+            d["type"],
+            str(d["channels"]),
+            d["usb"],
+            d["serial"] or "-",
+            "可用" if d["access"] else f"无权限({d['usb_node']})",
+        ]
+        for d in devs
+    ]
+    print(
+        render_table(
+            headers=["索引", "型号", "通道数", "VID:PID", "序列号", "USB权限"],
+            rows=rows,
+            aligns=["right", "left", "right", "left", "left", "left"],
+        )
+    )
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="只读自检 0x11/0xA1 与 0x12/0xA2 达妙电机状态（不使能）")
-    parser.add_argument("--port", default=default_can_port(), help="USB2CAN 串口路径，默认自动探测 /dev/can_lower")
-    parser.add_argument("--baud", type=int, default=921600, help="串口波特率 (默认 921600)")
-    parser.add_argument("--motor", choices=["11", "12", "both"], default="both", help="选择测试电机")
-    parser.add_argument("--rate", type=float, default=20.0, help="状态刷新与打印频率 Hz (默认 20)")
+    parser = argparse.ArgumentParser(description="只读自检达妙电机寄存器与实时状态（不使能，默认双路 USB2CANFD）")
+    add_bus_args(parser)
+    parser.add_argument(
+        "--motor",
+        default="all",
+        help="电机选择：11/12/33/both/all/leg_l/leg_r/legs/arm_l/arm_r/head/upper/full 或逗号列表 (默认 all)",
+    )
+    parser.add_argument("--rate", type=float, default=5.0, help="状态刷新与表格打印频率 Hz (默认 5)")
     parser.add_argument("--duration", type=float, default=15.0, help="持续监控时长秒，0 表示无限直至 Ctrl+C")
+    parser.add_argument("--list-devices", action="store_true", help="仅枚举在线 USB2CANFD 设备后退出")
     args = parser.parse_args()
 
-    motors = create_test_motors(args.motor)
-    print(f"[INFO] 打开串口 {args.port} @ {args.baud} bps (只读模式，不使能电机)")
-    ctrl = open_controller(args.port, args.baud, motors)
+    if args.list_devices:
+        _print_devices()
+        return
+
+    entries = create_test_motors(args.motor, channel=args.channel)
+    print(f"[INFO] 总线: {describe_bus(args, entries)} | 模式: 只读自检(不使能) | 电机数: {len(entries)}")
+    ctrl = open_controller(args, entries)
 
     try:
-        print("\n=== 1. 读取电机内部关键寄存器 ===")
-        regs = [
-            ("CTRL_MODE", DM_variable.CTRL_MODE),
-            ("ESC_ID", DM_variable.ESC_ID),
-            ("MST_ID", DM_variable.MST_ID),
-            ("PMAX", DM_variable.PMAX),
-            ("VMAX", DM_variable.VMAX),
-            ("TMAX", DM_variable.TMAX),
-            ("Gr", DM_variable.Gr),
-            ("sub_ver", DM_variable.sub_ver),
-        ]
-        for label, m in motors:
-            vals = {}
-            for rname, rid in regs:
-                vals[rname] = ctrl.read_motor_param(m, rid)
-            print(f"  {label}:")
-            print(
-                f"    CTRL_MODE={vals['CTRL_MODE']}  ESC_ID={vals['ESC_ID']}  MST_ID={vals['MST_ID']}  "
-                f"PMAX={vals['PMAX']}  VMAX={vals['VMAX']}  TMAX={vals['TMAX']}  "
-                f"Gr={vals['Gr']}  sub_ver={vals['sub_ver']}"
+        # 1. 寄存器表（分组：通道/电机标识 | 通信ID | MIT量程 | 机械/固件）
+        print("\n=== [1/2] 电机内部寄存器核对 ===")
+        reg_rows = []
+        for e in entries:
+            m = e.motor
+            mode = ctrl.read_motor_param(m, DM_variable.CTRL_MODE)
+            esc = ctrl.read_motor_param(m, DM_variable.ESC_ID)
+            mst = ctrl.read_motor_param(m, DM_variable.MST_ID)
+            pmax = ctrl.read_motor_param(m, DM_variable.PMAX)
+            vmax = ctrl.read_motor_param(m, DM_variable.VMAX)
+            tmax = ctrl.read_motor_param(m, DM_variable.TMAX)
+            gr = ctrl.read_motor_param(m, DM_variable.Gr)
+            ver = ctrl.read_motor_param(m, DM_variable.sub_ver)
+            reg_rows.append([
+                e.ch_label,
+                e.id_pair,
+                e.joint_name,
+                e.model_name,
+                format_ctrl_mode(mode),
+                _fmt_hex(esc),
+                _fmt_hex(mst),
+                _fmt_float(pmax, 3),
+                _fmt_float(vmax, 1),
+                _fmt_float(tmax, 1),
+                _fmt_float(gr, 0),
+                "-" if ver is None else str(int(ver)),
+            ])
+        print(
+            render_table(
+                headers=["CH", "TX/RX", "关节名", "型号", "模式", "ESC", "MST", "PMAX", "VMAX", "TMAX", "减速比", "子版本"],
+                rows=reg_rows,
+                aligns=["left", "left", "left", "left", "left", "right", "right", "right", "right", "right", "right", "right"],
+                group_seps={4, 7, 10},
             )
+        )
 
-        print("\n=== 2. 持续状态刷新（可手掰电机观察角度变化，Ctrl+C 退出）===")
-        period = 1.0 / max(args.rate, 1.0)
+        # 2. 持续状态刷新表（分组：通道/电机标识 | 运动反馈 | 温度与状态）
+        print("\n=== [2/2] 实时状态监控（可手掰电机核对角度变化，Ctrl+C 退出）===")
+        period = 1.0 / max(args.rate, 0.5)
         t0 = time.monotonic()
         while True:
             loop_start = time.monotonic()
-            for _, m in motors:
-                ctrl.refresh_motor_status(m, recv_now=False)
+            refresh_all(ctrl, entries)
             time.sleep(0.004)
             ctrl.recv()
 
             elapsed = time.monotonic() - t0
-            parts = []
-            for label, m in motors:
-                short = f"0x{m.SlaveID:02X}"
-                parts.append(
-                    f"{short}: q={m.getPosition():+7.3f} rad  dq={m.getVelocity():+6.2f}  "
-                    f"tau={m.getTorque():+5.2f}  T={m.getTempMos():.0f}/{m.getTempRotor():.0f}C  "
-                    f"err={format_err(m.getError())}  rx={m.rx_count}"
+            state_rows = []
+            for e in entries:
+                m = e.motor
+                state_rows.append([
+                    e.ch_label,
+                    e.id_pair,
+                    e.joint_name,
+                    e.model_name,
+                    f"{m.getPosition():+8.4f}",
+                    f"{m.getVelocity():+7.3f}",
+                    f"{m.getTorque():+6.3f}",
+                    f"{m.getTempMos():2.0f}/{m.getTempRotor():2.0f}C",
+                    format_err(m.getError(), m.SlaveID),
+                    str(m.rx_count),
+                ])
+            print(f"\n[t = {elapsed:6.2f}s] 实时状态反馈")
+            print(
+                render_table(
+                    headers=["CH", "TX/RX", "关节名", "型号", "q(rad)", "dq(rad/s)", "tau(Nm)", "MOS/线圈", "状态", "RX帧"],
+                    rows=state_rows,
+                    aligns=["left", "left", "left", "left", "right", "right", "right", "right", "left", "right"],
+                    group_seps={4, 7},
                 )
-            print(f"[{elapsed:6.2f}s] " + " | ".join(parts))
+            )
 
             if args.duration > 0 and elapsed >= args.duration:
                 break
@@ -89,7 +167,7 @@ def main() -> None:
         print("\n[INFO] 收到 Ctrl+C，退出只读监控。")
     finally:
         ctrl.close()
-        print("[INFO] 串口已关闭。")
+        print("[INFO] 总线连接已关闭。")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,10 @@
 # ============================================================
 
 # --- 1. 外部第三方仓库（通过链接与 scripts/fetch_external_deps.sh 获取）---
-01-motors/dm-motor-sdk/
+# 注：01-motors/dm-motor-sdk 已轻量化收编入仓（仅忽略 build/ 与 windows/），保证克隆后即用
+reference/
+01-motors/dm-motor-sdk/build/
+01-motors/dm-motor-sdk/third_party/dmcan/lib/windows/
 01-motors/motor-debugging-tool/
 01-motors/specs/DM-J3507-2EC/
 01-motors/specs/DM-J4310-2EC/
@@ -50,6 +53,8 @@ venv/
 build/
 dist/
 *.so
+!01-motors/dm-motor-sdk/third_party/dmcan/lib/linux/*.so
+!01-motors/dm-motor-sdk/third_party/dmcan/lib/linux/arm64/*.so
 *.o
 *.a
 .vscode/
@@ -58,3 +63,9 @@ dist/
 Thumbs.db
 *.swp
 *~
+
+# Stage 01 unloaded system-identification captures and local operator records
+01-motors/sysid_free/runs/
+01-motors/sysid_free/datasets/
+01-motors/sysid_free/results/
+01-motors/sysid_free/safety.local.yaml

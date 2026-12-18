@@ -12,25 +12,42 @@ robot:
   external_gear_ratio: 1.0           # 全部 23 关节无外置减速比（直连执行器输出轴）
 
 # -----------------------------------------------------------------------------
-# 通信总线与传感器配置（全部通过 udev 固定设备名，见 docs/hardware/udev.md）
-# 2 路普通达妙 USB2CAN（各挂 10 颗电机）+ 1 路德晟 DSPower 舵机 + HiPNUC HI13 IMU
+# 通信总线与传感器配置（见 docs/hardware/udev.md 与 05-real-deploy/launch/99-pikachu-usb.rules）
+# 2 台双路达妙 USB2CANFD_D（34b7:6632，按序列号固定 can_lower / can_upper，共 4 路 CANFD）
+# + 1 路德晟 DSPower 舵机 + HiPNUC HI13 IMU
 # -----------------------------------------------------------------------------
 buses:
   can_lower:
-    backend: "dm_usb2can_serial"     # 达妙普通 USB2CAN（CDC-ACM 30B TX / 16B RX 串口帧）
-    adapter: "USB2CAN"               # VID:PID = 2e88:4603，需 udev 按物理口固定
-    port: "/dev/can_lower"
-    baudrate: 921600
-    can_bitrate: 1000000             # 1 Mbps 经典 CAN 2.0A
-    target_rate_hz: 150              # 单路挂 10 颗电机理论上限 ~200-250 Hz，目标稳定 150-200 Hz（Stage 1 实测标定）
+    backend: "dmcan_fd"              # 达妙双路 USB2CANFD_D（libdmcan.so / dm-motor-sdk）
+    adapter: "USB2CANFD_D"           # VID:PID = 34b7:6632，物理口 1-2.1.4，udev: /dev/dmcan_lower & /dev/can_lower
+    device_index: 0
+    serial: "987313FA003F94271B301410CE4E9CE7"
+    channel: 0                       # 默认通道 0（下半身腿部 10 颗；整机双路可拆左腿 ch0 / 右腿 ch1）
+    port: "dmcan://987313FA003F94271B301410CE4E9CE7/ch0"
+    canfd: false                     # 默认经典 CAN 1 Mbps（兼容出厂电机）；电机切 5M CANFD 后改 true
+    brs: false                       # 仅 canfd=true 时生效
+    can_bitrate: 1000000             # 仲裁段波特率 1 Mbps
+    data_bitrate: 5000000            # 数据段波特率 5 Mbps（canfd=true 时启用）
+    enable_termination: true         # 通道软件 120Ω 终端电阻
+    low_latency: true                # 发送聚合档位：延迟优先 (100us)
+    baudrate: 921600                 # 兼容旧串口回退字段
+    target_rate_hz: 500              # 目标频率（Stage 1 实测标定）
 
   can_upper:
-    backend: "dm_usb2can_serial"
-    adapter: "USB2CAN"
-    port: "/dev/can_upper"
-    baudrate: 921600
+    backend: "dmcan_fd"
+    adapter: "USB2CANFD_D"           # VID:PID = 34b7:6632，物理口 1-2.1.3，udev: /dev/dmcan_upper & /dev/can_upper
+    device_index: 1
+    serial: "B0CA927B448C54187977A7A4D8AA1E98"
+    channel: 0                       # 默认通道 0（上半身臂+头 10 颗；整机双路可拆左臂/右臂+头 ch0/ch1）
+    port: "dmcan://B0CA927B448C54187977A7A4D8AA1E98/ch0"
+    canfd: false
+    brs: false
     can_bitrate: 1000000
-    target_rate_hz: 150              # 手臂 8 颗 + 头部 2 颗，共 10 颗电机
+    data_bitrate: 5000000
+    enable_termination: true
+    low_latency: true
+    baudrate: 921600
+    target_rate_hz: 500              # 手臂 8 颗 + 头部 2 颗，共 10 颗电机
 
   servo_bus:
     protocol: "dspower_v401"         # 德晟串口总线智能舵机协议 v4.01（支持 SYNC WRITE 0x83）
@@ -80,8 +97,11 @@ joints:
   - {real_idx: 17, name: "right_elbow",       group: "arm_r", bus: "can_upper", actuator: "DM4310",  tx_id: 0x44, rx_id: 0xD4, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-1.5, 1.5]}
 
   # === 头部 2 DoF (can_upper · /dev/can_upper) ===
-  - {real_idx: 18, name: "head_pitch",        group: "head",  bus: "can_upper", actuator: "DM4310",  tx_id: 0x51, rx_id: 0xE1, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-0.6, 0.6]}
-  - {real_idx: 19, name: "head_roll",         group: "head",  bus: "can_upper", actuator: "DM4310",  tx_id: 0x52, rx_id: 0xE2, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-0.5, 0.5]}
+  # 软限位按 V038 真实凹面 STL 净空扫描锁定（见 docs/v038_rom_and_interference.md）：
+  #   - head_pitch: [-45°, +10°]（保留 -45° 兼容四足爬行抬头，封死 >+10° 低头撞躯干）
+  #   - head_roll : [-10°, +12°]（覆盖双足/四足正常步态，封死 <-11° 撞颈座与 >+15° 撞右肩）
+  - {real_idx: 18, name: "head_pitch",        group: "head",  bus: "can_upper", actuator: "DM4310",  tx_id: 0x51, rx_id: 0xE1, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-0.7854, 0.1745]}
+  - {real_idx: 19, name: "head_roll",         group: "head",  bus: "can_upper", actuator: "DM4310",  tx_id: 0x52, rx_id: 0xE2, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-0.1745, 0.2094]}
 
   # === 德晟 DSPower 总线舵机 3 DoF (servo_bus · /dev/ds_ttl) —— TODO: 替换实际 MJCF 关节名与舵机 ID ===
   - {real_idx: 20, name: "servo_joint_1",     group: "servo", bus: "servo_bus", actuator: "DSPOWER_SERVO", servo_id: 1, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-1.0, 1.0]}

@@ -1,59 +1,104 @@
-# `01-motors/test` — 达妙电机 MIT 安全联调测试脚本
+# `01-motors/test` — 达妙电机 MIT 安全联调测试脚本（双路 USB2CANFD_D 版）
 
-本目录针对当前已接线的两颗下肢电机编写了**从只读到闭环跟踪的 4 步渐进式安全测试脚本**（全部基于已修复 Bug 的 [`01-motors/dm_control_python/DM_CAN.py`](../dm_control_python/DM_CAN.py)）：
+本目录包含从只读核验到 MIT 正弦跟踪与通信压测的 **4 步渐进式测试脚本**（均采用「一电机一行、按参数类别分栏对齐」的终端表格输出），默认通过共享 Python 驱动 [`01-motors/dmcan_fd/dmcan_bus.py`](../dmcan_fd/dmcan_bus.py)（`ctypes` 绑定 `libdmcan.so`）驱动 **达妙双路 `USB2CANFD_D` (`34b7:6632`，需 V2.0.0+ 固件)**，同时保留 `--backend serial` 兼容老款单路串口 USB2CAN。
 
-- **`0x11 / 0xA1`**：`left_hip_pitch`（`DM4310P`，MIT 量程 `12.5 / 30 / 10`）
-- **`0x12 / 0xA2`**：`left_hip_roll`（`DM4310`，MIT 量程 `12.5 / 30 / 10`）
+## 0. 硬件映射与首次 udev 权限配置
 
-> 所有脚本默认自动探测 `/dev/can_lower`（若尚未配置 udev，自动回退 `/dev/ttyACM0`，也可用 `--port /dev/ttyACM0` 手动指定）。测试前请确保电机已可靠固定或输出轴悬空无干涉。
+| 总线角色 | 模块型号 | 序列号 (`--sn`) | 通道说明 | udev 节点 |
+| :--- | :---: | :--- | :--- | :--- |
+| **`can_lower`**（下半身） | `USB2CANFD_D` | `987313FA003F94271B301410CE4E9CE7` | `CAN1 = channel 0`，`CAN2 = channel 1` | `/dev/dmcan_lower` |
+| **`can_upper`**（上半身） | `USB2CANFD_D` | `B0CA927B448C54187977A7A4D8AA1E98` | `CAN1 = channel 0`，`CAN2 = channel 1` | `/dev/dmcan_upper` |
+
+> **首次使用前（仅需一次）**：安装免 sudo udev 权限并重新插拔模块：
+> ```bash
+> sudo cp 05-real-deploy/launch/99-pikachu-usb.rules /etc/udev/rules.d/
+> sudo udevadm control --reload-rules && sudo udevadm trigger
+> python3 01-motors/test/test_01_read_status.py --list-devices
+> ```
 
 ---
 
-## 推荐按顺序执行
+## 1. 各电机测试参数明细（新增只追加，不删旧项）
 
-### Step 1：只读寄存器与实时状态自检（不使能，绝对安全）
+| `--motor` | 所属总线 (`robot_topology.yaml`) | TX / RX | 关节名 | 型号 | 减速比 | MIT 量程 (`P/V/T`) | 默认阻尼 `Kd` | 默认正弦 `Kp / Kd` | 默认正弦轨 (`amp / freq / rate`) |
+| :---: | :---: | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `11` | `can_lower` (`ch0`) | `0x11 / 0xA1` | `left_hip_pitch` | `DM4310P` | `10:1` | `12.5 / 30 / 10` | `0.50` | `8.0 / 0.80` | `0.30 rad / 0.50 Hz / 200 Hz` |
+| `12` | `can_lower` (`ch0`) | `0x12 / 0xA2` | `left_hip_roll` | `DM4310` | `10:1` | `12.5 / 30 / 10` | `0.50` | `8.0 / 0.80` | `0.30 rad / 0.50 Hz / 200 Hz` |
+| `33` | `can_upper` (`ch0`) | `0x33 / 0xC3` | `left_arm_yaw` | **`DM3507`** | **`7:1`** | **`12.566 / 50 / 5`** | **`0.20`** | **`4.0 / 0.30`** | `0.30 rad / 0.50 Hz / 200 Hz` |
+
+- **组合选项**：`both` = `11 + 12`；`all` = `11 + 12 + 33`（默认）；支持全机 SSOT 分组 `leg_l / leg_r / legs`（下半身 10 颗）、`arm_l / arm_r / head / upper`（上半身 10 颗）、`full`（全机 20 颗）及逗号列表（如 `--motor 11,12,33`）。
+- **通道与设备选择**：
+  - `CAN1` 对应 `--channel 0`，`CAN2` 对应 `--channel 1`；若当前 3 颗电机全接在同一口（例如 `CAN1`），统一加 `--channel 0`；
+  - 只插 1 台设备时无需传 `--sn`；同时插 2 台设备时可用 `--sn 987313FA003F94271B301410CE4E9CE7` 或 `--sn B0CA927B448C54187977A7A4D8AA1E98` 指定目标设备。
+- **波特率模式**：默认经典 CAN `1 Mbps` + 软件 120Ω 终端电阻；若电机已切 1M/5M CANFD，加 `--canfd` 即可。老单路串口可加 `--backend serial --port /dev/ttyACM0` 回退。
+- **安全保护**：正弦测试以当前位置 `q0` 为中心防跳变，含 0.5 s 刚度平滑建立，以及误差（`0.8 rad`）、温度（MOS `70°C` / 线圈 `80°C`）、通信超时（`100 ms`）自动急停失能。
+
+---
+
+## 2. 推荐 4 步测试命令（当前 3 颗均接 CAN1 / `--channel 0`，单电机 + 多电机完整保留）
+
+### Step 1：设备枚举 + 只读寄存器与实时状态自检（不使能，绝对安全）
 
 ```bash
-python3 01-motors/test/test_01_read_status.py --motor both
+# 枚举在线双路 USB2CANFD 与权限状态
+python3 01-motors/test/test_01_read_status.py --list-devices
+
+# 单颗自检（CAN1 = --channel 0）
+python3 01-motors/test/test_01_read_status.py --motor 11 --channel 0
+python3 01-motors/test/test_01_read_status.py --motor 12 --channel 0
+python3 01-motors/test/test_01_read_status.py --motor 33 --channel 0
+
+# 多颗联合自检
+python3 01-motors/test/test_01_read_status.py --motor both --channel 0
+python3 01-motors/test/test_01_read_status.py --motor all  --channel 0
+python3 01-motors/test/test_01_read_status.py --motor legs --channel 0
 ```
 
-- 检查 `CTRL_MODE`、`PMAX/VMAX/TMAX`、`MST_ID/ESC_ID` 是否与标定一致；
-- 手掰两颗电机，确认 `0x11` 与 `0x12` 角度各自独立变化、不串 ID，且 `T_mos / T_rotor` 与 `err` 显示正常。
-
-### Step 2：MIT 零力 + 柔和阻尼首测
+### Step 2：MIT 零力 + 柔和阻尼首测（架空安全后执行）
 
 ```bash
-python3 01-motors/test/test_02_mit_damping.py --motor both --kd 0.5
+# 单颗阻尼
+python3 01-motors/test/test_02_mit_damping.py --motor 11 --channel 0 --kd 0.5
+python3 01-motors/test/test_02_mit_damping.py --motor 12 --channel 0 --kd 0.5
+python3 01-motors/test/test_02_mit_damping.py --motor 33 --channel 0 --kd-3507 0.2
+
+# 多颗联合阻尼
+python3 01-motors/test/test_02_mit_damping.py --motor both --channel 0 --kd 0.5
+python3 01-motors/test/test_02_mit_damping.py --motor all  --channel 0 --kd 0.5 --kd-3507 0.2
 ```
 
-- 先跑 3 s 零力（`kp=0, kd=0`），再跑 8 s 柔和阻尼（`kp=0, kd=0.5`）；
-- 手掰有平滑阻尼感、无异常抖动或报错即通过；随时可 `Ctrl+C` 自动失能退出。
-
-### Step 3：MIT 小幅低频正弦跟踪测试（以当前上电位置 `q0` 为基准，防跳变）
+### Step 3：MIT 小幅低频正弦跟踪测试
 
 ```bash
-# 先单颗测试 0x11 (DM4310P)
-python3 01-motors/test/test_03_mit_sine.py --motor 11 --amp 0.3 --freq 0.5 --kp 8.0 --kd 0.8
+# 单颗正弦
+python3 01-motors/test/test_03_mit_sine.py --motor 11 --channel 0 --amp 0.3 --freq 0.5 --kp 8.0 --kd 0.8
+python3 01-motors/test/test_03_mit_sine.py --motor 12 --channel 0 --amp 0.3 --freq 0.5 --kp 8.0 --kd 0.8
+python3 01-motors/test/test_03_mit_sine.py --motor 33 --channel 0 --amp 0.3 --freq 0.5 --kp-3507 4.0 --kd-3507 0.3
 
-# 再单颗测试 0x12 (DM4310)
-python3 01-motors/test/test_03_mit_sine.py --motor 12 --amp 0.3 --freq 0.5 --kp 8.0 --kd 0.8
-
-# 最后两颗同步测试
-python3 01-motors/test/test_03_mit_sine.py --motor both --amp 0.3 --freq 0.5 --kp 8.0 --kd 0.8
+# 多颗联合正弦（200 Hz）
+python3 01-motors/test/test_03_mit_sine.py --motor both --channel 0 --amp 0.3 --freq 0.5 --kp 8.0 --kd 0.8
+python3 01-motors/test/test_03_mit_sine.py --motor all  --channel 0 --amp 0.3 --freq 0.5 --kp 8.0 --kd 0.8 --kp-3507 4.0 --kd-3507 0.3
 ```
 
-- 含 0.5 s 刚度平滑抬升、跟踪误差超限（`0.8 rad`）、温度超限（MOS `70°C` / 线圈 `80°C`）、通信超时（`100 ms`）自动急停失能。
-
-### Step 4：单路普通 USB2CAN 刷新率与延迟压测
+### Step 4：刷新率与延迟压测（支持硬件批量提交 `send_can_batch`）
 
 ```bash
-# 当前 2 颗电机压测（不使能安全模式）
-python3 01-motors/test/test_04_rate_benchmark.py --motor both --cycles 500
+# 2 颗 / 3 颗不使能压测
+python3 01-motors/test/test_04_rate_benchmark.py --motor both --channel 0 --cycles 500
+python3 01-motors/test/test_04_rate_benchmark.py --motor all  --channel 0 --cycles 500
 
-# 当前 2 颗电机零力 MIT 压测
-python3 01-motors/test/test_04_rate_benchmark.py --motor both --mit-zero --cycles 500
+# 2 颗 / 3 颗 / 10 颗零力 MIT 压测
+python3 01-motors/test/test_04_rate_benchmark.py --motor both --channel 0 --mit-zero --cycles 1000
+python3 01-motors/test/test_04_rate_benchmark.py --motor all  --channel 0 --mit-zero --cycles 1000
+python3 01-motors/test/test_04_rate_benchmark.py --motor legs --channel 0 --mit-zero --cycles 1000
 
-# 后续接满腿部 10 颗电机一键压测
-python3 01-motors/test/test_04_rate_benchmark.py --mit-zero --cycles 500 \
-  --ids 11:A1,12:A2,13:A3,14:A4,15:A5,21:B1,22:B2,23:B3,24:B4,25:B5
+# 同一台设备双路（ch0 + ch1）同时压测示例（如左腿 CAN1 + 右腿 CAN2）
+python3 01-motors/test/test_04_rate_benchmark.py --sn 987313FA003F94271B301410CE4E9CE7 \
+  --mit-zero --cycles 1000 --ids ch0:11:A1,ch0:12:A2,ch1:21:B1,ch1:22:B2
+```
+
+### 离线单元测试（无硬件依赖）
+
+```bash
+python3 -m unittest 01-motors/test/test_offline_dmcan_fd.py -v
 ```

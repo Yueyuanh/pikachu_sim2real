@@ -46,3 +46,8 @@ safety:
   can_timeout_ms: 40.0               # 任一电机超过 40ms 未回帧触发急停
   servo_timeout_ms: 80.0             # 舵机通信超时保护
   initial_torque_scale: 0.5          # 首次吊装上机可将输出安全限幅先设 0.5 再逐步放开至 1.0
+  # 部署层指令硬钳位（不改上游训练 XML，兼容双足/四足旧模型同时彻底防止头部撞躯干）
+  # 依据：V038 真实凹面 STL 净空扫描（docs/v038_rom_and_interference.md）
+  joint_target_clamp_rad:
+    head_pitch: [-0.7854, 0.1745]    # [-45.0°, +10.0°]：保留 -45° 给四足爬行抬头，封死低头穿模
+    head_roll:  [-0.1745, 0.2094]    # [-10.0°, +12.0°]：覆盖正常步态，封死左右歪头撞颈/肩
