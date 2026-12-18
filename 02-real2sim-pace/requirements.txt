@@ -1,0 +1,7 @@
+# 使用现有 mjlab_pikachu .venv；算法依赖与 reference/pace-sim2real-mjlab 对齐。
+cmaes==0.12.0
+numpy>=2.1
+PyYAML>=6
+mujoco>=3.3
+torch>=2.5
+matplotlib>=3.8
