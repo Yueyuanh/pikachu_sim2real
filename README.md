@@ -7,6 +7,8 @@
 
 本仓库是 **Pikachu 23-DoF 人形机器人** 的专职 **Sim2Real 工程主仓**，覆盖从 **达妙电机 + 舵机底层标定 → PACE 悬空 Real2Sim 仿真对齐 → 上游 ONNX 契约校验 → 部署同源独立 MuJoCo 验收 → 真机 Python ONNX 全身闭环部署** 的端到端标准作业流程（SOP）。
 
+> **实时进度与交接看板**：查看当前 Pipeline 跑到哪一步、全部实机测试结果与 Bug 台账，请直达 👉 [**`docs/HANDOVER.md`**](docs/HANDOVER.md)（配合根目录 [`AGENTS.md`](AGENTS.md) 常驻规则持续自动更新）。
+>
 > **双仓协作边界**
 > - **上游训练仓**（`pikachu_playground/mjlab_pikachu`）：已完成初版全身 RL 策略训练与同仿真环境 Sim2Sim；后续接收本仓回灌的 PACE 校准物理参数进行重训，并向本仓交付 `policy.onnx`、`policy_meta.yaml` 与 MJCF 快照。
 > - **本仓**（`pikachu_sim2real`）：专注真实硬件驱动（双路普通达妙 USB2CAN + 德晟 DSPower 舵机 + HiPNUC HI13 IMU）、物理辨识对齐、脱离训练框架的独立 ONNX 闭环验收与真机安全部署；首版采用 **Python（串口 USB2CAN 驱动 + `onnxruntime`）** 快速跑通，架构上保留后续升级 USB2CANFD / C++ 的清晰边界。
