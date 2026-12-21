@@ -1,0 +1,161 @@
+{
+  "robot_model": "pikachu_v038",
+  "exported_at": "2026-12-21 14:50:56 +0800",
+  "source_runs": [
+    "20261221_115641_026799_mujoco",
+    "20261221_113745_194474_mujoco",
+    "20261221_112047_275489_mujoco",
+    "20261221_110454_130815_mujoco"
+  ],
+  "timing": {
+    "can_lower_delay_s": 0.0,
+    "can_upper_delay_s": 0.0,
+    "servo_bus_delay_s": 0.02
+  },
+  "joints": {
+    "left_hip_pitch_joint": {
+      "armature_kgm2": 0.014434,
+      "damping_nms": 0.09182,
+      "friction_nm": 0.13057,
+      "bias_rad": -0.00611,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "left_hip_roll_joint": {
+      "armature_kgm2": 0.024439,
+      "damping_nms": 0.29392,
+      "friction_nm": 0.20552,
+      "bias_rad": -0.04334,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "left_hip_yaw_joint": {
+      "armature_kgm2": 0.04158,
+      "damping_nms": 0.36419,
+      "friction_nm": 0.45082,
+      "bias_rad": -0.05466,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "left_knee_joint": {
+      "armature_kgm2": 0.009759,
+      "damping_nms": 0.10843,
+      "friction_nm": 0.10504,
+      "bias_rad": -0.01739,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "left_ankle_joint": {
+      "armature_kgm2": 0.005024,
+      "damping_nms": 0.187,
+      "friction_nm": 0.03733,
+      "bias_rad": 0.03536,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "right_hip_pitch_joint": {
+      "armature_kgm2": 0.010832,
+      "damping_nms": 0.11116,
+      "friction_nm": 0.15177,
+      "bias_rad": 0.00736,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "right_hip_roll_joint": {
+      "armature_kgm2": 0.012774,
+      "damping_nms": 0.45754,
+      "friction_nm": 0.12609,
+      "bias_rad": -0.05016,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "right_hip_yaw_joint": {
+      "armature_kgm2": 0.027072,
+      "damping_nms": 0.35032,
+      "friction_nm": 0.37201,
+      "bias_rad": 0.01399,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "right_knee_joint": {
+      "armature_kgm2": 0.011488,
+      "damping_nms": 0.33322,
+      "friction_nm": 0.13007,
+      "bias_rad": 0.05214,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "right_ankle_joint": {
+      "armature_kgm2": 0.007608,
+      "damping_nms": 0.16228,
+      "friction_nm": 0.5081,
+      "bias_rad": -0.04759,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "left_arm_pitch_joint": {
+      "armature_kgm2": 0.000908,
+      "damping_nms": 0.2168,
+      "friction_nm": 0.68011,
+      "bias_rad": -0.05781,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "left_arm_roll_joint": {
+      "armature_kgm2": 0.020663,
+      "damping_nms": 0.08388,
+      "friction_nm": 0.17772,
+      "bias_rad": 0.07944,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "left_arm_yaw_joint": {
+      "armature_kgm2": 0.0015,
+      "damping_nms": 0.0365,
+      "friction_nm": 0.03809,
+      "bias_rad": 0.02591,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "left_elbow_joint": {
+      "armature_kgm2": 0.004189,
+      "damping_nms": 0.5176,
+      "friction_nm": 0.05596,
+      "bias_rad": 0.05278,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "right_arm_pitch_joint": {
+      "armature_kgm2": 0.005379,
+      "damping_nms": 0.18129,
+      "friction_nm": 0.58587,
+      "bias_rad": 0.03126,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "right_arm_roll_joint": {
+      "armature_kgm2": 0.012942,
+      "damping_nms": 0.05264,
+      "friction_nm": 0.14809,
+      "bias_rad": 0.04851,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "right_arm_yaw_joint": {
+      "armature_kgm2": 0.001036,
+      "damping_nms": 0.10513,
+      "friction_nm": 0.15914,
+      "bias_rad": -0.00683,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "right_elbow_joint": {
+      "armature_kgm2": 0.001518,
+      "damping_nms": 0.25257,
+      "friction_nm": 0.07214,
+      "bias_rad": 0.02289,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    }
+  }
+}

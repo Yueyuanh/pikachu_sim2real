@@ -1,49 +1,132 @@
 # =============================================================================
-# PACE Real2Sim 辨识产物模板（Stage 02 CMA-ES 拟合后自动覆写）
-# 对应论文：PACE (Bjelonic et al., IJRR 2026) 最小物理参数集
+# PACE Real2Sim 辨识产物（由 02-real2sim-pace/export_to_mjlab 自动导出）
 # =============================================================================
 
 metadata:
-  status: "TEMPLATE_NOT_YET_IDENTIFIED"
-  dataset_id: "TBD"
-  excitation_signal: "chirp_0.1_to_2.0_hz"
-  identified_date: "TBD"
-  validation_phase_rmse_rad: null
-
-# 全局通信与控制延迟（单路 USB2CANFD 挂 10 电机 + Python 主循环）
+  status: IDENTIFIED
+  dataset_id: 20261221_115641_026799_mujoco, 20261221_113745_194474_mujoco, 20261221_112047_275489_mujoco,
+    20261221_110454_130815_mujoco
+  excitation_signal: v038_collision_free_chirp_0.2_to_2.5_hz
+  identified_date: 2026-12-21 14:50:56 +0800
+  # BUG-049：此值来自四组训练汇总的最大 RMSE。独立验证结果见 docs/HANDOVER.md。
+  validation_phase_rmse_rad: 0.00686
 timing:
-  can_lower_delay_s: 0.010    # TODO: Stage 1 实测 + Stage 2 CMA-ES 拟合
-  can_upper_delay_s: 0.010
-  servo_bus_delay_s: 0.020
-
-# 按关节辨识结果（供 02-real2sim-pace/export_to_mjlab 回灌 mjlab_pikachu，及 04-sim2sim-onnx 注入）
-# 参数含义：
-#   armature_kgm2 : 等效输出轴电枢惯量 J_a（含转子惯量 * n^2 与减速器等效惯量）
-#   damping_nms   : 粘滞阻尼 d [N*m*s/rad]
-#   friction_nm   : 库伦干摩擦 f_c [N*m]
-#   bias_rad      : 编码器零偏 q_bias [rad]
+  can_lower_delay_s: 0.0
+  can_upper_delay_s: 0.0
+  servo_bus_delay_s: 0.02
 joints:
-  left_hip_pitch:    {armature_kgm2: 0.0022, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
-  left_hip_roll:     {armature_kgm2: 0.0024, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
-  left_hip_yaw:      {armature_kgm2: 0.0024, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
-  left_knee:         {armature_kgm2: 0.0024, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
-  left_ankle_pitch:  {armature_kgm2: 0.0024, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
-  right_hip_pitch:   {armature_kgm2: 0.0022, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
-  right_hip_roll:    {armature_kgm2: 0.0024, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
-  right_hip_yaw:     {armature_kgm2: 0.0024, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
-  right_knee:        {armature_kgm2: 0.0024, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
-  right_ankle_pitch: {armature_kgm2: 0.0024, damping_nms: 0.10, friction_nm: 0.15, bias_rad: 0.0}
-  left_arm_pitch:    {armature_kgm2: 0.0022, damping_nms: 0.08, friction_nm: 0.10, bias_rad: 0.0}
-  left_arm_roll:     {armature_kgm2: 0.0024, damping_nms: 0.08, friction_nm: 0.10, bias_rad: 0.0}
-  left_arm_yaw:      {armature_kgm2: 0.0004, damping_nms: 0.05, friction_nm: 0.06, bias_rad: 0.0}
-  left_elbow:        {armature_kgm2: 0.0024, damping_nms: 0.08, friction_nm: 0.10, bias_rad: 0.0}
-  right_arm_pitch:   {armature_kgm2: 0.0022, damping_nms: 0.08, friction_nm: 0.10, bias_rad: 0.0}
-  right_arm_roll:    {armature_kgm2: 0.0024, damping_nms: 0.08, friction_nm: 0.10, bias_rad: 0.0}
-  right_arm_yaw:     {armature_kgm2: 0.0004, damping_nms: 0.05, friction_nm: 0.06, bias_rad: 0.0}
-  right_elbow:       {armature_kgm2: 0.0024, damping_nms: 0.08, friction_nm: 0.10, bias_rad: 0.0}
-  head_pitch:        {armature_kgm2: 0.0024, damping_nms: 0.06, friction_nm: 0.08, bias_rad: 0.0}
-  head_roll:         {armature_kgm2: 0.0024, damping_nms: 0.06, friction_nm: 0.08, bias_rad: 0.0}
-  # 舵机等效建模（位置环刚度/阻尼与最大角速度限幅）
-  servo_joint_1:     {armature_kgm2: 0.0005, damping_nms: 0.05, friction_nm: 0.02, bias_rad: 0.0}
-  servo_joint_2:     {armature_kgm2: 0.0005, damping_nms: 0.05, friction_nm: 0.02, bias_rad: 0.0}
-  servo_joint_3:     {armature_kgm2: 0.0005, damping_nms: 0.05, friction_nm: 0.02, bias_rad: 0.0}
+  left_hip_pitch:
+    armature_kgm2: 0.014434
+    damping_nms: 0.09182
+    friction_nm: 0.13057
+    bias_rad: -0.00611
+  left_hip_roll:
+    armature_kgm2: 0.024439
+    damping_nms: 0.29392
+    friction_nm: 0.20552
+    bias_rad: -0.04334
+  left_hip_yaw:
+    armature_kgm2: 0.04158
+    damping_nms: 0.36419
+    friction_nm: 0.45082
+    bias_rad: -0.05466
+  left_knee:
+    armature_kgm2: 0.009759
+    damping_nms: 0.10843
+    friction_nm: 0.10504
+    bias_rad: -0.01739
+  left_ankle_pitch:
+    armature_kgm2: 0.005024
+    damping_nms: 0.187
+    friction_nm: 0.03733
+    bias_rad: 0.03536
+  right_hip_pitch:
+    armature_kgm2: 0.010832
+    damping_nms: 0.11116
+    friction_nm: 0.15177
+    bias_rad: 0.00736
+  right_hip_roll:
+    armature_kgm2: 0.012774
+    damping_nms: 0.45754
+    friction_nm: 0.12609
+    bias_rad: -0.05016
+  right_hip_yaw:
+    armature_kgm2: 0.027072
+    damping_nms: 0.35032
+    friction_nm: 0.37201
+    bias_rad: 0.01399
+  right_knee:
+    armature_kgm2: 0.011488
+    damping_nms: 0.33322
+    friction_nm: 0.13007
+    bias_rad: 0.05214
+  right_ankle_pitch:
+    armature_kgm2: 0.007608
+    damping_nms: 0.16228
+    friction_nm: 0.5081
+    bias_rad: -0.04759
+  left_arm_pitch:
+    armature_kgm2: 0.000908
+    damping_nms: 0.2168
+    friction_nm: 0.68011
+    bias_rad: -0.05781
+  left_arm_roll:
+    armature_kgm2: 0.020663
+    damping_nms: 0.08388
+    friction_nm: 0.17772
+    bias_rad: 0.07944
+  left_arm_yaw:
+    armature_kgm2: 0.0015
+    damping_nms: 0.0365
+    friction_nm: 0.03809
+    bias_rad: 0.02591
+  left_elbow:
+    armature_kgm2: 0.004189
+    damping_nms: 0.5176
+    friction_nm: 0.05596
+    bias_rad: 0.05278
+  right_arm_pitch:
+    armature_kgm2: 0.005379
+    damping_nms: 0.18129
+    friction_nm: 0.58587
+    bias_rad: 0.03126
+  right_arm_roll:
+    armature_kgm2: 0.012942
+    damping_nms: 0.05264
+    friction_nm: 0.14809
+    bias_rad: 0.04851
+  right_arm_yaw:
+    armature_kgm2: 0.001036
+    damping_nms: 0.10513
+    friction_nm: 0.15914
+    bias_rad: -0.00683
+  right_elbow:
+    armature_kgm2: 0.001518
+    damping_nms: 0.25257
+    friction_nm: 0.07214
+    bias_rad: 0.02289
+  head_pitch:
+    armature_kgm2: 0.0024
+    damping_nms: 0.06
+    friction_nm: 0.08
+    bias_rad: 0.0
+  head_roll:
+    armature_kgm2: 0.0024
+    damping_nms: 0.06
+    friction_nm: 0.08
+    bias_rad: 0.0
+  head_yaw:
+    armature_kgm2: 0.0024
+    damping_nms: 0.1
+    friction_nm: 0.1
+    bias_rad: 0.0
+  tail_pitch:
+    armature_kgm2: 0.0024
+    damping_nms: 0.1
+    friction_nm: 0.1
+    bias_rad: 0.0
+  tail_yaw:
+    armature_kgm2: 0.0024
+    damping_nms: 0.1
+    friction_nm: 0.1
+    bias_rad: 0.0
