@@ -19,7 +19,8 @@ mjlab:
 runtime:
   control_freq_hz: 200.0            # 推荐采集与 PACE 拟合统一频率（dt = 0.005 s）
   pace_dt_s: 0.005                  # 输出给 mjlab.sysid 的严格均匀时间步长
-  goto_neutral_duration_s: 3.0      # 上电使能后从当前角平滑过渡到悬空中性态的最短时长
+  # 网页训练与验证直接使用下面的进位参数。STL 扫描由步骤 2 手动触发。
+  goto_neutral_duration_s: 3.0      # 仅所选关节从实测角平滑过渡至扫频中性位的最短时长
   goto_neutral_max_vel_rad_s: 0.6   # 平滑过渡最大角速度（rad/s ≈ 34°/s）
   chirp_ramp_s: 0.5                 # Chirp 首尾余弦缓启停窗
   return_neutral_duration_s: 2.0    # 扫频结束后平滑回到中性态再失能
@@ -128,7 +129,8 @@ groups:
 #   - positive_motion_zh: FK 实测验证的“URDF 角度增大(+)”物理方向人话描述
 #   - xml_range_deg: V038 MJCF 理论硬限位 [min, max]
 #   - safe_range_deg: 真实凹面 STL >= 5 mm 安全限位 [min, max]（软件强钳位）
-#   - chirp_center_deg / chirp_amp_deg / chirp_freq_hz: 悬空 PACE 推荐扫频框
+#   - chirp_amp_deg: PACE 独立基础幅度，实机沿用原有效值；不再受 PD 正弦幅度影响。
+#   - twin_l3_amp_deg: 仅数字孪生 L3 试验幅度。两档都要乘阶段缩放，实际指令范围还受相位、缓启停窗和安全框限制。
 #   - test_kp / test_kd / test_torque_nm / test_vel_rad_s: 悬空安全测试 MIT 参数与软限
 #   - recommended_cal_method:
 #       "hard_stop_low"  : 轻抵下限机械硬限位标定（推荐优先！重复精度 ±0.2°）
@@ -146,7 +148,8 @@ joints:
     xml_range_deg: [-139.8, 139.8]
     safe_range_deg: [-45.0, 115.0]
     chirp_center_deg: 10.0
-    chirp_amp_deg: 22.0
+    chirp_amp_deg: 8.0
+    twin_l3_amp_deg: 18.0
     chirp_freq_hz: [0.2, 2.5]
     test_kp: 10.0
     test_kd: 1.0
@@ -163,7 +166,8 @@ joints:
     xml_range_deg: [-14.9, 14.9]
     safe_range_deg: [-5.0, 14.0]
     chirp_center_deg: 5.0
-    chirp_amp_deg: 6.0
+    chirp_amp_deg: 5.5
+    twin_l3_amp_deg: 6.0
     chirp_freq_hz: [0.2, 2.5]
     test_kp: 8.0
     test_kd: 0.8
@@ -180,7 +184,8 @@ joints:
     xml_range_deg: [-14.9, 14.9]
     safe_range_deg: [-14.0, 14.0]
     chirp_center_deg: 0.0
-    chirp_amp_deg: 10.0
+    chirp_amp_deg: 6.0
+    twin_l3_amp_deg: 10.0
     chirp_freq_hz: [0.2, 2.5]
     test_kp: 8.0
     test_kd: 0.8
@@ -197,7 +202,8 @@ joints:
     xml_range_deg: [-30.0, 90.0]
     safe_range_deg: [-25.0, 80.0]
     chirp_center_deg: 20.0
-    chirp_amp_deg: 22.0
+    chirp_amp_deg: 8.0
+    twin_l3_amp_deg: 18.0
     chirp_freq_hz: [0.2, 2.5]
     test_kp: 10.0
     test_kd: 1.0
@@ -214,7 +220,8 @@ joints:
     xml_range_deg: [-45.3, 60.2]
     safe_range_deg: [-40.0, 55.0]
     chirp_center_deg: 5.0
-    chirp_amp_deg: 22.0
+    chirp_amp_deg: 10.0
+    twin_l3_amp_deg: 18.0
     chirp_freq_hz: [0.2, 2.5]
     test_kp: 6.0
     test_kd: 0.6
@@ -232,7 +239,8 @@ joints:
     xml_range_deg: [-139.8, 139.8]
     safe_range_deg: [-115.0, 45.0]
     chirp_center_deg: -10.0
-    chirp_amp_deg: 22.0
+    chirp_amp_deg: 8.0
+    twin_l3_amp_deg: 18.0
     chirp_freq_hz: [0.2, 2.5]
     test_kp: 10.0
     test_kd: 1.0
@@ -249,7 +257,8 @@ joints:
     xml_range_deg: [-14.9, 14.9]
     safe_range_deg: [-14.0, 5.0]
     chirp_center_deg: -5.0
-    chirp_amp_deg: 6.0
+    chirp_amp_deg: 5.5
+    twin_l3_amp_deg: 6.0
     chirp_freq_hz: [0.2, 2.5]
     test_kp: 8.0
     test_kd: 0.8
@@ -266,7 +275,8 @@ joints:
     xml_range_deg: [-14.9, 14.9]
     safe_range_deg: [-14.0, 14.0]
     chirp_center_deg: 0.0
-    chirp_amp_deg: 10.0
+    chirp_amp_deg: 6.0
+    twin_l3_amp_deg: 10.0
     chirp_freq_hz: [0.2, 2.5]
     test_kp: 8.0
     test_kd: 0.8
@@ -283,7 +293,8 @@ joints:
     xml_range_deg: [-90.0, 30.0]
     safe_range_deg: [-80.0, 25.0]
     chirp_center_deg: -20.0
-    chirp_amp_deg: 22.0
+    chirp_amp_deg: 8.0
+    twin_l3_amp_deg: 18.0
     chirp_freq_hz: [0.2, 2.5]
     test_kp: 10.0
     test_kd: 1.0
@@ -300,7 +311,8 @@ joints:
     xml_range_deg: [-60.2, 45.3]
     safe_range_deg: [-55.0, 40.0]
     chirp_center_deg: -5.0
-    chirp_amp_deg: 22.0
+    chirp_amp_deg: 10.0
+    twin_l3_amp_deg: 18.0
     chirp_freq_hz: [0.2, 2.5]
     test_kp: 6.0
     test_kd: 0.6
@@ -318,7 +330,8 @@ joints:
     xml_range_deg: [-135.0, 135.0]
     safe_range_deg: [-120.0, 120.0]
     chirp_center_deg: 0.0
-    chirp_amp_deg: 25.0
+    chirp_amp_deg: 8.0
+    twin_l3_amp_deg: 18.0
     chirp_freq_hz: [0.2, 2.5]
     test_kp: 8.0
     test_kd: 0.8
@@ -335,7 +348,8 @@ joints:
     xml_range_deg: [-90.0, 90.0]
     safe_range_deg: [-85.0, 27.0]
     chirp_center_deg: -30.0
-    chirp_amp_deg: 20.0
+    chirp_amp_deg: 8.0
+    twin_l3_amp_deg: 16.0
     chirp_freq_hz: [0.2, 2.5]
     test_kp: 8.0
     test_kd: 0.8
@@ -352,7 +366,8 @@ joints:
     xml_range_deg: [-135.0, 135.0]
     safe_range_deg: [-120.0, 120.0]
     chirp_center_deg: 0.0
-    chirp_amp_deg: 25.0
+    chirp_amp_deg: 8.0
+    twin_l3_amp_deg: 20.0
     chirp_freq_hz: [0.2, 2.5]
     test_kp: 4.0
     test_kd: 0.3
@@ -369,7 +384,8 @@ joints:
     xml_range_deg: [-90.0, 90.0]
     safe_range_deg: [-80.0, 80.0]
     chirp_center_deg: 0.0
-    chirp_amp_deg: 25.0
+    chirp_amp_deg: 8.0
+    twin_l3_amp_deg: 20.0
     chirp_freq_hz: [0.2, 2.5]
     test_kp: 8.0
     test_kd: 0.8
@@ -387,7 +403,8 @@ joints:
     xml_range_deg: [-135.0, 135.0]
     safe_range_deg: [-120.0, 120.0]
     chirp_center_deg: 0.0
-    chirp_amp_deg: 25.0
+    chirp_amp_deg: 8.0
+    twin_l3_amp_deg: 18.0
     chirp_freq_hz: [0.2, 2.5]
     test_kp: 8.0
     test_kd: 0.8
@@ -404,7 +421,8 @@ joints:
     xml_range_deg: [-90.0, 90.0]
     safe_range_deg: [-27.0, 85.0]
     chirp_center_deg: 30.0
-    chirp_amp_deg: 20.0
+    chirp_amp_deg: 8.0
+    twin_l3_amp_deg: 16.0
     chirp_freq_hz: [0.2, 2.5]
     test_kp: 8.0
     test_kd: 0.8
@@ -421,7 +439,8 @@ joints:
     xml_range_deg: [-135.0, 135.0]
     safe_range_deg: [-120.0, 120.0]
     chirp_center_deg: 0.0
-    chirp_amp_deg: 25.0
+    chirp_amp_deg: 8.0
+    twin_l3_amp_deg: 20.0
     chirp_freq_hz: [0.2, 2.5]
     test_kp: 4.0
     test_kd: 0.3
@@ -438,7 +457,8 @@ joints:
     xml_range_deg: [-90.0, 90.0]
     safe_range_deg: [-80.0, 80.0]
     chirp_center_deg: 0.0
-    chirp_amp_deg: 25.0
+    chirp_amp_deg: 8.0
+    twin_l3_amp_deg: 20.0
     chirp_freq_hz: [0.2, 2.5]
     test_kp: 8.0
     test_kd: 0.8

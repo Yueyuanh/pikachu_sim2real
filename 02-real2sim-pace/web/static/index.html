@@ -139,7 +139,7 @@
           <div id="cal-summary" class="status-box mb-8">正在读取标定配置…</div>
           <div class="table-wrap max-h-300">
             <table id="cal-table">
-              <thead><tr><th>关节</th><th>ID</th><th>型号</th><th>方向</th><th>零偏</th><th>实机 Kp / Kd</th><th>扫频幅值</th><th>零点</th><th>映射</th></tr></thead>
+              <thead><tr><th>关节</th><th>ID</th><th>型号</th><th>方向</th><th>零偏</th><th>实机 Kp / Kd</th><th>基础幅度 / 孪生 L3</th><th>零点</th><th>映射</th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
@@ -157,7 +157,7 @@
           <div>
             <div class="panel-kicker">步骤 2 / 6</div>
             <h2>采集方案配置与安全预检</h2>
-            <p class="hint">按渐进安全流程选择 单关节 (L2) → 单肢体 (L3) → 半身 (L4)。预检会在发指令前扫描整段轨迹的真实 STL 表面净空。</p>
+            <p class="hint">按单关节 (L2) → 单肢体 (L3) → 半身 (L4) 选择采集对象。STL 扫描仅在点击「运行预检」时执行。</p>
           </div>
         </div>
 
@@ -179,6 +179,10 @@
               </div>
             </label>
 
+            <label class="check-inline mt-12 twin-only hidden" id="wrap-twin-l3">
+              <input id="cb-twin-l3" type="checkbox" onchange="onPlanChanged()" />
+              试用孪生 L3 扩大幅度（仅仿真，取消勾选可预演实机基础幅度）
+            </label>
             <details class="adv mt-10">
               <summary>高级参数（默认随分级自动设定，一般无需修改）</summary>
               <div class="grid-3 mt-8">
@@ -186,7 +190,7 @@
                 <label class="field">幅值缩放<input id="in-amp-scale" type="number" step="0.05" min="0.2" max="1.0" value="0.70" oninput="onPlanChanged()" /></label>
                 <label class="field">增益缩放 Kp<input id="in-kp-scale" type="number" step="0.05" min="0.3" max="1.0" value="0.85" oninput="onPlanChanged()" /></label>
               </div>
-              <p class="hint-sm mt-8">注：服务端会将幅值 / 频率钳位到所选分级上限；跨增益验证集会自动在此基础上降 Kp 0.72×、幅值 0.72×、频率 0.75×。</p>
+              <p class="hint-sm mt-8">PACE 独立设置幅度。只有数字孪生 L3 使用扩大档。跨增益验证按 Kp ×0.72、幅度 ×0.88、频率 ×0.80 调整，各项有下限。</p>
             </details>
 
             <label class="check-inline mt-12 twin-only" id="wrap-realtime">
@@ -198,11 +202,11 @@
           <div class="col-stack">
             <div class="subcard">
               <div class="subcard-head">
-                <h3>STL 几何防干涉预检</h3>
+                <h3>STL 净空预检（可选）</h3>
                 <button id="btn-preflight" class="btn btn-primary btn-sm" data-busy-lock onclick="runPreflight(this)">运行预检</button>
               </div>
               <div id="preflight-box" class="status-box">尚未对当前方案运行预检。</div>
-              <p class="hint-sm mt-8">要求最小净空 ≥ 5.0 mm。修改分级 / 对象 / 参数后需重新预检。</p>
+              <p class="hint-sm mt-8">从中性位模拟训练扫频，净空门限 5.0 mm。实际起姿到中性位的路径需现场确认。</p>
             </div>
 
             <div class="subcard" id="safety-card">
@@ -235,7 +239,7 @@
           <div>
             <div class="panel-kicker">步骤 3 / 6</div>
             <h2>采集训练集 + 跨增益验证集</h2>
-            <p class="hint">动作顺序：预写当前角 → 1.5 s 柔和接入 → 慢进中性位 → 保持 → Chirp 扫频 → 慢回中性 → 阻尼刹车 → 三次失能。同一分组需各采 1 轮训练集与验证集。</p>
+            <p class="hint">两种采集都不扫描 STL。仅所选关节从当前角度柔和接入，慢速移至中性位，保持 0.5 秒后扫频。结束后回中性位、阻尼刹车并失能。</p>
           </div>
         </div>
 

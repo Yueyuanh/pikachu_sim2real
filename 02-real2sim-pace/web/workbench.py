@@ -7,7 +7,7 @@ held-out cross-gain validator, and guarded exporter:
      using real-equivalent MIT motor contracts & live 3D animation.
   2. `hardware`: connects to the real dual USB2CANFD_D robot (`DMCanFDRig`), enforcing
      the on-site 7-item operator safety checklist, verified direction/zero calibration,
-     firmware register check, and STL geometry preflight.
+     and firmware register checks. STL preflight is a separate manual action.
 """
 
 from __future__ import annotations
@@ -172,6 +172,8 @@ class PaceWebWorkbench:
         if self._is_busy():
             raise RuntimeError("当前有采集或拟合任务正在运行，请先等待完成或点击急停中止后再切换模式")
         with self._lock:
+            if self.mode != mode:
+                self._last_preflight = None
             self.mode = mode
             if twin_target is not None and str(twin_target).strip():
                 self.twin_target = str(twin_target).strip()
@@ -323,7 +325,6 @@ class PaceWebWorkbench:
                 mismatches += 1
             if not j.calibration.is_verified:
                 unverified_cnt += 1
-            amp_deg = min(j.chirp_amp_deg, float(p.get("sine_amp_deg", j.chirp_amp_deg)))
             rows.append(
                 {
                     "name": j.name,
@@ -340,7 +341,8 @@ class PaceWebWorkbench:
                     "real_kd": float(p.get("real_kd", j.test_kd)),
                     "real_tuned": bool(p.get("real_tuned", False)),
                     "chirp_center_deg": round(j.chirp_center_deg, 1),
-                    "effective_amp_deg": round(amp_deg, 1),
+                    "effective_amp_deg": round(j.chirp_amp_deg, 1),
+                    "twin_l3_amp_deg": round(math.degrees(j.twin_l3_amp_rad), 1),
                     "safe_range_deg": [round(j.safe_range_deg[0], 1), round(j.safe_range_deg[1], 1)],
                     "xml_range_deg": [round(j.xml_range_deg[0], 1), round(j.xml_range_deg[1], 1)],
                     "mit_limits": {
@@ -430,22 +432,26 @@ class PaceWebWorkbench:
         self._log(f"已签发 24 小时有效的现场安全检查记录（操作人：{op}）。", "ok")
         return self.get_operator_safety_state()
 
-    def _resolve_experiment_joints(self, *, group: str | None = None, joints: list[str] | None = None):
+    def _resolve_experiment_joints(self, payload: dict[str, Any], stage: str, mode: str):
+        group = payload.get("group") or None
+        joints = payload.get("joints") or None
+        twin_l3 = payload.get("twin_l3") is True
+        if twin_l3 and (mode != "twin_remote" or stage != "L3_limb"):
+            raise ValueError("扩大幅度仅开放给数字孪生 L3")
         cfg = load_pace_config()
         raw_joints = cfg.resolve_joints(
             group=group if (group and not joints) else None,
             joints=joints if joints else None,
             dm_only=True,
         )
-        exp_joints = experiment_joints(raw_joints)
+        exp_joints = experiment_joints(raw_joints, twin_l3=twin_l3)
         label = group if (group and not joints) else ("_".join(j.name for j in exp_joints[:2]) if len(exp_joints) <= 2 else f"custom_{len(exp_joints)}")
         return cfg, exp_joints, label
 
     def run_geometry_preflight(self, payload: dict[str, Any]) -> dict[str, Any]:
         stage = str(payload.get("stage", "L3_limb"))
-        group = payload.get("group") or None
-        joint_list = payload.get("joints") or None
-        cfg, exp_joints, label = self._resolve_experiment_joints(group=group, joints=joint_list)
+        mode_now = self.mode
+        cfg, exp_joints, label = self._resolve_experiment_joints(payload, stage, mode_now)
         stage_cfg = cfg.stages[stage]
         if len(exp_joints) > int(stage_cfg.get("max_active_joints", len(exp_joints))):
             raise ValueError(
@@ -475,6 +481,9 @@ class PaceWebWorkbench:
             "ok": True,
             "stage": stage,
             "group_label": label,
+            "mode": mode_now,
+            "twin_l3": payload.get("twin_l3") is True,
+            "chirp_ranges_deg": schedule.chirp_ranges_deg,
             "joints": [j.name for j in exp_joints],
             "total_duration_s": round(schedule.total_duration_s, 1),
             "chirp_duration_s": round(dur, 1),
@@ -498,12 +507,11 @@ class PaceWebWorkbench:
             raise RuntimeError("当前已有任务正在运行，请等待完成或先点击急停")
 
         stage = str(payload.get("stage", "L3_limb"))
-        group = payload.get("group") or None
-        joint_list = payload.get("joints") or None
         round_kind = str(payload.get("round_kind", "train"))  # "train" | "cross_gain_val"
         real_time = bool(payload.get("real_time", True))
         allow_zero_timeout = bool(payload.get("allow_zero_timeout", False))
-        cfg, exp_joints, label = self._resolve_experiment_joints(group=group, joints=joint_list)
+        mode_now = self.mode
+        cfg, exp_joints, label = self._resolve_experiment_joints(payload, stage, mode_now)
         stage_cfg = cfg.stages[stage]
         if len(exp_joints) > int(stage_cfg.get("max_active_joints", len(exp_joints))):
             raise ValueError(
@@ -525,7 +533,6 @@ class PaceWebWorkbench:
             max_freq = round(max(0.8, max_freq * 0.80), 2)
             label = f"{label}_val"
 
-        mode_now = self.mode
         if mode_now == "hardware":
             # Mandatory on-site safety gate & explicit UI confirmation before touching USB/CAN
             if not bool(payload.get("confirm_enable", False)):
@@ -610,9 +617,12 @@ class PaceWebWorkbench:
                         if ev.get("stage_msg"):
                             self._job["message"] = str(ev["stage_msg"])
                             return
+                        phase = ev.get("phase", "")
+                        if phase == "goto_neutral":
+                            phase = "所选关节慢速移至扫频中性位"
                         self._job["message"] = (
-                            f"阶段：{ev.get('phase', '')} · 步数 {ev.get('step', 0)}/{ev.get('total_steps', 0)} "
-                            f"· 最高 MOS {ev.get('max_mos_c', 28.0):.0f}°C"
+                            f"阶段：{phase} · 步数 {ev.get('step', 0)}/{ev.get('total_steps', 0)} "
+                            f"· 最高 MOS {ev['max_mos_c']:.0f}°C"
                         )
                         trace = self._job["live_trace"]
                         trace.append(
@@ -650,12 +660,13 @@ class PaceWebWorkbench:
                         progress_callback=_on_prog,
                         require_register_check=req_regs,
                         allow_zero_timeout=allow_zero_timeout,
+                        check_geometry=False,  # Web STL scans run only via the step 2 button.
                     )
                 qc = meta.get("resample_qc") or {}
                 ok = (not meta.get("aborted")) and bool(qc.get("passed"))
                 msg = (
                     f"采集完成（QC PASS）：{Path(meta['run_dir']).name} · "
-                    f"{qc.get('sample_rate_hz', 0):.1f} Hz · 最小摆幅 {qc.get('min_amp_deg', 0):.1f}° · "
+                    f"{qc['measured_rate_hz']:.1f} Hz · 最小峰峰值 {qc['min_joint_ptp_deg']:.1f}° · "
                     f"最大误差 {qc.get('max_tracking_err_deg', 0):.1f}°"
                     if ok
                     else f"采集中止或 QC 未通过：{meta.get('abort_reason') or qc.get('reasons')}"
@@ -933,8 +944,8 @@ class PaceWebWorkbench:
                         "joint_names": pm.get("joint_names") or mm.get("joint_names") or [],
                         "passed": bool(pm.get("passed", False)),
                         "aborted": bool(mm.get("aborted", False)),
-                        "sample_rate_hz": round(float(pm.get("sample_rate_hz", 0.0)), 1),
-                        "min_amp_deg": round(float(pm.get("min_amp_deg", 0.0)), 2),
+                        "sample_rate_hz": round(float(pm.get("measured_rate_hz", 0.0)), 1),
+                        "min_amp_deg": round(float(pm.get("min_joint_ptp_deg", 0.0)), 2),
                         "max_tracking_err_deg": round(float(pm.get("max_tracking_err_deg", 0.0)), 2),
                         "kp": ctrl.get("kp") or [],
                         "kd": ctrl.get("kd") or [],

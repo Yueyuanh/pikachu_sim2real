@@ -86,6 +86,7 @@ class JointRecord:
     safe_range_rad: tuple[float, float]
     chirp_center_rad: float
     chirp_amp_rad: float
+    twin_l3_amp_rad: float
     chirp_freq_hz: tuple[float, float]
     test_kp: float
     test_kd: float
@@ -313,6 +314,7 @@ def load_pace_config(
             safe_range_rad=(math.radians(float(safe_lo_deg)), math.radians(float(safe_hi_deg))),
             chirp_center_rad=math.radians(float(pj["chirp_center_deg"])),
             chirp_amp_rad=math.radians(float(pj["chirp_amp_deg"])),
+            twin_l3_amp_rad=math.radians(float(pj.get("twin_l3_amp_deg", pj["chirp_amp_deg"]))),
             chirp_freq_hz=(float(pj["chirp_freq_hz"][0]), float(pj["chirp_freq_hz"][1])),
             test_kp=float(pj["test_kp"]),
             test_kd=float(pj["test_kd"]),

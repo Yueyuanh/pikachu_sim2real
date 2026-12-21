@@ -14,8 +14,10 @@ MAPPING_PATH = REPO_ROOT / "digital_twin/configs/real2twin_mapping.yaml"
 SCHEMA_VERSION = 2
 
 
-def experiment_joints(joints: list[JointRecord], profile_path: Path = PROFILE_PATH) -> list[JointRecord]:
-    """Use the field-tested real gains in both backends; never enlarge the old chirp box."""
+def experiment_joints(
+    joints: list[JointRecord], profile_path: Path = PROFILE_PATH, *, twin_l3: bool = False
+) -> list[JointRecord]:
+    """Share calibrated PD gains only. PACE owns the chirp amplitude."""
     profiles = yaml.safe_load(profile_path.read_text())["joints"]
     result = []
     for j in joints:
@@ -27,8 +29,8 @@ def experiment_joints(joints: list[JointRecord], profile_path: Path = PROFILE_PA
         kp, kd = float(p["real_kp"]), float(p["real_kd"])
         if not (np.isfinite([kp, kd]).all() and 0 < kp <= j.mit_limits.kp_max and 0 <= kd <= j.mit_limits.kd_max):
             raise ValueError(f"无效实验增益：{j.name}")
-        amp = min(j.chirp_amp_rad, math.radians(float(p["sine_amp_deg"])))
-        if amp <= 0:
+        amp = j.twin_l3_amp_rad if twin_l3 else j.chirp_amp_rad
+        if not math.isfinite(amp) or amp <= 0:
             raise ValueError(f"无效实验幅值：{j.name}")
         result.append(replace(j, test_kp=kp, test_kd=kd, chirp_amp_rad=amp))
     return result

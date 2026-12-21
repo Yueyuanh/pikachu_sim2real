@@ -32,7 +32,6 @@ let gPipeline = null;         // { queue: [roundKind...] }
 let gTraceData = null;        // { joint_names, time, des_deg, meas_deg, name }
 let gValData = null;          // { joint_names, time, meas_deg, pred_deg, kind }
 let gConvHist = [];
-let gPreflightSig = '';
 let gExportSel = new Set();
 let gExportTouched = false;
 let gExportViewTab = 'preview';
@@ -76,7 +75,10 @@ function srcBadge(src) {
 }
 function isHw() { return gState?.mode === 'hardware'; }
 function srcMatchesMode(src) { return isHw() ? src === 'hardware' : src !== 'hardware'; }
-function shortJoint(n) { return String(n || '').replace(/_joint$/, ''); }
+function shortJoint(n) {
+  // MJCF and hardware names can differ beyond the "_joint" suffix (ankles).
+  return gState?.calibration?.rows?.find(row => row.mjcf_name === n)?.name ?? n;
+}
 function rad2deg(r) { return r * 180 / Math.PI; }
 
 function setBox(id, html, tone = '') {
@@ -150,7 +152,7 @@ function renderAll(st) {
   if (changed('dsTable', [st.datasets, gDsFilter, planLabel(), st.mode])) renderDatasetsTable(st.datasets || []);
   if (changed('fits', [st.fit_runs, st.mode, st.identified_pace])) { renderFitSelects(st.fit_runs || []); renderFitRunsTable(st.fit_runs || [], true); }
   if (changed('logs', st.logs)) renderLogs(st.logs || []);
-  if (changed('preflight', [st.preflight, planSig()])) renderPreflight(st.preflight);
+  if (changed('preflight', [st.preflight, st.mode, useTwinL3(), planSig()])) renderPreflight(st.preflight);
 
   renderHwReqs(st);
   renderCollectPanel(st);
@@ -190,6 +192,7 @@ function initControls(st) {
 /* ---------------- mode / connection ---------------- */
 function renderMode(st) {
   const hw = st.mode === 'hardware';
+  if (hw) $('cb-twin-l3').checked = false;
   document.body.dataset.mode = st.mode;
   $('btn-mode-twin').className = 'mode-btn' + (hw ? '' : ' active');
   $('btn-mode-hw').className = 'mode-btn' + (hw ? ' active-hw' : '');
@@ -394,10 +397,9 @@ function computeStepStatus(st) {
   // 2
   const pfFresh = isPreflightFresh(st.preflight);
   const safetyOk = !!st.operator_safety?.valid;
-  if (pfFresh && (!hw || safetyOk)) s[2] = ['done', `预检 ✓ ${Number(st.preflight.min_clearance_mm).toFixed(1)} mm`];
-  else if (pfFresh && hw) s[2] = ['warn', '安全记录未签发'];
-  else if (st.preflight) s[2] = ['warn', '方案已改，需重新预检'];
-  else s[2] = ['todo', `${planLabel() || '未选对象'} · 未预检`];
+  if (!planLabel()) s[2] = ['todo', '未选对象'];
+  else if (hw && !safetyOk) s[2] = ['warn', '安全记录未签发'];
+  else s[2] = ['done', pfFresh ? `手动预检 ${Number(st.preflight.min_clearance_mm).toFixed(1)} mm` : '方案已选 · STL 可选'];
   // 3
   const pair = currentPair(st);
   if (job.running && job.kind === 'collect') s[3] = ['running', `采集中 ${Math.round((job.progress || 0) * 100)}%`];
@@ -551,7 +553,7 @@ function renderCalibrationTable(cal, force = false) {
       <td>${r.direction > 0 ? '+1' : '−1'}</td>
       <td>${Number(r.motor_zero_deg).toFixed(1)}°</td>
       <td>${Number(r.real_kp).toFixed(1)} / ${Number(r.real_kd).toFixed(2)}</td>
-      <td>±${Number(r.effective_amp_deg).toFixed(1)}°</td>
+      <td>${Number(r.effective_amp_deg).toFixed(1)}° / ${Number(r.twin_l3_amp_deg).toFixed(1)}°</td>
       <td><span class="badge ${verified ? 'badge-ok' : 'badge-warn'}">${verified ? '已验' : '待验'}</span></td>
       <td><span class="badge ${r.mapping_aligned ? 'badge-ok' : 'badge-err'}">${r.mapping_aligned ? '一致' : '需同步'}</span></td>
     </tr>`;
@@ -575,6 +577,8 @@ function stageCfg() { return (gState?.stages || []).find(s => s.key === gStage);
 
 function selectStage(key, opts = {}) {
   gStage = key;
+  $('wrap-twin-l3').classList.toggle('hidden', key !== 'L3_limb');
+  if (key !== 'L3_limb') $('cb-twin-l3').checked = false;
   document.querySelectorAll('#stage-cards .stage-card').forEach(c => c.classList.toggle('active', c.dataset.stage === key));
   const stg = stageCfg();
   if (stg) {
@@ -623,6 +627,9 @@ function planJoints() {
   const g = (gState?.groups || []).find(x => x.key === t.slice(6));
   return g ? g.joints.slice() : [];
 }
+function useTwinL3() {
+  return !isHw() && gStage === 'L3_limb' && $('cb-twin-l3').checked;
+}
 function planSig() {
   const stg = stageCfg();
   if (!stg) return '';
@@ -634,7 +641,7 @@ function planSig() {
 function isPreflightFresh(pf) {
   if (!pf) return false;
   const sig = [pf.stage, (pf.joints || []).slice().sort().join(','), Number(pf.chirp_duration_s).toFixed(1), Number(pf.amp_scale).toFixed(2), Number(pf.max_freq).toFixed(2)].join('|');
-  return sig === planSig() || gPreflightSig === planSig();
+  return pf.mode === gState?.mode && pf.twin_l3 === useTwinL3() && sig === planSig();
 }
 
 function onPlanChanged() {
@@ -653,6 +660,7 @@ function onPlanChanged() {
 function readCollectPayload(roundKind = 'train') {
   const payload = {
     stage: gStage,
+    twin_l3: useTwinL3(),
     round_kind: roundKind,
     duration_s: Number($('in-duration').value),
     amp_scale: Number($('in-amp-scale').value),
@@ -674,17 +682,17 @@ function renderPreflight(pf) {
     return;
   }
   const txt = `${esc(pf.group_label)} · ${pf.joints.length} 关节 · 总时长 ${pf.total_duration_s} s · 抽样 ${pf.sampled_steps || 0} 姿态 · 最小 STL 净空 <b>${Number(pf.min_clearance_mm).toFixed(2)} mm</b>`;
-  if (isPreflightFresh(pf)) setBox('preflight-box', `✓ 预检通过：${txt}`, 'ok');
-  else setBox('preflight-box', `上次预检（${txt}）与当前方案不一致，请重新预检。`, 'warn');
+  const ranges = Object.entries(pf.chirp_ranges_deg).map(([name, [lo, hi]]) =>
+    `${esc(name)} ${lo.toFixed(2)}° 至 ${hi.toFixed(2)}°`).join('<br>');
+  if (isPreflightFresh(pf)) setBox('preflight-box', `✓ 预检通过：${txt}<br>训练扫频指令范围（已缩放）<br>${ranges}`, 'ok');
+  else setBox('preflight-box', `方案已改，上次预检（${txt}）仅适用于旧方案。`, 'warn');
 }
 
 async function runPreflight(btn) {
   await withLoading(btn, async () => {
     try {
       setBox('preflight-box', '正在扫描整段轨迹的真实凹面 STL 净空…', 'info');
-      const sig = planSig();
       await api('/api/preflight', 'POST', readCollectPayload('train'));
-      gPreflightSig = sig;
       gSig.preflight = null;
       toast('几何预检通过', 'ok');
       await refreshState();
@@ -753,7 +761,6 @@ function collectBlockers(st) {
   if (!planLabel()) out.push(['bad', '未选择测试对象', 2]);
   if (!hw) {
     out.push([st.twin_status?.connected ? 'ok' : 'bad', st.twin_status?.connected ? '数字孪生已连通' : '数字孪生未连通', 1]);
-    out.push([isPreflightFresh(st.preflight) ? 'ok' : 'opt', isPreflightFresh(st.preflight) ? '几何预检已通过' : '未预检当前方案（孪生可跳过，建议先预检）', 2]);
   } else {
     const hs = st.hw_status || {};
     out.push([hs.connected ? 'ok' : 'opt', hs.connected ? 'USB2CANFD_D 已识别' : 'USB2CANFD_D 尚未检测通过', 1]);
@@ -761,7 +768,6 @@ function collectBlockers(st) {
     const rows = st.calibration?.rows || [];
     const unv = planJoints().filter(j => { const r = rows.find(x => x.name === j); return r && !(r.verified_zero && r.verified_direction); });
     out.push([unv.length ? 'bad' : 'ok', unv.length ? `本组 ${unv.length} 颗关节零点/方向未验` : '本组关节标定已验', 1]);
-    out.push([isPreflightFresh(st.preflight) ? 'ok' : 'opt', isPreflightFresh(st.preflight) ? '几何预检已通过' : '未预检（采集时将自动强制校验）', 2]);
     out.push([$('cb-hw-enable-confirm').checked ? 'ok' : 'bad', $('cb-hw-enable-confirm').checked ? '最终使能确认已勾选' : '需勾选右侧「最终使能确认」', 0]);
   }
   return out;
@@ -773,7 +779,7 @@ function renderCollectPanel(st) {
   if (changed('readiness', html)) $('collect-readiness').innerHTML = html;
 
   const stg = stageCfg();
-  const planHtml = `<span>对象 <b>${esc(planLabel() || '—')}</b></span><span>分级 <b>${esc(gStage.split('_')[0])}</b></span><span>时长 <b>${Number($('in-duration').value).toFixed(1)} s</b></span><span>幅值 <b>×${$('in-amp-scale').value}</b></span><span>Kp <b>×${$('in-kp-scale').value}</b></span><span>≤ <b>${$('in-max-freq').value} Hz</b></span>${stg ? '' : ''}`;
+  const planHtml = `<span>对象 <b>${esc(planLabel() || '—')}</b></span><span>分级 <b>${esc(gStage.split('_')[0])}</b></span><span>时长 <b>${Number($('in-duration').value).toFixed(1)} s</b></span><span>${useTwinL3() ? '孪生扩大幅度' : '基础幅度'} <b>×${$('in-amp-scale').value}</b></span><span>Kp <b>×${$('in-kp-scale').value}</b></span><span>≤ <b>${$('in-max-freq').value} Hz</b></span>${stg ? '' : ''}`;
   if (changed('plan', planHtml)) $('collect-plan').innerHTML = planHtml;
 
   const pair = currentPair(st);
@@ -805,7 +811,7 @@ async function startCollection(roundKind, opts = {}) {
   const payload = readCollectPayload(roundKind);
   if (isHw()) {
     const n = planJoints().length;
-    if (!confirm(`即将对 ${n} 颗实体电机上电并执行${roundKind === 'cross_gain_val' ? '跨增益验证集' : '训练集'}扫频。\n\n对象：${planLabel()}\n确认现场安全、急停在手边？`)) return;
+    if (!confirm(`即将使能 ${planLabel()} 的 ${n} 个关节，慢速移至中性位后执行${roundKind === 'cross_gain_val' ? '跨增益验证集' : '训练集'}扫频。\n\n本次采集不扫描 STL。请确认进位和扫频路径无干涉，急停在手边。\n确认开始？`)) return;
   }
   try {
     await api('/api/collect/start', 'POST', payload);
@@ -1037,15 +1043,23 @@ function renderParamsTable(joints, params, dt = 0.005, summary = '') {
 /* =====================================================================
  * STEP 5 · validation
  * ===================================================================== */
-function findValDatasetFor(run) {
-  const ds = (gState?.datasets || []).filter(d => d.passed && d.schema_version === 2 && d.round_kind === 'cross_gain_val');
-  const sameSrc = d => (run.source_backend === 'hardware') === (d.source_backend === 'hardware');
-  if (run.group) {
-    const m = ds.find(d => d.base_group === run.group && sameSrc(d));
-    if (m) return m;
+function jointPairingError(run, ds) {
+  const expected = (run.joint_order || []).map(shortJoint);
+  const actual = ds.joint_names || [];
+  if (!expected.length || !actual.length) return '缺少关节列表';
+  for (let i = 0; i < Math.max(expected.length, actual.length); i++) {
+    if (expected[i] !== actual[i]) {
+      return `第 ${i + 1} 个关节不一致，拟合为 ${expected[i] || '缺失'}，验证为 ${actual[i] || '缺失'}`;
+    }
   }
-  const key = (run.joint_order || []).map(shortJoint).sort().join(',');
-  return ds.find(d => sameSrc(d) && (d.joint_names || []).map(shortJoint).sort().join(',') === key) || null;
+  return '';
+}
+
+function findValDatasetFor(run) {
+  const candidates = (gState?.datasets || []).filter(d =>
+    d.passed && d.schema_version === 2 && d.round_kind === 'cross_gain_val' &&
+    d.source_backend === run.source_backend && d.path !== run.dataset_path && !jointPairingError(run, d));
+  return candidates.find(d => d.base_group === run.group) || candidates[0] || null;
 }
 
 function autoPickValDataset() {
@@ -1085,11 +1099,10 @@ function checkValPairing() {
   const msgs = [];
   if (run.dataset_path === ds.path) msgs.push(['err', '✕ 验证集与训练集是同一份录包，无法检验泛化']);
   else {
-    const runKey = (run.joint_order || []).map(shortJoint).sort().join(',');
-    const dsKey = (ds.joint_names || []).map(shortJoint).sort().join(',');
-    if (runKey !== dsKey) msgs.push(['err', '✕ 验证集关节与拟合结果不一致']);
+    const jointError = jointPairingError(run, ds);
+    if (jointError) msgs.push(['err', `✕ ${jointError}`]);
     if (ds.round_kind !== 'cross_gain_val') msgs.push(['warn', '! 所选不是跨增益验证集（_val），门禁可能判定「未跨增益」']);
-    if ((run.source_backend === 'hardware') !== (ds.source_backend === 'hardware')) msgs.push(['warn', '! 拟合结果与验证集来源不同（实机 / 孪生混用）']);
+    if (run.source_backend !== ds.source_backend) msgs.push(['err', '✕ 拟合结果与验证集的采集来源不同']);
   }
   el.innerHTML = msgs.length
     ? msgs.map(([t, m]) => `<span style="color:${t === 'err' ? 'var(--red)' : 'var(--amber)'}">${esc(m)}</span>`).join('<br/>')
@@ -1438,21 +1451,21 @@ const GUIDE = {
   2: {
     title: '步骤 2 · 方案与预检',
     html: `
-      <p><b>干嘛的：</b>决定测哪些关节、扫多久，并在发指令前检查整段动作不会自碰撞。</p>
+      <p>选择关节和扫频时长。可在这里手动检查扫频轨迹的 STL 净空。</p>
       <ul>
         <li><b>分级：</b>第一次先 <code>L2</code> 挑 1 颗试跑；正式辨识用 <code>L3</code>（4 个单肢体，最快最稳）或 <code>L4</code>（双腿 / 双臂）。</li>
         <li><b>时长：</b>孪生试跑 4~6 s；正式 12~20 s（覆盖低频静摩擦、中频阻尼、高频惯量与延迟）。</li>
         <li>高级参数随分级自动设定，一般无需修改。</li>
-        <li>点「运行预检」，最小净空 <code>≥ 5.0 mm</code> 变绿才安全。改动方案后需重新预检。</li>
+        <li>「运行预检」从中性位模拟训练扫频，净空门限为 <code>5.0 mm</code>。请另行确认从实际起姿到中性位的路径。</li>
       </ul>
       <div class="g-warn"><b>实机必做：</b>逐项现场核实 7 项安全检查、填写操作人并签发（24 h 有效）。</div>`,
   },
   3: {
     title: '步骤 3 · 采集数据',
     html: `
-      <p><b>干嘛的：</b>自动执行「柔和上电 → 进中性 → Chirp 扫频 → 回中性 → 刹车 → 失能」并录制 200 Hz 数据。</p>
+      <p>训练集和验证集都只控制所选关节，从实测角慢速移至中性位后扫频。采集时不扫描 STL。</p>
       <ul>
-        <li><b>为什么采两轮：</b>训练集用于拟合；验证集自动降 Kp 0.72× / 幅值 0.72×，用于步骤 5「闭卷考试」防过拟合。</li>
+        <li><b>为什么采两轮：</b>训练集用于拟合；验证集自动降 Kp 0.72× / 幅值 0.88× / 频率 0.80×，各项有下限，用于步骤 5「闭卷考试」防过拟合。</li>
         <li><b>孪生模式</b>可直接点「连续采集」，训练集完成后自动接着采验证集。</li>
         <li><b>实机模式</b>每次采集都需重新勾选「最终使能确认」并二次确认弹窗。</li>
         <li>左侧「采集前检查」有红色 ✕ 时按钮不可用，点「去步骤 N」修复。</li>

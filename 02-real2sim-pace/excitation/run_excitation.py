@@ -3,7 +3,8 @@
 
 Default: twin backend; no physical device is opened. Hardware mode requires a
 fresh on-site safety record, verified direction/zero, firmware limit/watchdog
-checks, sampled geometry preflight and the operator's ENABLE confirmation.
+checks and the operator's ENABLE confirmation. Hardware CLI runs also scan
+STL clearance. The web workbench offers that scan separately in step 2.
 Only limb DM motors participate while the head is uninstalled.
 
 Examples (repository root):
@@ -77,6 +78,7 @@ def run_excitation_session(
     progress_callback: Callable[[dict], None] | None = None,
     require_register_check: bool | None = None,
     allow_zero_timeout: bool = False,
+    check_geometry: bool = True,
 ) -> dict:
     """Execute one guarded PACE excitation run and return summary dictionary."""
     if stage not in cfg.stages:
@@ -96,6 +98,9 @@ def run_excitation_session(
         raise ValueError("当前仅开放四肢 DM 电机采集；头部和舵机保持排除")
     if not is_mock:
         assert_mapping_matches(list(joints))
+        for j in joints:
+            if j.chirp_amp_rad > cfg.get_joint(j.name).chirp_amp_rad:
+                raise ValueError(f"{j.name} 扫频幅值超过实机 PACE 配置")
 
     # 1. Calibration gate check (strict on real hardware)
     if cfg.safety.get("require_verified_calibration", True) and not (is_mock and allow_unverified_mock):
@@ -187,9 +192,22 @@ def run_excitation_session(
                     print(f"⚠️ {j.name} 电机 TIMEOUT={timeout}，已按操作员显式确认（现场实体急停保障）放行")
                 else:
                     raise RuntimeError(f"{j.name} 电机 TIMEOUT 看门狗未配置/未读到；先在固定支撑下人工配置并实测停发保护（或勾选网页 TIMEOUT=0 放行确认）")
-    q_init_vec = [q_init_map[j.name] for j in joints]
 
-    # 3. Build complete collision-free schedule
+    def checked_start_angles() -> list[float]:
+        refreshed = rig.refresh_all(wait_ms=4.0)
+        pre_guard.check_step(refreshed, active_names=set())
+        if any(j.name not in refreshed or not refreshed[j.name].fresh for j in joints):
+            raise RuntimeError("接入前缺少新鲜关节反馈，禁止使能")
+        if any(abs(refreshed[j.name].q_robot - q_init_map[j.name]) > math.radians(0.5) for j in joints):
+            raise RuntimeError("接入前关节位置改变超过 0.5°，请固定后重新运行")
+        return [refreshed[j.name].q_robot for j in joints]
+
+    q_init_vec = [q_init_map[j.name] for j in joints]
+    if not is_mock and not check_geometry:
+        # Register reads take time. Start the ramp at the latest measured angles.
+        q_init_vec = checked_start_angles()
+
+    # 3. Ramp only the selected joints to their chirp centers.
     schedule = build_full_excitation_schedule(
         joints,
         q_init_vec,
@@ -208,16 +226,13 @@ def run_excitation_session(
     kd_vec = [j.test_kd * kd_scale for j in joints]
 
     geometry_report = None
-    if not is_mock:
+    if not is_mock and check_geometry:
         if stop_event is not None and stop_event.is_set():
             raise RuntimeError("操作员中止了预检任务")
         _emit_status("preflight_geometry", "正在执行实机 STL 几何防干涉净空扫描…", 0.05)
         from common.geometry_preflight import check_schedule_geometry
         geometry_report = check_schedule_geometry(cfg, joints, schedule)
-        refreshed = rig.refresh_all(wait_ms=4.0)
-        pre_guard.check_step(refreshed, active_names=set())
-        if any(abs(refreshed[j.name].q_robot - q_init_vec[i]) > math.radians(0.5) for i, j in enumerate(joints)):
-            raise RuntimeError("净空检查期间关节位置改变超过 0.5°，请固定后重新运行")
+        checked_start_angles()
 
     print("\n" + "=" * 78)
     print(f"Pikachu V038 PACE 安全激励预检  |  阶段: {stage} ({stage_cfg['label']})")
@@ -228,9 +243,9 @@ def run_excitation_session(
         f"kp_scale={kp_scale:.2f}  f_max<={max_freq:.2f}Hz"
     )
     print("-" * 78)
+    chirp_ranges = schedule.chirp_ranges_deg
     for i, j in enumerate(joints):
-        q_min = math.degrees(float(np.min(schedule.q_des_robot[schedule.chirp_start_idx:schedule.chirp_end_idx, i])))
-        q_max = math.degrees(float(np.max(schedule.q_des_robot[schedule.chirp_start_idx:schedule.chirp_end_idx, i])))
+        q_min, q_max = chirp_ranges[j.name]
         print(
             f"  {j.name:20s} [{j.id_label:9s} {j.actuator:7s}] "
             f"当前={math.degrees(q_init_vec[i]):+6.1f}° -> "
@@ -307,12 +322,18 @@ def run_excitation_session(
     wait_ms = 0.0 if is_mock else float(cfg.runtime.get("can_wait_ms", 1.0))
 
     try:
-        _emit_status("enabling", f"预检通过，正在切换 MIT 并 1.5s 柔和上电接入 {len(joints)} 颗电机…", 0.07)
+        _emit_status("enabling", f"正在切换 MIT，1.5 s 柔和接入所选 {len(joints)} 个关节…", 0.07)
+        stopped, s_reason = _check_stop()
+        if stopped:
+            raise SafetyTripError(s_reason, code="USER_STOP")
         modes = rig.switch_mit_mode([j.name for j in joints])
         if not all(modes.get(j.name, False) for j in joints):
             raise RuntimeError("MIT 模式切换未全部确认，禁止使能")
         # Remove cached commands before enable. The fixture supports the robot.
         rig.send_mit_robot({j.name: (0., 0., q_init_vec[i], 0., 0.) for i, j in enumerate(joints)}, wait_ms=wait_ms)
+        stopped, s_reason = _check_stop()
+        if stopped:
+            raise SafetyTripError(s_reason, code="USER_STOP")
         rig.enable_joints([j.name for j in joints])
         # Capture the measured angle with a gradual gain ramp before motion.
         capture_steps = max(1, math.ceil(1.5 / dt))
@@ -322,7 +343,8 @@ def run_excitation_session(
                 raise SafetyTripError(s_reason, code="USER_STOP")
             alpha = (capture + 1) / capture_steps
             hold = {j.name: (kp_vec[i]*alpha, kd_vec[i]*alpha, q_init_vec[i], 0., 0.) for i, j in enumerate(joints)}
-            guard.check_step(rig.send_mit_robot(hold, wait_ms=wait_ms), dict(zip([j.name for j in joints], q_init_vec)), active_names=set())
+            capture_fb = rig.send_mit_robot(hold, wait_ms=wait_ms)
+            guard.check_step(capture_fb, dict(zip([j.name for j in joints], q_init_vec)), active_names=set())
             if progress_callback is not None and (capture % 20 == 0 or capture == capture_steps - 1):
                 progress_callback(
                     {
@@ -332,7 +354,8 @@ def run_excitation_session(
                         "progress": round(0.05 * (capture + 1) / capture_steps, 4),
                         "joint_names": [j.name for j in joints],
                         "q_des_deg": [round(math.degrees(q_init_vec[i]), 2) for i in range(J)],
-                        "q_meas_deg": [round(math.degrees(q_init_vec[i]), 2) for i in range(J)],
+                        "q_meas_deg": [round(math.degrees(capture_fb[j.name].q_robot), 2) for j in joints],
+                        "max_mos_c": max(fb.t_mos for fb in capture_fb.values()),
                     }
                 )
             if not is_mock:
@@ -511,6 +534,8 @@ def run_excitation_session(
         "executed_steps": executed_steps,
         "planned_steps": T,
         "amp_scale": amp_scale,
+        "chirp_amp_deg": {j.name: j.chirp_amp_deg for j in joints},
+        "chirp_ranges_deg": chirp_ranges,
         "kp_scale": kp_scale,
         "kd_scale": kd_scale,
         "max_freq_hz": max_freq,
@@ -567,6 +592,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--joints", nargs="+", default=None, help="指定单个或多个关节名/CAN ID")
     p.add_argument("--duration", type=float, default=None, help="Chirp 扫频时长 [s]")
     p.add_argument("--amp-scale", type=float, default=None, help="覆写摆幅缩放（不可超过当前 stage 上限）")
+    p.add_argument("--twin-l3", action="store_true", help="使用数字孪生 L3 扩大幅度，仅限 twin 后端")
     p.add_argument("--kp-scale", type=float, default=None, help="覆写刚度缩放")
     p.add_argument("--kd-scale", type=float, default=None, help="覆写阻尼缩放")
     p.add_argument("--max-freq", type=float, default=None, help="覆写扫频上限 [Hz]")
@@ -593,7 +619,9 @@ def main(argv: list[str] | None = None) -> int:
         print("未匹配到任何达妙电机关节。")
         return 2
 
-    joints = experiment_joints(joints)
+    if args.twin_l3 and (args.backend != "twin" or args.mock_sim or args.stage != "L3_limb"):
+        raise ValueError("扩大幅度仅开放给数字孪生 L3")
+    joints = experiment_joints(joints, twin_l3=args.twin_l3)
     group_label = args.group if args.group else "_".join(j.name for j in joints[:3])
     is_mock = args.backend != "hardware" or args.mock_sim
     if args.backend == "hardware" and args.stage == "L0_offline":

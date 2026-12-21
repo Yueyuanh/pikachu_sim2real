@@ -38,6 +38,12 @@ class ExcitationSchedule:
     def total_duration_s(self) -> float:
         return float(self.time_s[-1]) if len(self.time_s) else 0.0
 
+    @property
+    def chirp_ranges_deg(self) -> dict[str, list[float]]:
+        """Actual commanded extrema after phase, envelope, scaling and clipping."""
+        q = np.degrees(self.q_des_robot[self.chirp_start_idx:self.chirp_end_idx])
+        return {name: [float(col.min()), float(col.max())] for name, col in zip(self.joint_names, q.T)}
+
 
 def build_cosine_ramp(
     q_start: np.ndarray,
@@ -76,7 +82,7 @@ def build_safe_chirp_segment(
     """
     if duration_s <= 0.0 or dt <= 0.0:
         raise ValueError("duration_s and dt must be positive")
-    if amp_scale <= 0.0 or amp_scale > 1.0 + 1e-9:
+    if not math.isfinite(amp_scale) or amp_scale <= 0.0 or amp_scale > 1.0 + 1e-9:
         raise ValueError(f"amp_scale 必须在 (0, 1.0] 范围内，收到 {amp_scale}")
 
     num_steps = max(2, int(round(duration_s / dt)))
