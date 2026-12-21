@@ -3,8 +3,8 @@
 > **文档定位**：本文件是 `pikachu_sim2real` 仓库的**实时状态单一真源（Living Handover Doc）**，供人类协作者与任意新接手的 AI Agent 在 1 分钟内掌握：整体 Pipeline 跑到哪一步、已做哪些测试与数据、踩过和修过哪些 Bug、以及下一步该做什么。
 > **维护约定**（已在根目录 [`AGENTS.md`](../AGENTS.md) 设为自动规则）：每次运行完测试、修复 Bug、推进阶段或用户主动要求记录时，均须同步更新本文档。
 
-- **最后更新时间**：`2026-12-19 02:29 (+08:00)`
-- **当前所处阶段**：**Stage 02 Real2Sim-PACE 可视化 Web 平台（`:8088`）与数字孪生（`:8082` + 接口桥 `:8083`）双模式全流程打通并通过 33/33 全量离线与端到端联调验收；已重做高清大字流程图与人类可读操作手册；实机悬空采集与整机慢速姿态待现场复测**
+- **最后更新时间**：`2026-12-21 17:02 (+08:00)`
+- **当前所处阶段**：**Stage 02 四肢 18/18 通过并已正式回灌。mjlab 无头壳与无尾末端配置完成双足和四足短训。四足跟踪改善。双足从通过站走停的 model_60 后台续训 3000 次，完成后自动对照回放。下一步见第五节。**
 - **云端仓库**：<https://github.com/Yueyuanh/pikachu_sim2real.git>
 - **上游训练仓**：`/home/finnox/Pikachu/PikachuRobot/pikachu_playground/mjlab_pikachu`（已完成初版 23-DoF 模型训练与同仿真环境 Sim2Sim）
 - **历史部署参考仓**：`/home/finnox/Pikachu/PikachuRobot/pikachu_deploy`（上一代 14-DoF 实机部署代码，含 `DSPowerProtocol.py` 与 `HiPNUC HI13` 驱动参考）
@@ -16,11 +16,13 @@
 | 阶段 | 目录 | 状态 | 已完成内容 | 当前阻塞 / 待办 | 下一步验收标准 |
 | :--- | :--- | :---: | :--- | :--- | :--- |
 | **Stage 01** | [`01-motors/`](../01-motors/README.md) | 🟡 **进行中 (约 70%)** | 1. 整理 3 款达妙电机空载标定参数至 `configs/`<br>2. 收编并修复 `dm_control_python/DM_CAN.py` 5 处隐患<br>3. 新增共享纯 Python 双路 `USB2CANFD_D` 驱动 [`01-motors/dmcan_fd/`](../01-motors/dmcan_fd/dmcan_bus.py)（ctypes 绑定 `libdmcan.so`，支持 ch0+ch1 同开、`send_can_batch` 批量发帧、硬件微秒时间戳与低延迟档位）<br>4. 重构 [`01-motors/test/`](../01-motors/test/README.md) 与 [`01-motors/sysid_free/`](../01-motors/sysid_free/README.md)（33/33 离线单测通过）<br>5. 同步更新 `configs/robot_topology.yaml` 与 `99-pikachu-usb.rules`（2 台 `USB2CANFD_D` 按序列号固定）<br>6. **首台 `USB2CANFD_D` 升级 V2 固件并实机跑通 3 颗异构电机（`0x11/0x12/0x33`）压测**：`1550.6 Hz`、`P99=0.71 ms`、`max=0.75 ms`（跑满经典 CAN 1 Mbps 物理带宽） | 1. 复测 `--wait-ms 1.0` 确认 1000 Hz 下 3 电机 100% 完整率，并实测 MIT 正弦与 `sysid_free` 空载辨识<br>2. 后续扩展至单路 5/10 颗与双路 20 颗压测<br>3. 3 颗德晟舵机 MJCF 关节名与 ID 待补全<br>4. 全机 23 关节零点与正方向标定 | 双路 `USB2CANFD_D` 稳定带通全机 20 颗电机 + 3 颗德晟舵机 + HI13 IMU，完成 3 型号实机空载辨识并记录真实频率/延迟基线 |
-| **Stage 02** | [`02-real2sim-pace/`](../02-real2sim-pace/README.md) | 🟢 **仿真全流程闭环就绪 (约 85%)** | 1. 整合 Codex `sysid/20261219-pace-migration` 核心迁移（CMA-ES 归一化搜索、v2 控制契约冻结 `Kp/Kd`、跨增益验证与防污染导出，关闭 `BUG-034`）<br>2. 在数字孪生新增 `TwinMode.PACE_REMOTE` 与伴生 HTTP/1.1 Keep-Alive 接口桥（`:8082` ↔ `:8083`），向 PACE 暴露 100% 同实机 `BaseRigInterface` 控制接口并实时 3D 联动<br>3. **建成独立端口可视化 PACE Web 平台（`:8088`，`02-real2sim-pace/launch_web.py`）**：零命令行纯按钮操作，一键切换「模式 1：数字孪生联调 (:8082)」↔「模式 2：实机硬件 (USB2CANFD)」，涵盖连接/标定同步、仿真真值注入、STL 预检、网页 7 项现场安全勾选、一键训练+跨增益采集、实时曲线、CMA-ES 拟合、独立验证门禁与安全导出<br>4. 重做大字版高清流程图（`05_twin_first_pace.png`、`08_pace_web_architecture.png`）与人类可读可视化手册 [`TWIN_FIRST_WORKFLOW.md`](../02-real2sim-pace/docs/TWIN_FIRST_WORKFLOW.md)；全套 **33/33 PASS**（含 8082↔8088 端到端全 6 步验收，拟合 `RMSE=0.00215 rad` / `0.12°`） | 悬空工装就位后，直接在 `:8088` 切换「模式 2 · 实机硬件」完成网页 7 项现场安全签发，按 L2 单关节 → L3 单肢体（四肢各采训练+跨增益验证）执行实机辨识与回灌 | 实机四肢 L3 采集 + CMA-ES 拟合 + 跨增益盲测 `RMSE ≤ 0.035 rad` 验收通过 + 回灌 `configs/actuators/identified_pace.yaml` |
-| **Stage 03** | [`03-model-bridge/`](../03-model-bridge/README.md) | ⚪ 未开始 | 已定义 `policy.onnx + policy_meta.yaml + scene.xml` 交付契约 | 待从 `mjlab_pikachu` 导出初版 23-DoF ONNX 与 MJCF 快照，并编写 `verify_contract.py` | 契约脚本 0 报错锁定 23-DoF 关节映射与 IO 签名 |
+| **Stage 02** | [`02-real2sim-pace/`](../02-real2sim-pace/README.md) | 🟡 **四肢已回灌，完成训练对照** | 1. 整合 Codex `sysid/20261219-pace-migration` 核心迁移（CMA-ES 归一化搜索、v2 控制契约冻结 `Kp/Kd`、跨增益验证与防污染导出，关闭 `BUG-034`）<br>2. 在数字孪生新增 `TwinMode.PACE_REMOTE` 与伴生 HTTP/1.1 Keep-Alive 接口桥（`:8082` ↔ `:8083`），向 PACE 暴露 100% 同实机 `BaseRigInterface` 控制接口并实时 3D 联动<br>3. **建成独立端口可视化 PACE Web 平台（`:8088`，`02-real2sim-pace/launch_web.py`）**：零命令行纯按钮操作，一键切换「模式 1：数字孪生联调 (:8082)」↔「模式 2：实机硬件 (USB2CANFD)」，涵盖连接/标定同步、仿真真值注入、STL 预检、网页 7 项现场安全勾选、一键训练+跨增益采集、实时曲线、CMA-ES 拟合、独立验证门禁与安全导出<br>4. 重做大字版高清流程图（`05_twin_first_pace.png`、`08_pace_web_architecture.png`）与人类可读可视化手册 [`TWIN_FIRST_WORKFLOW.md`](../02-real2sim-pace/docs/TWIN_FIRST_WORKFLOW.md)；全套 **33/33 PASS**（含 8082↔8088 端到端全 6 步验收，拟合 `RMSE=0.00215 rad` / `0.12°`）<br>5. 12-21 右臂 L3 已录两包，10:50:47 版训练 0.415°，独立验证合并 0.686°，4/4 通过<br>6. 修复 BUG-043，四肢基础与孪生扩大档独立于 PD 幅度，网页默认孪生扩大档 8/8 通过<br>7. BUG-047 两侧踝关节按拓扑配对，左腿 11:56:41 的结果完成跨增益验证，现有四肢 L3 均有通过的结果<br>8. 网页训练集和验证集不自动扫描 STL，保留步骤 2 手动检查及实机 CLI 扫描<br>9. L3 合并与 14:34:19 双臂 L4 均通过各自验收，双臂同包 RMSE 分别为 0.519° 和 0.530°，临时试导出均覆盖 18/18<br>10. 14:50 正式回灌 L3 四组。mjlab 新增 Biped/Crawl Pace-ShellOff 并完成短程续训对照<br>11. 双足将进度罚项从 -2 调至 -5，model_60 连续站走停完成一次固定测试，model_90 固定前进误差最低<br>12. 从 model_60 连同优化器续训 3000 次已启动，训练结束自动回放<br>13. PACE 首批迁移进入主线，网页工作台和正式回灌产物继续维护在本开发分支 | 双足起步与停止仍待多种子检验，末轮行走退化未解决。四足待多种子检验。BUG-049 导出摘要待修，尾 pitch 舵机仍为位置环近似。现场确认实际起姿、进位与扫频路径无干涉。现场只读检查新版本状态与温度反馈，排查 BUG-045 肩部接入跟踪偏差。实机仍用原幅度，yaw 跨幅度效果待验证 | 实机四肢 L3 采集 + CMA-ES 拟合 + 跨增益盲测 `RMSE ≤ 0.035 rad` 验收通过 + 回灌 `configs/actuators/identified_pace.yaml` |
+| **Stage 03** | [`03-model-bridge/`](../03-model-bridge/README.md) | ⚪ 未开始 | 已定义 `policy.onnx + policy_meta.yaml + scene.xml` 交付契约 | 上游已有部分 ONNX，当前 imported/ 为空。挑选站立基线，补齐元数据及对应 MJCF 快照，并编写 `verify_contract.py` | 契约脚本 0 报错锁定 23-DoF 关节映射与 IO 签名 |
 | **Stage 04** | [`04-sim2sim-onnx/`](../04-sim2sim-onnx/README.md) | ⚪ 未开始 | 已确定部署同源 `policy_core` 架构（与真机 100% 共享） | 依赖 Stage 03 策略包与 Stage 02 辨识延迟/摩擦 | 原生 MuJoCo + ONNX Runtime 独立验收通过（**上真机前强制红线**） |
 | **Stage 05** | [`05-real-deploy/`](../05-real-deploy/README.md) | ⚪ 未开始 | 已完成安全检查表、6 态 FSM 设计与 `deploy_safety.yaml` 配置模板 | 依赖 Stage 01~04 全部通过；首版用 **Python** 跑通 | 吊装首测 → 轻触地站立 → 23-DoF 全身行走 + 黑匣子录包回流 |
 | **横贯底座** | [`digital_twin/`](../digital_twin/README.md) | 🟡 **整机慢速姿态待复测** | 1. 建成软硬件统一标准契约（`RobotStateSnapshot` / `TwinExperiment` 23-DoF）与实机映射参数表 [`real2twin_mapping.yaml`](../digital_twin/configs/real2twin_mapping.yaml)（20 颗达妙电机方向已对齐：仅 `left_elbow=+1`，其余 19 颗 `-1`）<br>2. 1:1 复刻 `mjlab/sim2sim` 场景 + 贴地移位机/2 条竖直吊绳/后方双硬杆，支持 6 态热切换（`SYNC_MIRROR / IN_AIR / ON_GROUND / REPLAY / SIM_PD_TUNE / REAL_PD_TUNE`）<br>3. **精简升级安全 PD 控制器调试工作台（仿真 → 实机）**：修复整机抖动（`BUG-026`：`2 ms implicitfast` + 电机转子 `armature` + 非受控关节静默保持）；替换为 `mjswan` 风格鼠标左键直拖肢体任意处施力；全部 20/20 关节调完才解锁「整机归 0 位 / 整机直立姿态」；实机支持逐关节调试、串联上游保持、8 重实时护栏与仿真实时干涉拦截<br>4. **升级电机一键设零（`0xFE`）双模式**：支持「直接 0 位设零 (URDF 0°)」与「偏置零位设零 (卡机械限位如 `-45°`，自动写入映射表与 PACE 标定文件，仿真与控制下发自动叠加偏置)」；极简零 emoji 的 Apple Liquid Glass UI（5/5 + 8/8 全绿） | 用户实测0位→站立失去支撑（BUG-036），已修复先失能的错误顺序：20电机保持使能，预检成功后原子替换连续轨迹；同键显式停止/失能，异键持续使能切换；肩部范围左[-85°,27°]/右[-27°,85°]；7/7定向离线通过，待现场支撑固定后重启复测；BUG-031/032/034继续跟踪 | 实机合闸零力矩下 Viser 1:1 同向+同零点镜像，逐关节完成安全 PD 调试并记录实机增益档案 |
+
+工程同步审查（2026-12-19 02:34）：检查时 origin 已为 SSH，`fetch --prune origin` 成功；当前 digital-twin 分支与远端同步，PACE 迁移工作目录也同步且干净，所有本地分支提交均已有远端分支保存。当前开发分支领先 origin/main 12 个提交，尚未合入主干；唯一未提交文件为本轮与前轮排查记录 `docs/HANDOVER.md`。各 Stage 技术进度沿用原记录。
 
 ---
 
@@ -47,6 +49,20 @@
 
 | 日期 | 测试项 / 脚本 | 测试对象与环境 | 状态 | 实测结果摘要 | 备注 |
 | :--- | :--- | :--- | :---: | :--- | :--- |
+| 2026-12-21 | PACE 契约与工作台定向 `unittest`、`node --check`、YAML/JSON 与原验收报告对照 | MuJoCo、虚拟 CAN、已有四批实机拟合数据（只读） | **主线 7/7，开发分支 9/9；产物核对通过** | 四组均为实机来源且独立验收通过；YAML 与 mjlab JSON 的 18 关节参数一致，设备未连接 | BUG-043 实机反馈待复测；BUG-049 摘要问题已在归档 YAML 标注 |
+| 2026-12-21 16:14 | mjlab `continue_v038_pace_biped.py --envs 96 --updates 3000 --save-every 250` | V038 Biped Pace-ShellOff-Progress，RTX 4060，seed 42，无实机 | 后台运行，已从索引 61 恢复 | 父模型 model_60，加载优化器状态。新增 3000 次，目标 model_3060，启动时已推进至索引 68 | `logs/rsl_rl/pikachu_v038/velocity-flat/biped-pace-shell-off-progress/local-continuation/E02-R02-26-12-21`。训练完成自动回放，设备端唤醒等待结果 |
+| 2026-12-21 16:05 | mjlab `diagnose_v038_pace_biped.py` 与独立 Progress 任务 96 环境 × 120 次 PPO 更新，seed 42 | 同一无头壳、无尾末端的 18 关节 PACE 仿真，无实机 | 训练退出 0，30/60/90/119 固定命令回放与前三版站走停回放完成 | 旧奖励前进行走 6.273 分/s、原地 6.462 分/s。model_60 连续测试前进 0.152 m/s，停稳后 2 秒位移 0.83 mm。model_90 固定前进 RMSE 0.0817 m/s，model_119 均速约 0.0003 m/s | 实验目录 `logs/rsl_rl/pikachu_v038/velocity-flat/biped-pace-shell-off-progress/2-smoke/E02-R01-26-12-21`，含奖励逐项、观测布局、动作和关节摆幅。单 seed，后退仍接近零 |
+| 2026-12-21 15:13 | mjlab 分支 `exp/pikachu-v038-pace-locomotion-20261221`，`run_v038_pace_comparison.py biped/crawl --envs 96 --updates 120`，固定指令评估初始和两份 checkpoint | 本地 RTX 4060、纯仿真、seed 42，每组 3 条命令、最多 10 s | 两组退出 0，末轮与中间模型已归档 | 预训练→末轮，同一无末端 PACE 模型。双足前进平均 0.242→0.0003 m/s，站立位移 2.39→0.56 mm。四足前进 0.177→0.151，后退 -0.060→-0.075 m/s，站立位移 19.76→13.54 mm | 目标 +0.15 / -0.10 m/s。明确保留双足行走退化。18 个关节编译模型值逐项一致，23 通道顺序相同，两末端实体移除，质量 12.330→10.073 kg。检查模型权重确认双足仅 residual 变化 |
+| 2026-12-21 14:46 | mjlab 环境 `load_dataset` 与 `replay` 只读对比，`export_pace_results` 使用临时副本 | 既有右臂、双臂实机验证包，四肢 4 组 L3 正式验收记录 | 四肢 18/18，试导出 18 个唯一关节，正式配置未改 | 双臂 14:17:01 名义 / L3 合并 / L4 22 轮 RMSE 0.775° / 0.519° / 0.593°。新右臂验证 0.837° → 0.594°。详见 Bench Log #9 | 补查 14:34:19 双臂 L4 50 轮验收报告已通过，同包 0.530°。两套候选在 4 个验证包上交叉比较，临时副本均覆盖 18 个关节。核对 Stage 03–05 当前文件，详见第五节 |
+| 2026-12-21 14:24 | mjlab 环境 `PYTHONPATH=tests python -m unittest` 定向运行 `test_pace_contract.TestWebCollectionEntry` 3 项及手动预检、慢速进位、接入护栏、故障停止 4 项 | MockOfflineRig 模拟网页实机分支，左膝单关节训练和验证，虚拟时钟，无 USB/CAN | 7/7 PASS | 两按钮自动 STL 调用均为 0，起点较中性位低 0.1 rad，目标单调进位 ≥3 s 且 ≤0.6 rad/s，两包 QC 通过。旧反馈拦截，预写中途急停 0 次使能。CLI 几何检查仍触发 | `node --check web/static/app.js`、`git diff --check` 通过。`python3 scripts/generate_docs_images.py --figure twin-first` 更新 05/08 图。未运行实机或重启服务 |
+| 2026-12-21 14:08 | `node --check`、Node VM 执行网页配对函数、mjlab Python 调用 `PaceWebWorkbench.run_validation` | 既有实机 L3 录包，离线回放，无硬件动作 | 5 次拟合 × 4 个验证包，5 个正确组合识别成功，15 个错配均提示，乱序、缺失与跨来源检查通过 | 左腿 11:56:41 配 11:37:33 leg_l_val，训练 0.290°，验证 hip_pitch / roll / yaw / knee / ankle 分别 0.165° / 0.215° / 0.454° / 0.308° / 0.744°，峰值 2.091°，跨增益 5/5 PASS | 先在临时目录复核，再写入原拟合目录的验证报告与回放。未回灌，未实测浏览器 |
+| 2026-12-21 12:14 | mjlab 环境 `python -m unittest` 定向反馈、幅度隔离、轨迹、故障中止及 QC 测试，`node --check web/static/app.js` 与 JS 交互逻辑检查 | 内存 Motor、模拟总线、离线 MuJoCo | 10/10 通过，JS 通过 | 0xB / 77 / 44 正确返回，单独两种过温触发对应拦截，实机拒绝孪生扩大档 | 硬件与运行服务未操作 |
+| 2026-12-21 12:14 | `MujocoPaceRig` 四档筛选，`run_excitation_session` 与 `PaceWebWorkbench.start_collection` 本地进程内模拟桥接 | 18 关节，L3 四组，12 s 训练和降增益验证，200 Hz | 默认网页动力学基础及扩大各 8/8 通过，另测中性起点有 6 轮提前中止 | 扩大档指令 / 反馈最小采样净空 7.10 / 7.13 mm，最大跟踪误差 12.71°，肩部接入风险见 BUG-045 | [Bench Log #8](../01-motors/bench_id/bench_log.md#pace-l3-20261221)，未连接 USB |
+| 2026-12-21 | PACE 工作台截图与既有 arm_r 两包，mjlab 环境 Python 调用 load_dataset / replay 与 NumPy 统计 | 10:47:42 训练、10:49:35 验证，10:50:47 拟合 16×25，固定基座 MuJoCo | 4/4 通过，yaw 待复核 | 196.76 / 196.82 Hz，训练 0.415°，验证合并 0.886° → 0.686°。pitch / roll / yaw / elbow 验证分别 0.655 / 0.217 / 1.074 / 0.500°，yaw 1.665 s 峰值 2.251° | 逐关节 RMSE 门限 0.035 rad。单项扰动见 Bench Log #7。截图顶部另一次 16×50 任务单独判断 |
+| 2026-12-21 | Python 内存构造 Motor.recv_data → DMCanFDRig._collect_feedback(0) | 真实驱动类，控制器列表为空，无 USB/CAN | BUG-043 复现 | 注入状态 11、MOS 77°C、线圈 44°C，三个返回值均为 0。两包各 3502×4 个样本的三个字段均为 0 | 旧包仅用于轨迹分析，禁止据此判定温度与故障状态。未启动实机 |
+| 2026-12-19 02:34 | 仓库同步审查：SSH `fetch --prune origin`、双 worktree status、分支差异计数、`git log --branches --not --remotes` 与忽略规则检查 | 主目录及相邻 `pikachu_sim2real-pace` 工作目录；无硬件操作 | 远端获取成功；全部本地分支提交已存远端 | 当前分支相对同名远端 0/0，迁移分支相对同名远端 0/0；main 比 origin/main 领先 4 项且均已存其他远端分支；当前分支比 origin/main 多 12 项（89 新增/10 修改文件）；两个开发分支互有 5/4 项独有提交 | 唯一未提交项 HANDOVER.md；录包/日志按规则忽略；未执行提交、推送、合并或项目测试 |
+| 2026-12-19 02:33 | 本机凭据存储位置存在性检查与 `ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8 git@github.com` | 开发机 SSH agent；无硬件操作 | SSH 登录成功；未验证 push | GitHub 返回 `Hi Yueyuanh!` 与认证成功消息；SSH 检查按官方约定返回 1；常见 HTTPS 凭据文件缺失、Git helper 未配置，`gh/hosts.yml` 与系统 keyring 目录存在但未检查令牌内容或有效性 | 未读取私钥/令牌内容，未修改 origin 或执行 push |
+| 2026-12-19 02:31 | Git 认证只读排查：用户 push 日志、`git status --short --branch`、`credential.helper` / `core.askPass` 与 ASKPASS 环境检查 | 开发终端；无硬件操作 | 已定位认证通道故障，待用户重试 | 用户日志显示 `/run/user/1000/vscode-git-70c2667696.sock` ENOENT，随后匿名写入被拒；Agent 环境相关变量和 helper 均未设置，无法复现用户终端旧 socket 状态；工作区检查时干净 | 提供单次绕开 ASKPASS 与 PAT 登录步骤；未执行 push，未运行项目测试 |
 | 2026-12-19 02:16–02:17 | **实机首个 `QC PASS` 录包**：`leg_r` L3 12s 训练集（`20261219_021637_325931_hardware_L3_limb_leg_r`）+ 跨增益验证集（`021707_leg_r_val`） | 实机右腿 5 关节经 `:8082` 同步镜像采集（验证 `BUG-041` 实机闭环） | ✅ **训练集 `QC PASS`（`196.86 Hz / max 5.93 ms / P99 5.16 ms`）**；验证集抖动全消，微调幅值系数 | 训练集 `passed=true`、`max_gap=5.93 ms`、`p99=5.16 ms`、`min_ptp=2.64°`、`max_err=5.59°`（`BUG-041` 实机验证彻底关闭）；验证集 `196.79 Hz / max 7.32 ms / P99 5.12 ms`，仅因双降 `Kp×0.72` 与 `amp×0.72` 使 `right_hip_roll` 摆幅 `1.40°` 差 `0.10°` 过 `1.5°` 门限，已将 `cross_gain_val` 幅值系数由 `0.72×` 调为 `0.88×` | 重启 `:8088` 复采 `leg_r_val` 即可进入步骤 4–5 实机首轮 PACE 拟合与闭卷验证 |
 | 2026-12-19 02:16 | `get_state()` 运行期基准 + `test_hardware_enumeration_dict_and_twin_sync_mirror_relay` | 定位并根治 `BUG-041`（`:8088` 前端每 700 ms 轮询 `GET /api/state` 重复解析 5 份 YAML 占用 GIL 102 ms，精准对应每 ~148 步的 20–25 ms 抖动） | ✅ **`get_state` 耗时 `102.4 ms → 0.003 ms`（34000×）+ 单测 PASS** | 复测 `leg_r` (`02:13:15`) 中 `right_hip_roll` 摆幅已过关（`min_ptp=2.80° ≥ 1.5°`），确认每 148 步抖动真凶为同进程 `get_state()` GIL 抢占；改为运行期直接返回快照 + 最新 `job/logs`，零 YAML/磁盘/TCP 操作 | 重启 `:8088` 后即可复采实机 `QC PASS` |
 | 2026-12-19 02:09 | 实机首跑 `arm_r` 4 关节 L3 12s Chirp（`20261219_020927_518808_hardware_L3_limb_arm_r`，早于 `02:11` `BUG-040` 修复重启） | 实机右臂 4 关节经 `:8082` 同步镜像完整执行 12s 扫频 | 🟡 **动作与摆幅全优，仅受重启前 `BUG-040` 周期抖动影响** | 最小有效摆幅 **`4.85°`**、最大跟踪误差 **`5.57°`**、0 故障安全失能；同样每 ~148 步出现 18–23 ms 锁竞争抖动（`max_gap=23.09 ms > 20 ms`），印证 `BUG-040` 根因 | 重启 `:8082` 加载 `BUG-040` 修复后复采即可 `PASS` |
@@ -105,6 +121,16 @@
 
 | ID | 发现日期 | 模块 | 现象 / 问题描述 | 根因分析 | 修复方案与提交 | 当前状态 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :---: |
+| **BUG-052** | 2026-12-21 | mjlab 双足 Pace-ShellOff 原奖励 | 同样的 +0.15 m/s 命令下，续训后双膝从 58.69° / 46.41° 摆幅降至 0.54° / 0.65° | 两策略初始观测一致且速度指令全程正确。原地的角速度跟踪等项抵消了进度扣分，总回报高 0.189 分/s | 独立 Progress 任务将进度罚权重从 -2 改为 -5。同轨迹重算使原地分数降至 3.472 分/s。中间权重恢复前进且有一次站走停成功，末轮仍退化。已启动 model_60 的 3000 次续训，等固定协议及连续站走停结果 | 待修复 |
+| **BUG-051** | 2026-12-21 | mjlab V038 Biped Pace-ShellOff 的 head_upright | 无头壳场景加载奖励时找不到 head_yaw_link | 继承的直立奖励绑定已移除的头部最后一个实体 | 新任务把姿态检查接到保留的 head_roll_link，离线两组短训与回放均通过初始化 | 已关闭 |
+| **BUG-050** | 2026-12-21 | 上游 mjlab_pikachu 的 pikachu_v038_constants.py | 训练默认执行器与当前实机拓扑不一致 | J3507 使用 7×3 折算且覆盖 head_yaw 和尾部，当前实机外置比 1，头 yaw 与尾部两轴为 DSPower | 新增 Pace-ShellOff 任务，18 关节直接加载 PACE 输出侧参数，头 pitch/roll 取实机标称，两个缺失末端锁定零位。尾 pitch 位置环仍为近似 | 新任务已对齐四肢，待舵机实测 |
+| **BUG-049** | 2026-12-21 | export_to_mjlab/export_identified.py | 临时 YAML 把 0.00686 rad 标成验证误差，扫频上限固定 2.5 Hz，保留 5 个模板关节 | 使用最大训练汇总 RMSE 写 validation_phase_rmse_rad，信号描述写死，未区分实测与保留值 | 明确验证指标口径，按录包记录频率、列明覆盖范围并对重复关节报错。同批最差单关节验证 0.01835 rad。修复后再正式导出 | 待修复 |
+| **BUG-048** | 2026-12-21 | PACE `excitation/run_excitation.py` 进入 MIT 前后 | 准备期间收到中止请求时，旧流程可能先发使能再响应中止 | 原有检查在几何扫描前和增益接入循环中，未在指令预写与使能之间检查 | 切换 MIT 前和预写后均检查停止请求，接入前再次确认关节反馈新鲜并核对起姿。离线注入预写中止，0 次使能、0 步采集 | 已修复，待实机复测 |
+| **BUG-047** | 2026-12-21 | PACE web/static/app.js 步骤 5 配对与步骤 6 预览 | 同侧腿验证包提示关节不一致，预览也可能漏踝 | 网页去掉 MJCF 的 _joint 后缀得到 ankle，拓扑实机名为 ankle_pitch。按组自动选择又跳过了顺序检查 | 统一按已有标定表的 mjcf_name → name 映射，逐项核对顺序和来源，错配显示首个差异。Node 离线配对和左腿独立验证通过 | 已关闭 |
+| **BUG-046** | 2026-12-21 | PACE 网页反馈与采集摘要 | 质检频率和摆幅显示 0，接入段显示固定角度和 28°C | QC 字段名不匹配，渐增回调遗漏实测值 | 读取 measured_rate_hz / min_joint_ptp_deg，接入段传真实反馈。网页工作台进程内模拟桥 8/8 通过 | 已关闭 |
+| **BUG-045** | 2026-12-21 | 双臂 L3 孪生增益接入 | 中性起点下，名义模型双臂 4 轮与辨识模型验证 2 轮肩 roll 跟踪误差超 22° | 发生在 1.5s 增益提升时，扫频尚未开始，原幅度与扩大档均复现。初始姿态影响显著，重力与支撑条件待核实 | 保留保护，核对起姿、支撑与低增益接入。历史初始指令复测 11/12，名义右臂训练仍中止 | 待修复 |
+| **BUG-043** | 2026-12-21 | PACE common/hardware_io.py 的 DMCanFDRig._collect_feedback（直连与孪生中继共用） | 温度与故障状态始终为零，保护缺失 | 错读 err / t_mos / t_rotor 并默认填 0 | 已改用 getError() / getTempMos() / getTempRotor()，非零回传与两种独立过温、故障拦截均通过。修复已进入主线，现场待只读复核 | 已修复，待实机复测 |
+| **BUG-044** | 2026-12-21 | PACE web/static/app.js 步骤 4/5 | 新拟合进行中可同时显示既有结果 PASS，最大瞬时误差旁显示 2° 容易误读 | 步骤 4 取运行任务，步骤 5 取选中历史结果。renderValidationResult 将逐关节 RMSE 阈值与峰值并排 | 建议显式标注两次任务时间且将门限标为逐关节 RMSE。截图与验收源码已核实，计算规则正常 | 待修复 |
 | **BUG-036** | 2026-12-19 | `digital_twin/ui/viser_app.py:action_pd_apply_preset` 与控制目标更新接口 | 用户实机从0位点站立后机器人失去支撑下坠；姿态按钮缺少同键停止/失能状态 | 前轮实现对新姿态无条件调用 _leave_whole_pose，发送全机0xFD后才预检、重新使能；前轮测试只检查最终20使能，遗漏中间失能帧；原起点限位拒绝自然下垂的右肩+74° | 改为候选轨迹先预检、成功后发布；20电机已使能时只原子更新同一组目标，全程不失能/不重使能；切换首帧沿用原指令保留支撑力矩。拒绝时保留旧轨迹；同姿态再点才显式停止失能，另一按钮保持使能切换。镜像肩部范围按用户确认统一到起点/下发/保护。7/7定向离线通过，00:17 提交前复核仍通过 | 已修复，待实机复测 |
 | **BUG-035** | 2026-12-18 | `digital_twin/core/{pd_tuner,hardware_bridge,mjlab_backend}.py`、`ui/viser_app.py` | 原整机预设仅覆盖档案目标，实际控制计划仍可能只有单关节/上游关节；已使能时目标直接跳变，缺少整机缓慢进入流程；顶部预设可直接重置仿真 | 缺少独立全机姿态控制状态、从反馈出发的轨迹与完整路径预检；CAN 使能前可能保留旧 MIT 目标，轮询还可能拿到切换前的命令快照 | 独立 20 电机五次平滑轨迹（≥6s、≤8°/s，实机先1.5s接入保持），跨度自适应延时；原参数档案保留；全路径 FK 预检与持续硬件保护；两个入口统一路由，急停/失能/模式切换/单关节调参取消；使能前写当前角 MIT，轮询在总线锁内读取最新命令；5/5 定向离线通过 | 已修复，待实机复测 |
 | **BUG-034** | 2026-12-18 | `02-real2sim-pace/excitation/{run_excitation,resample_to_pace}.py`、`pace_fit/run_pace_fit.py` 与上游 `mjlab.sysid.cli/pikachu_v038.py` | 正式采集的每关节真实 PD 增益没有贯穿到拟合回放；拟合可使用训练常量增益，动力学参数存在吸收控制差异的风险 | run_excitation 从 test_kp/test_kd 与阶段缩放生成增益并保存 raw NPZ；转换 PT/pace_meta 时丢失增益；fit 桥接与上游 fit_pace_parameters 均未接收该实验增益，环境按训练常量构建 | 正式 PACE 前打通采集→标准数据/元信息→每关节拟合回放增益，并逐项核对 dq_des 约定；本轮源码追踪确认，未更改 PACE 或上游代码。digital_twin 调参档案当前独立于 PACE 采集配置 | 待修复 |
@@ -146,12 +172,22 @@
 | **BUG-039** | 2026-12-19 | `02-real2sim-pace/common/geometry_preflight.py` & `excitation/run_excitation.py` & `web/` | 实机点击采集后一直停在「正在启动…」，几十秒无反应、电机不使能 | 实机模式强制执行 `check_schedule_geometry()`：① 每次重建 `STLInterferenceChecker(dense=True)`；② 按单步最大角增量算固定步长，12s `leg_r` 轨迹 `stride=2` 触发 1701 次全量 STL 净空计算，在 CPU 上阻塞长达 **46.4 秒**且期间零进度回调；步骤 3 卡片内亦无直出状态/错误框 | ① 模块级缓存 `STLInterferenceChecker`；② 改用 1.0° 角度变化触发 + 1.0° 网格去重 + 各关节极值关键帧（1701→84 姿态，净空 `8.09 mm` 精度不变，热启动 `1.98s`）；③ 在 `run_excitation.py`/`workbench.py` 为连接、只读自检、读寄存器、STL 扫描、上电接入全程实时推送进度，并在步骤 3 面板内新增 `#collect-live-status` 完整展示状态与报错 | ✅ 已关闭 |
 | **BUG-040** | 2026-12-19 | `digital_twin/core/mjlab_backend.py` & `pd_tuning_profile.yaml` | 实机首跑 `leg_r` 12s Chirp 全程零故障完成，但 QC 报 `最大帧间隔 25.90 ms > 20.0 ms`（每 ~148 步周期性抖动）与 `right_hip_roll` 摆幅 `1.33° < 1.5°` | ① `pace_remote_send_mit_robot()` 在实机模式下持有 `self._mj_lock` 执行 CAN I/O，与 Viser 60 Hz 3D 渲染线程争抢同一把锁；② `hip_roll` 的 `sine_amp_deg=3.5°` 叠加 `L3` `amp_scale=0.70` 后指令峰峰值仅 `2.87°`，克服静摩擦后实测仅 `1.33°` | ① 实机 `pace_remote_send_mit_robot` / `pace_remote_disable_all` 改用独立 `_pace_hw_io_lock` 在 `_mj_lock` 外直发 CAN，3D 同步采用非阻塞 `acquire(blocking=False)`；② 左右 `hip_roll` `sine_amp_deg` 调升至 `5.5°`（`02:13` 实机复测 `min_ptp` 已升至 `2.80°` 通过） | ✅ 已关闭 |
 | **BUG-041** | 2026-12-19 | `02-real2sim-pace/web/workbench.py` | 重启 `:8082` 加载 `BUG-040` 修复后，`02:13:15` 复采 `leg_r` 仍每 ~148 步出现 20–22.6 ms 帧间隔尖峰（`max_gap=22.61 ms > 20.0 ms`） | 前端运行期每 `700 ms`（≈ 140–148 步 @ 200 Hz）轮询 `GET /api/state`，`workbench.get_state()` 在同进程里每次全量解析 5 份 YAML + 扫描目录 + 探测 TCP，实测单次耗时 **`102.4 ms`** 并长时间独占 Python GIL，直接饿死同进程 200 Hz 实机控制线程 | `get_state()` 在 `job.running == True` 时直接复用缓存快照并仅替换 `job` / `logs`（零 YAML/磁盘/TCP 操作），单次耗时从 `102.4 ms` 降至 **`0.003 ms`**；实机 `02:16:37 leg_r` 实测 `max_gap=5.93 ms / P99=5.16 ms` 彻底闭环 | ✅ 已关闭 |
+| **BUG-042** | 2026-12-19 | 开发环境 / Git HTTPS 认证 | 用户 `git push` 报 VS Code socket ENOENT、Missing or invalid credentials 与 No anonymous write access | 日志确认 Git 调用的 VS Code 认证 IPC socket 已消失，未取得有效凭据；触发 socket 消失的具体操作待确认 | 02:34 检查时 origin 已切至 SSH，远端 fetch 成功；当前开发分支与迁移分支均已和各自远端同步，原 HTTPS ASKPASS 故障已绕开。IDE 插件显示恢复未检查，本轮未执行 push | 已关闭 |
 
 ---
 
 ## 五、接手即做（Next Actions）
 
-### 当前接手基线（2026-12-18，Codex）
+### 2026-12-21 辨识后的执行顺序
+
+1. **冻结四肢候选**。首版建议采用右臂 11:04:54、左臂 11:20:47、右腿 11:37:45、左腿 11:56:41。核对 18 个关节各一次。14:34:19 双臂 L4 50 轮已通过验收，作为备选。四份同包对照中 L3 角度 RMSE 均更小，L4 在双臂同时运动时的峰值更低。若改用 L4，应同时取消两个单臂结果。
+2. **参数已正式导出**。14:50 工作台导出 YAML 与 JSON，覆盖四肢 18 关节。BUG-049 的误差摘要仍待修，mjlab 使用逐关节参数。两臂与两腿均拟合为 0 个额外指令帧，总线延迟另测。
+3. **训练环境已接入**。新任务 `Mjlab-Velocity-Flat-Pikachu-V038-Biped-Pace-ShellOff` 和 `Mjlab-Velocity-Flat-Pikachu-V038-Crawl-Pace-ShellOff` 使用 18 个 PACE 关节参数。所有外置减速比为 1。头部和尾部末端实体载荷与几何移除，旧策略两个对应通道归零。控制增益继承 Pilot，头 pitch/roll 用标称，尾 pitch 位置环为近似。旧任务与旧 checkpoint 保留。
+4. **短训与回放已完成**。各 96 环境 × 120 更新，run 为 `logs/rsl_rl/pikachu_v038/velocity-flat/{biped,crawl}-pace-shell-off/2-smoke/E01-R02-26-12-21`。初次双足中间和末轮均退化为收到行走指令后近似原地站立。奖励修正分支 `exp/pikachu-v038-pace-biped-walk-20261221` 的 model_60 通过一次站走停诊断，model_90 的固定前进 RMSE 最低，下一轮以中间权重和连续测试做候选筛选。四足末轮前后向跟踪改善。正式 pilot、扰动与多 seed 检验待做。
+5. **Stage 03 和 04**。先用已有策略搭桥。每版交付 ONNX、元数据与场景，补 `verify_contract.py`，用相同观测核对训练端与 ONNX 输出。实现共享 `policy_core` 和原生 MuJoCo 独立闭环，覆盖站立、变速、停车、抗扰。通过后才进入实机策略验收。
+6. **硬件并行收尾及 Stage 05**。复查 BUG-036/043/045/048，核对 20 个达妙、3 个舵机及 IMU 的标定、同步时序和故障响应，更新部署模板与设备路径。实现运行循环、保护状态机和黑匣子。先零输出对照，再按现场人工确认的吊装、触地站立、低速行走逐级验收，异常回到回放排查。
+
+### 历史接手基线（2026-12-18，Codex）
 
 1. **当前优先：修复整机姿态切换失去支撑，按镜像肩部新范围现场复测**：用户反馈0位切站立下坠，已定位并移除切姿态先 _leave_whole_pose 的失能顺序（BUG-036）。两姿态间仅连续更新20电机目标，不失能、不重使能；候选路径失败继续原控制，当前姿态按钮再点才停止失能，另一按钮保持使能切换。用户明确确认右arm_roll [-27°,85°]、左[-85°,27°]，已作为整机姿态专用范围写入拓扑并联动运行保护；PACE安全框保留。7/7定向离线通过，尚未实机验收；现场先固定机器人支撑，再安全退出重启并人工验证。
 2. **参数与正式辨识的边界**：pd_tuner.py 先建立默认值，再加载 pd_tuning_profile.yaml，当前为 Round-3 保守候选；当前落盘状态 real_tuned=20/20（用户确认）、locked_hold=0/20、sim_recorded=2/20（双脚踝）。头部未装脑袋，本轮 head_pitch/head_roll 所有参数保留原值。PACE 采集另读 pace_v038.yaml，正式拟合前须解决 BUG-034 并使仿真与实机使用同一实验增益/速度目标约定；约 60 Hz、0.5 Hz 调参 CSV 用于选参和对照，正式 Chirp 仍走至少 120 Hz 原始采样、200 Hz 输出的项目流程。
@@ -188,6 +224,10 @@
 
 ## 六、Git 提交基线快照
 
+- 2026-12-21：PACE 首批迁移分支已快进合入 `main`，附 BUG-043 修复。撤销额外迁移工作目录，原验收日志 116 个文件保存在 `digital_twin/logs/pace-migration-20261219/`。网页、正式四肢回灌产物和当日交接记录在 `sysid/20261219-pace-digital-twin` 单独提交。
+
+- 2026-12-19 02:34 最新同步审查：origin 使用 SSH，已成功 fetch --prune；当前 `sysid/20261219-pace-digital-twin` 与同名远端同步，迁移工作目录 `sysid/20261219-pace-migration` 也同步且干净。`main` 领先 origin/main 4 项、当前分支领先 origin/main 12 项，所有本地分支提交均已有远端分支保存；两个开发分支互有 5/4 项独有提交。主目录唯一未提交文件为 HANDOVER.md（认证排查及本轮审查记录）。原始录包/日志仍按忽略规则仅存本地；本轮未执行 commit/push/merge。
+
 - 2026-12-19 00:17：已 fetch origin，main 本地领先远端 4 个既有功能提交；按用户授权建立 `sysid/20261219-pace-digital-twin`，分核心控制/界面验收/文档记录提交并推送。原始录包继续仅保留本地。
 
 - 2026-12-18 接手时处于 `main`，本地 HEAD 为 `8f0f569`（左侧曲线多选与顶部急停栏）；上一提交 `bc0b8e7` 为数字孪生首版。未检查远端最新状态。
@@ -203,7 +243,21 @@
 
 ## 七、迭代变更日志（按时间倒序追加）
 
+### `2026-12-21`
+- **17:02 · PACE 迁移合并与仓库整理**。完成迁移分支快进合并、故障保护离线验证和历史日志归档。逐项核对并提交网页工作台、正式四肢回灌参数与项目记录。
+- **16:14 · 双足 PACE 后台续训 3000 次启动**。本地实验分支新增续训入口，提交 `d7dd487`。96 环境、每 250 次落盘、父模型 model_60，索引 61 到 3060。训练结束自动评估父模型、中间权重和末轮，设备端唤醒负责回报。
+- **16:05 · 双足行走退化诊断与奖励对照**。逐项检查旧 Pilot 和原续训结果的奖励、观测和动作，新增 BUG-052。单改进度罚项的独立训练保留 30、60、90 和末轮，model_60 在当前平地仿真完成站走停，model_90 固定前进最优，末轮仍回到原地。诊断、实验和连续回放三个提交已登记到 mjlab 本地实验分支。
+- **15:13 · V038 PACE 回灌后的双足与四足短训**。原仓登记独立实验分支，两个提交只包含本轮任务、参数与对照入口。GPU 两组训练退出 0，保存 60/119 轮。四足末轮速度更接近指令，双足中间与末轮均出现行走退化。新增 BUG-051，既有工作树与 Pilot 权重保留。
+- **14:46 · 辨识后续路线核查**。含 14:34:19 双臂 50 轮验收补查。补入四肢候选时间、下午双臂验证包对比、临时试导出结果和 Stage 03–05 交付清单。登记 BUG-049/050，未写正式参数、未修改训练代码、未连接硬件。
+- **14:24 · 网页训练集与验证集采集取消自动 STL 扫描**。仅选中关节按最新实测角柔和接入、慢进中性位、保持 0.5 s 后扫频。步骤 2 手动扫描从中性位开始的训练轨迹，不覆盖实机起姿进位。CLI 默认扫描保留。同步提示、配置说明、手册与两张流程图，修复 BUG-048。7 项离线定向通过。未启动硬件，BUG-045 仍待排查。
+- **14:08 · 修复 BUG-047**。步骤 5 统一使用拓扑关节名，修正双踝误报与合并预览。5 组正确配对和 15 组错配检查通过，已对既有左腿结果补做独立离线验证并保存。未使能硬件，未导出。
+- **12:14 · 修复 BUG-043，独立设置 PACE 扫频幅度**。实机原有效值保持，扩大档仅供数字孪生 L3 主动选择，预检与录包记录指令区间。定向测试 10/10，网页预设下四肢训练与验证均通过。同步记录 BUG-045 接入风险、BUG-046 网页反馈修复。未上电、未重启服务、未回灌。
+- **11:13 · 右臂 PACE 步骤 4/5 解读与离线复核**。按论文 §2.2、图 1/7/8 与两包数据核对验收。10:50:47 版通过现有门限，yaw 相对名义改善 5.4%，pitch 摩擦降至 0.35 N·m 在两包中预测均未见变化。记录 BUG-043、044，优先恢复温度与故障保护。未操作硬件、修改参数或导出。
+
 ### `2026-12-19`
+- **02:34 · 完成仓库同步审查**：SSH fetch 成功，当前分支和迁移分支都与各自远端同步，所有本地分支提交均已保存在远端分支；origin/main 尚缺当前分支 12 个提交。主目录仅 HANDOVER.md 未提交，迁移工作目录干净，录包和日志仍按规则忽略。BUG-042 通过 SSH 路径恢复同步并关闭；未检查插件 UI，也未执行提交/推送/合并。
+- **02:33 · 确认本机已有可用 SSH 登录方式（BUG-042 补充）**：发现现有 SSH 密钥与活跃 agent，GitHub 只读认证检查成功识别 `Yueyuanh`。仓库 origin 使用 HTTPS，当前依赖的 VS Code ASKPASS 通道失效；提供切换 SSH 的命令，未修改配置或执行 push。凭据原件是否仍存于编辑器/钥匙环尚未检查，当前证据仅确认 socket 丢失。
+- **02:31 · 排查 Git push 认证失败（BUG-042）**：用户终端引用已消失的 VS Code Git socket，导致凭据获取失败；Agent 只读确认自身终端未继承该认证环境，未配置 credential helper / core.askPass。提供重载 IDE / 新建终端与单次绕开 ASKPASS 的恢复步骤，待用户认证后复推；本轮仅更新交接记录，未修改认证配置、提交或推送。
 - **02:29 · 步骤 3 新增录包删除/一键清理 FAIL，步骤 6 新增 18 关节合并参数总览与实机真源 YAML 视图**：
   - 在 [`workbench.py`](../02-real2sim-pace/web/workbench.py) 与 [`server.py`](../02-real2sim-pace/web/server.py) 新增 `POST /api/dataset/delete`（严格校验仅允许删除 `datasets/runs` 直接子目录、任务运行期禁止删除）及 `identified_pace` 真源快照；
   - 步骤 3 数据集表每行新增「删除」按钮（含二次确认，PASS 录包额外警示）及表头「清理 FAIL」一键清理；步骤 6 下方新增「合并参数总览」卡片，支持在「本次勾选合并预览（实时展示 18 关节最终参数、未覆盖项与重复冲突）」与「当前实机真源 YAML（`configs/actuators/identified_pace.yaml`）」之间一键切换；JS 语法、DOM 绑定及越界删除防护校验全通。
