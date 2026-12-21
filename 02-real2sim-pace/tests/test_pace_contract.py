@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import yaml
@@ -27,6 +27,35 @@ from pace_fit.mujoco_fit import load_dataset, replay
 from export_to_mjlab.export_identified import export_pace_results
 from digital_twin.core.pace_rig import MujocoPaceRig
 from digital_twin.core.pd_tuner import PDBatchRunner
+
+
+class TestPaceFeedback(unittest.TestCase):
+    def test_real_driver_feedback_reaches_guard_without_usb(self):
+        cfg = load_pace_config()
+        j = cfg.get_joint("right_arm_yaw")
+        rig = DMCanFDRig(cfg, [j])
+        rig._register_motor(Mock(), j, j.channel)
+        motor = rig._motors[j.name]
+        limits = GuardLimits()
+        for err, mos, rotor, code in [
+            (1, 33, 29, None),
+            (0xB, 77, 44, "HW_FAULT"),
+            (1, limits.max_mos_temp_c, 44, "OVER_TEMP_MOS"),
+            (1, 33, limits.max_rotor_temp_c, "OVER_TEMP_ROTOR"),
+        ]:
+            with self.subTest(code=code):
+                motor.recv_data(0., 0., 0., err=err, t_mos=mos, t_rotor=rotor)
+                feedback = rig._collect_feedback(0)
+                fb = feedback[j.name]
+                self.assertTrue(fb.fresh)
+                self.assertEqual((fb.err, fb.t_mos, fb.t_rotor), (err, mos, rotor))
+                guard = SafetyGuard([j], limits)
+                if code is None:
+                    guard.check_step(feedback)
+                else:
+                    with self.assertRaises(SafetyTripError) as caught:
+                        guard.check_step(feedback, active_names=set())
+                    self.assertEqual(caught.exception.code, code)
 
 
 class TestPaceContract(unittest.TestCase):

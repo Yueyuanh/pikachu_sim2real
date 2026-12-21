@@ -260,9 +260,9 @@ class DMCanFDRig(BaseRigInterface):
                 q_robot=qr,
                 dq_robot=dqr,
                 tau_robot=taur,
-                err=int(getattr(m, "err", 0)),
-                t_mos=float(getattr(m, "t_mos", 0.0)),
-                t_rotor=float(getattr(m, "t_rotor", 0.0)),
+                err=int(m.getError()),
+                t_mos=float(m.getTempMos()),
+                t_rotor=float(m.getTempRotor()),
                 age_ms=age_ms,
                 fresh=fresh,
             )
