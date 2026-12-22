@@ -4,11 +4,10 @@
 
 metadata:
   status: IDENTIFIED
-  dataset_id: 20261221_115641_026799_mujoco, 20261221_113745_194474_mujoco, 20261221_112047_275489_mujoco,
-    20261221_110454_130815_mujoco
+  dataset_id: 20261222_122503_349097_mujoco, 20261221_115641_026799_mujoco, 20261221_113745_194474_mujoco,
+    20261221_112047_275489_mujoco, 20261221_110454_130815_mujoco
   excitation_signal: v038_collision_free_chirp_0.2_to_2.5_hz
-  identified_date: 2026-12-21 14:50:56 +0800
-  # BUG-049：此值来自四组训练汇总的最大 RMSE。独立验证结果见 docs/HANDOVER.md。
+  identified_date: 2026-12-22 12:48:30 +0800
   validation_phase_rmse_rad: 0.00686
 timing:
   can_lower_delay_s: 0.0
@@ -106,15 +105,15 @@ joints:
     friction_nm: 0.07214
     bias_rad: 0.02289
   head_pitch:
-    armature_kgm2: 0.0024
-    damping_nms: 0.06
-    friction_nm: 0.08
-    bias_rad: 0.0
+    armature_kgm2: 7.0e-05
+    damping_nms: 0.02395
+    friction_nm: 0.48997
+    bias_rad: 0.07989
   head_roll:
-    armature_kgm2: 0.0024
-    damping_nms: 0.06
-    friction_nm: 0.08
-    bias_rad: 0.0
+    armature_kgm2: 0.0068
+    damping_nms: 0.1823
+    friction_nm: 0.15073
+    bias_rad: 0.03746
   head_yaw:
     armature_kgm2: 0.0024
     damping_nms: 0.1

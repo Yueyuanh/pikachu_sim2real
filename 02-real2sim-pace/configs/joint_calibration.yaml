@@ -223,12 +223,12 @@ joints:
     note: 实测反向 -> direction=-1
   head_pitch:
     direction: -1
-    calibration_mode: hard_stop_low
+    calibration_mode: fixture_zero
     ref_stop_name: head_look_up_stop
-    ref_urdf_rad: -0.785398
-    motor_at_ref_rad: 0.785398
+    ref_urdf_rad: 0.0
+    motor_at_ref_rad: 0.0
     motor_zero_rad: 0.0
-    hardware_zero_written: false
+    hardware_zero_written: true
     verified_direction: true
     verified_zero: true
     calibrated_at: null
@@ -238,9 +238,9 @@ joints:
     calibration_mode: fixture_zero
     ref_stop_name: head_level_zero
     ref_urdf_rad: 0.0
-    motor_at_ref_rad: -0.0
+    motor_at_ref_rad: 0.0
     motor_zero_rad: 0.0
-    hardware_zero_written: false
+    hardware_zero_written: true
     verified_direction: true
     verified_zero: true
     calibrated_at: null
