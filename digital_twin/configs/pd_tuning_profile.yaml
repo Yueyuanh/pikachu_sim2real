@@ -1,7 +1,7 @@
 metadata:
   robot_model: pikachu_v038
   safety_margin_deg: 2.0
-  notes: Round-3 保守复测候选：基于 20261218_232744/232909/233041/233200 四肢录包；用户确认整机整定完成，整机慢速姿态已解锁，头部增益保持原值
+  notes: PD 控制器调试参数与安全测试范围记录（仿真记录 -> 实机逐关节调试，串联上游保持）
 joints:
   left_hip_pitch:
     name: left_hip_pitch
@@ -295,31 +295,31 @@ joints:
     name: head_pitch
     mjcf_name: head_pitch_joint
     actuator: DM4310
-    sim_kp: 20.0
-    sim_kd: 1.2
-    real_kp: 10.0
-    real_kd: 1.4
+    sim_kp: 24.0
+    sim_kd: 1.8
+    real_kp: 25.0
+    real_kd: 1.7
     center_deg: -13.0
-    step_amp_deg: 6.0
-    sine_amp_deg: 8.0
+    step_amp_deg: 4.0
+    sine_amp_deg: 6.0
     sine_freq_hz: 0.5
     hold_target_deg: -13.0
     sim_recorded: false
     real_tuned: true
-    locked_hold: false
+    locked_hold: true
   head_roll:
     name: head_roll
     mjcf_name: head_roll_joint
     actuator: DM4310
-    sim_kp: 20.0
+    sim_kp: 22.0
     sim_kd: 1.2
-    real_kp: 10.0
-    real_kd: 1.4
+    real_kp: 24.0
+    real_kd: 1.65
     center_deg: 1.0
     step_amp_deg: 3.6
-    sine_amp_deg: 4.5
+    sine_amp_deg: 3.6
     sine_freq_hz: 0.5
     hold_target_deg: 1.0
     sim_recorded: false
     real_tuned: true
-    locked_hold: false
+    locked_hold: true

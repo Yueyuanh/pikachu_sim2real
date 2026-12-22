@@ -44,7 +44,7 @@ from common.twin_remote_rig import (  # noqa: E402
     query_twin_bridge_status,
 )
 from evaluation.evaluate_run import evaluate_pace_run  # noqa: E402
-from excitation.run_excitation import run_excitation_session  # noqa: E402
+from excitation.run_excitation import chirp_duration, run_excitation_session  # noqa: E402
 from export_to_mjlab.export_identified import export_pace_results  # noqa: E402
 from pace_fit.mujoco_fit import fit_dataset, validate_fit  # noqa: E402
 
@@ -95,8 +95,10 @@ ALLOWED_GROUPS: tuple[tuple[str, str, list[str]], ...] = (
     ("leg_r", "右腿 5 关节 (lower/ch1)", ["right_hip_pitch", "right_hip_roll", "right_hip_yaw", "right_knee", "right_ankle_pitch"]),
     ("arm_l", "左臂 4 关节 (upper/ch0)", ["left_arm_pitch", "left_arm_roll", "left_arm_yaw", "left_elbow"]),
     ("arm_r", "右臂 4 关节 (upper/ch1)", ["right_arm_pitch", "right_arm_roll", "right_arm_yaw", "right_elbow"]),
+    ("head_dm", "头部 2 关节 (upper/ch1)", ["head_pitch", "head_roll"]),
     ("legs_10", "双腿 10 关节 (下半身)", ["left_hip_pitch", "left_hip_roll", "left_hip_yaw", "left_knee", "left_ankle_pitch", "right_hip_pitch", "right_hip_roll", "right_hip_yaw", "right_knee", "right_ankle_pitch"]),
     ("arms_8", "双臂 8 关节 (上半身不含头)", ["left_arm_pitch", "left_arm_roll", "left_arm_yaw", "left_elbow", "right_arm_pitch", "right_arm_roll", "right_arm_yaw", "right_elbow"]),
+    ("arms_head_10", "双臂+头部 10 关节 (上半身)", ["left_arm_pitch", "left_arm_roll", "left_arm_yaw", "left_elbow", "right_arm_pitch", "right_arm_roll", "right_arm_yaw", "right_elbow", "head_pitch", "head_roll"]),
 )
 
 
@@ -113,6 +115,7 @@ class PaceWebWorkbench:
         safety_record_path: Path = OPERATOR_SAFETY_LOCAL_PATH,
     ) -> None:
         self._lock = threading.RLock()
+        self._validation_lock = threading.Lock()
         self.mode: str = "twin_remote"  # "twin_remote" | "hardware"
         self.twin_target: str = str(twin_target)
         self.datasets_root = Path(datasets_root)
@@ -310,7 +313,7 @@ class PaceWebWorkbench:
         mismatches = 0
         unverified_cnt = 0
         for j in cfg.joints:
-            if not j.is_dm_motor or j.group == "head":
+            if not j.is_dm_motor:
                 continue
             m = mapping.get(j.name, {})
             p = profiles.get(j.name, {})
@@ -337,9 +340,12 @@ class PaceWebWorkbench:
                     "verified_direction": bool(j.calibration.verified_direction),
                     "verified_zero": bool(j.calibration.verified_zero),
                     "mapping_aligned": bool(aligned),
+                    "sim_kp": float(p["sim_kp"]),
+                    "sim_kd": float(p["sim_kd"]),
                     "real_kp": float(p.get("real_kp", j.test_kp)),
                     "real_kd": float(p.get("real_kd", j.test_kd)),
                     "real_tuned": bool(p.get("real_tuned", False)),
+                    "max_freq_hz": j.chirp_freq_hz[1],
                     "chirp_center_deg": round(j.chirp_center_deg, 1),
                     "effective_amp_deg": round(j.chirp_amp_deg, 1),
                     "twin_l3_amp_deg": round(math.degrees(j.twin_l3_amp_rad), 1),
@@ -354,6 +360,7 @@ class PaceWebWorkbench:
             )
         return {
             "ok": True,
+            "total_dm_joints": len(rows),
             "total_limb_joints": len(rows),
             "mismatches": mismatches,
             "unverified_zero_count": unverified_cnt,
@@ -444,7 +451,7 @@ class PaceWebWorkbench:
             joints=joints if joints else None,
             dm_only=True,
         )
-        exp_joints = experiment_joints(raw_joints, twin_l3=twin_l3)
+        exp_joints = experiment_joints(raw_joints, twin_l3=twin_l3, simulation=mode == "twin_remote")
         label = group if (group and not joints) else ("_".join(j.name for j in exp_joints[:2]) if len(exp_joints) <= 2 else f"custom_{len(exp_joints)}")
         return cfg, exp_joints, label
 
@@ -458,8 +465,7 @@ class PaceWebWorkbench:
                 f"阶段 {stage} 最多允许 {stage_cfg['max_active_joints']} 个关节，当前选了 {len(exp_joints)} 个"
             )
         dt = float(cfg.runtime["pace_dt_s"])
-        default_dur = 5.0 if stage == "L2_single" else 12.0
-        dur = min(float(payload.get("duration_s", default_dur)), float(stage_cfg.get("max_duration_s", 20.0)))
+        dur = chirp_duration(stage_cfg, payload.get("duration_s", 5.0 if stage == "L2_single" else None))
         amp_scale = min(float(payload.get("amp_scale", stage_cfg.get("amp_scale", 0.7))), float(stage_cfg.get("amp_scale", 1.0)))
         max_freq = min(float(payload.get("max_freq", stage_cfg.get("max_freq_hz", 2.0))), float(stage_cfg.get("max_freq_hz", 2.5)))
         q_init = [j.chirp_center_rad for j in exp_joints]
@@ -519,20 +525,26 @@ class PaceWebWorkbench:
             )
 
         amp_scale = float(payload.get("amp_scale", stage_cfg.get("amp_scale", 0.7)))
-        kp_scale = float(payload.get("kp_scale", stage_cfg.get("kp_scale", 0.85)))
+        kp_scale = float(payload.get("kp_scale", stage_cfg["kp_scale"]))
         kd_scale = float(payload.get("kd_scale", stage_cfg.get("kd_scale", 1.0)))
-        default_dur = 5.0 if stage == "L2_single" else 12.0
-        duration_s = float(payload.get("duration_s", min(default_dur, float(stage_cfg.get("max_duration_s", 20.0)))))
+        duration_s = chirp_duration(stage_cfg, payload.get("duration_s", 5.0 if stage == "L2_single" else None))
         max_freq = float(payload.get("max_freq", stage_cfg.get("max_freq_hz", 2.0)))
 
+        if round_kind not in ("train", "cross_gain_val"):
+            raise ValueError("未知录制类型")
         if round_kind == "cross_gain_val":
-            # Held-out cross-gain validation: distinct Kp & frequency while keeping
-            # enough excitation amplitude to overcome real gearbox static friction.
-            kp_scale = round(max(0.45, kp_scale * 0.72), 2)
+            if stage == "L2_single":
+                kp_scale = round(max(0.45, kp_scale * 0.72), 2)
+            else:
+                kp_scale = float(payload.get("validation_kp_scale", 0.70))
+                if kp_scale not in (0.70, 0.85):
+                    raise ValueError("验证 Kp 档位须为 0.70 或 0.85")
             amp_scale = round(max(0.40, amp_scale * 0.88), 2)
             max_freq = round(max(0.8, max_freq * 0.80), 2)
             label = f"{label}_val"
 
+        if not 0 < kp_scale <= stage_cfg["kp_scale"]:
+            raise ValueError("Kp 缩放超出阶段范围")
         if mode_now == "hardware":
             # Mandatory on-site safety gate & explicit UI confirmation before touching USB/CAN
             if not bool(payload.get("confirm_enable", False)):
@@ -805,14 +817,23 @@ class PaceWebWorkbench:
     # ------------------------------------------------------------------
     def run_validation(self, payload: dict[str, Any]) -> dict[str, Any]:
         run_dir = Path(str(payload.get("run_dir", ""))).expanduser().resolve()
-        val_dir = Path(str(payload.get("validation_dataset_dir", ""))).expanduser().resolve()
+        selected = payload.get("validation_dataset_dirs", [payload.get("validation_dataset_dir")])
+        if not isinstance(selected, list) or not 1 <= len(selected) <= 2 or not all(selected):
+            raise ValueError("请选择一至两份验证录包")
+        paths = [Path(p).expanduser().resolve() for p in selected]
+        if any(not p.is_dir() for p in paths):
+            raise ValueError("验证录包目录不存在")
         threshold = float(payload.get("threshold_rad", 0.035))
-        val_rep = validate_fit(run_dir, val_dir, threshold=threshold)
-        eval_rep = evaluate_pace_run(run_dir, max_joint_rms_rad=threshold)
+        if not 0 < threshold <= 0.035:
+            raise ValueError("验证阈值须在 (0, 0.035] rad 内")
+        with self._validation_lock:
+            val_rep = validate_fit(run_dir, paths, threshold=threshold)
+            eval_rep = evaluate_pace_run(run_dir, max_joint_rms_rad=threshold)
         out = {
             "ok": True,
             "run_dir": str(run_dir),
-            "validation_dataset_dir": str(val_dir),
+            "validation_dataset_dir": val_rep["dataset"],
+            "validation_dataset_dirs": [str(p) for p in paths],
             "validation": val_rep,
             "evaluation": eval_rep,
             "passed": bool(eval_rep["passed"]),
@@ -954,8 +975,6 @@ class PaceWebWorkbench:
                 )
             except Exception:
                 continue
-            if len(out) >= 40:
-                break
         return out
 
     def list_fit_runs(self) -> list[dict[str, Any]]:
@@ -980,6 +999,8 @@ class PaceWebWorkbench:
                         "source_backend": raw.get("source_backend", "unknown"),
                         "dataset_name": ds_path.name,
                         "dataset_path": str(ds_path),
+                        "controller": raw.get("controller", {}),
+                        "kp_scale": ds_meta.get("kp_scale"),
                         "group": group,
                         "stage": ds_meta.get("stage", ""),
                         "validation_dataset": Path(str((val or {}).get("dataset", "") or "")).name if val else "",
@@ -1088,11 +1109,23 @@ class PaceWebWorkbench:
         except Exception:
             return None
 
-    def get_fit_preview(self, run_dir: str, *, use_held_out: bool = False, max_points: int = 320) -> dict[str, Any]:
+    def get_fit_preview(self, run_dir: str, *, use_held_out: bool = False, max_points: int = 320, validation_index: int | None = None) -> dict[str, Any]:
         d = Path(run_dir).expanduser().resolve()
         raw = json.loads((d / "summary.json").read_text(encoding="utf-8"))
         is_held_out = bool(use_held_out and (d / "held_out_replay.npz").is_file())
-        npz_path = d / ("held_out_replay.npz" if is_held_out else "best_replay.npz")
+        prefix = "held_out" if is_held_out else "best"
+        ds_str = raw.get("dataset", "")
+        if is_held_out:
+            summary = json.loads((d / "held_out_validation.json").read_text())
+            reports = summary.get("datasets", [summary])
+            default_index = summary.get("preview_index", 0)
+            index = default_index if validation_index is None else validation_index
+            if not 0 <= index < len(reports):
+                raise ValueError("验证录包序号无效")
+            if index != default_index:
+                prefix = f"held_out_{index}"
+            ds_str = reports[index]["dataset"]
+        npz_path = d / f"{prefix}_replay.npz"
         if not npz_path.is_file():
             raise FileNotFoundError(f"未找到 {npz_path}")
         with np.load(npz_path, allow_pickle=False) as arr:
@@ -1110,14 +1143,6 @@ class PaceWebWorkbench:
         err_dq = dq_pred - dq_meas
 
         # Nominal (pre-PACE) baseline replay on the matching dataset
-        ds_str = ""
-        if is_held_out and (d / "held_out_validation.json").is_file():
-            try:
-                ds_str = str(json.loads((d / "held_out_validation.json").read_text(encoding="utf-8")).get("dataset", ""))
-            except Exception:
-                ds_str = ""
-        if not ds_str:
-            ds_str = str(raw.get("dataset", ""))
         nom_deg = self._get_nominal_replay_deg(ds_str)
         has_nom = nom_deg is not None and nom_deg.shape == meas.shape
         if has_nom:
@@ -1204,10 +1229,11 @@ class PaceWebWorkbench:
                 "label": v["label"],
                 "max_active_joints": int(v.get("max_active_joints", 18)),
                 "amp_scale": float(v.get("amp_scale", 0.7)),
-                "kp_scale": float(v.get("kp_scale", 0.85)),
+                "kp_scale": float(v["kp_scale"]),
                 "kd_scale": float(v.get("kd_scale", 1.0)),
                 "max_duration_s": float(v.get("max_duration_s", 20.0)),
-                "default_duration_s": 5.0 if k == "L2_single" else min(12.0, float(v.get("max_duration_s", 20.0))),
+                "min_duration_s": float(v.get("min_duration_s", 2.0)),
+                "default_duration_s": 5.0 if k == "L2_single" else chirp_duration(v, None),
                 "max_freq_hz": float(v.get("max_freq_hz", 2.0)),
             }
             for k, v in cfg.stages.items()

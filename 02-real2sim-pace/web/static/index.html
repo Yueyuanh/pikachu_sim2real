@@ -83,7 +83,7 @@
             <div class="panel-kicker">步骤 1 / 6</div>
             <h2>连接通道与标定核对</h2>
             <p class="hint twin-only">通过 PACE 接口桥直连数字孪生（与实机完全一致的 MIT 电机协议），3D 画面实时联动。</p>
-            <p class="hint hw-only">只读枚举双路 USB2CANFD_D（不使能电机），并核对 18 颗四肢电机的方向 / 零点标定。</p>
+            <p class="hint hw-only">只读枚举双路 USB2CANFD_D（不使能电机），并核对全机 20 颗达妙电机（四肢 18 + 头部 2）的方向 / 零点标定。</p>
           </div>
           <button class="btn btn-primary" data-busy-lock onclick="checkConnection(this)">重新检测连接</button>
         </div>
@@ -129,7 +129,7 @@
 
         <div class="subcard mt-14">
           <div class="subcard-head">
-            <h3>四肢 18 颗达妙电机 · 标定与增益总览 <span class="muted">(头部暂排除)</span></h3>
+            <h3>全机 20 颗达妙电机 · 标定与增益总览 <span class="muted">(四肢 18 + 头部 2)</span></h3>
             <div class="row-gap">
               <label class="check-inline small"><input id="cb-cal-only-issues" type="checkbox" onchange="renderCalibrationTable(gState?.calibration, true)" /> 只看待处理</label>
               <button class="btn btn-xs btn-secondary" onclick="syncCalibration(false)">同步孪生方向/零点</button>
@@ -139,7 +139,7 @@
           <div id="cal-summary" class="status-box mb-8">正在读取标定配置…</div>
           <div class="table-wrap max-h-300">
             <table id="cal-table">
-              <thead><tr><th>关节</th><th>ID</th><th>型号</th><th>方向</th><th>零偏</th><th>实机 Kp / Kd</th><th>基础幅度 / 孪生 L3</th><th>零点</th><th>映射</th></tr></thead>
+              <thead><tr><th>关节</th><th>ID</th><th>型号</th><th>方向</th><th>零偏</th><th>基础 Kp / Kd</th><th>基础幅度 / 孪生 L3</th><th>零点</th><th>映射</th></tr></thead>
               <tbody></tbody>
             </table>
           </div>
@@ -167,14 +167,14 @@
             <div id="stage-cards" class="stage-cards"></div>
 
             <label class="field mt-12">② 测试对象
-              <select id="sel-target" onchange="onPlanChanged()"></select>
+              <select id="sel-target" onchange="setTargetFrequency(); onPlanChanged()"></select>
             </label>
             <div id="target-joints" class="chip-row mt-8"></div>
 
-            <label class="field mt-12">③ Chirp 扫频时长 <span class="muted" id="duration-hint">(正式建议 12~20 s)</span>
+            <label class="field mt-12">③ Chirp 扫频时长 <span class="muted" id="duration-hint">(正式 20–60 s)</span>
               <div class="range-row">
-                <input id="in-duration-range" type="range" min="2" max="20" step="0.5" value="12" oninput="syncDuration(this.value)" />
-                <input id="in-duration" type="number" step="0.5" min="2" max="20" value="12.0" class="w-90" oninput="syncDuration(this.value, true)" />
+                <input id="in-duration-range" type="range" min="20" max="60" step="0.5" value="20" oninput="syncDuration(this.value)" />
+                <input id="in-duration" type="number" step="0.5" min="20" max="60" value="20.0" class="w-90" oninput="syncDuration(this.value, true)" />
                 <span class="unit">s</span>
               </div>
             </label>
@@ -186,11 +186,11 @@
             <details class="adv mt-10">
               <summary>高级参数（默认随分级自动设定，一般无需修改）</summary>
               <div class="grid-3 mt-8">
-                <label class="field">最高扫频 (Hz)<input id="in-max-freq" type="number" step="0.1" min="0.5" max="2.5" value="2.0" oninput="onPlanChanged()" /></label>
+                <label class="field">扫频上限 (Hz)<input id="in-max-freq" type="number" step="0.1" min="0.5" max="2.5" value="2.0" oninput="onPlanChanged()" /></label>
                 <label class="field">幅值缩放<input id="in-amp-scale" type="number" step="0.05" min="0.2" max="1.0" value="0.70" oninput="onPlanChanged()" /></label>
-                <label class="field">增益缩放 Kp<input id="in-kp-scale" type="number" step="0.05" min="0.3" max="1.0" value="0.85" oninput="onPlanChanged()" /></label>
+                <label class="field">增益缩放 Kp<input id="in-kp-scale" type="number" step="0.05" min="0.3" max="1.0" value="1.0" oninput="onPlanChanged()" /></label>
               </div>
-              <p class="hint-sm mt-8">PACE 独立设置幅度。只有数字孪生 L3 使用扩大档。跨增益验证按 Kp ×0.72、幅度 ×0.88、频率 ×0.80 调整，各项有下限。</p>
+              <p class="hint-sm mt-8">PACE 独立设置幅度。只有数字孪生 L3 使用扩大档。正式训练默认使用档案增益。新验证包按所选 Kp 档、幅度 ×0.88、阶段频率 ×0.80 采集，受各关节上限约束。</p>
             </details>
 
             <label class="check-inline mt-12 twin-only" id="wrap-realtime">
@@ -251,7 +251,7 @@
           </div>
 
           <div class="subcard">
-            <h3>本分组采集进度</h3>
+            <h3>本次采集计划</h3>
             <div class="pair-status" id="pair-status"></div>
 
             <div id="hw-final-confirm-bar" class="warn-bar hw-only mt-10">
@@ -265,9 +265,12 @@
               </label>
             </div>
 
+            <label id="val-gain-field" class="field mt-12">新采验证包的 Kp（相对档案）
+              <select id="val-gain" onchange="onPlanChanged()"><option value="0.70">0.70×</option><option value="0.85">0.85×</option></select>
+            </label>
             <div class="action-bar mt-12">
               <button id="btn-collect-train" class="btn btn-primary btn-lg" data-busy-lock onclick="startCollection('train')">采集训练集</button>
-              <button id="btn-collect-val" class="btn btn-teal btn-lg" data-busy-lock onclick="startCollection('cross_gain_val')">采集验证集 <small>(降 Kp 0.72×)</small></button>
+              <button id="btn-collect-val" class="btn btn-teal btn-lg" data-busy-lock onclick="startCollection('cross_gain_val')">采集验证集</button>
             </div>
             <button id="btn-collect-both" class="btn btn-outline mt-8 twin-only w-full" data-busy-lock onclick="runTwinCollectPair()">◆ 孪生连续采集：训练集 → 验证集（自动衔接）</button>
             <div id="collect-live-status" class="status-box hidden mt-10"></div>
@@ -285,7 +288,7 @@
 
           <div class="subcard">
             <div class="subcard-head">
-              <h3>已录制数据集</h3>
+              <h3>历史录包 · 实际采集参数</h3>
               <div class="row-gap">
                 <div class="seg-mini" id="ds-filter">
                   <button data-f="group" class="active" onclick="setDatasetFilter('group')">当前分组</button>
@@ -296,7 +299,7 @@
             </div>
             <div class="table-wrap max-h-320">
               <table id="datasets-table">
-                <thead><tr><th>时间</th><th>分组</th><th>类型</th><th>来源</th><th>QC</th><th class="ta-r">操作</th></tr></thead>
+                <thead><tr><th>时间</th><th>分组</th><th>类型 / Kp 倍率</th><th>来源</th><th>QC</th><th class="ta-r">操作</th></tr></thead>
                 <tbody></tbody>
               </table>
             </div>
@@ -339,7 +342,7 @@
             <div class="field">预计评估次数<div id="fit-cost" class="kv-strong">—</div></div>
           </div>
           <div class="row-between mt-12">
-            <label class="check-inline"><input id="cb-auto-validate" type="checkbox" checked /> <span>拟合完成后自动用同分组 <code>_val</code> 验证集执行独立验证</span></label>
+            <label class="check-inline"><input id="cb-auto-validate" type="checkbox" checked /> <span>拟合后自动匹配同组不同增益的历史录包，最多独立验证两组</span></label>
             <button id="btn-start-fit" class="btn btn-primary btn-lg" data-busy-lock onclick="startFit()">开始拟合</button>
           </div>
         </div>
@@ -376,19 +379,21 @@
           <div>
             <div class="panel-kicker">步骤 5 / 6</div>
             <h2>独立跨增益验证与验收门禁</h2>
-            <p class="hint">用另一轮不同增益的录包检验辨识参数是否真正泛化。全部关节验证 RMSE ≤ 0.035 rad（≈ 2.0°）且确为跨增益，才允许导出。</p>
+            <p class="hint">可选择一至两组不同于训练增益的历史录包，包括旧训练包。每组单独回放，全部通过才可导出。全部关节验证 RMSE ≤ 0.035 rad（≈ 2.0°）且确为跨增益，才允许导出。</p>
           </div>
         </div>
 
         <div class="subcard">
           <div class="grid-val">
             <label class="field">拟合结果<select id="sel-val-run" onchange="onValRunChanged()"></select></label>
-            <label class="field">独立验证集录包<select id="sel-val-dataset" onchange="checkValPairing()"></select></label>
+            <label class="field">验证包 A<select id="sel-val-dataset" onchange="checkValPairing()"></select></label>
             <div class="field-btn"><button id="btn-validate" class="btn btn-primary btn-lg" data-busy-lock onclick="runValidation(this)">执行验证</button></div>
           </div>
+          <label class="field mt-10">验证包 B（可选）<select id="sel-val-second" onchange="checkValPairing()"></select></label>
           <div id="val-pair-hint" class="hint-sm mt-8"></div>
         </div>
 
+        <label id="val-preview-field" class="field hidden mt-10">切换验证曲线<select id="val-preview" onchange="loadValPreview($('sel-val-run').value)"></select></label>
         <div id="val-verdict" class="verdict hidden mt-14"></div>
 
         <div class="grid-2 mt-14">
@@ -410,7 +415,7 @@
         </div>
 
         <div class="subcard mt-14">
-          <h3>逐关节门禁</h3>
+          <h3>逐关节门禁（多包取最大 RMSE）</h3>
           <div class="table-wrap max-h-300">
             <table id="val-table">
               <thead><tr><th>关节</th><th>RMSE</th><th class="w-40p">相对门限 2.0°</th><th>结果</th></tr></thead>
@@ -461,13 +466,13 @@
 
         <div class="subcard mt-14">
           <div class="subcard-head">
-            <h3>合并参数总览 <span class="muted">(18 颗四肢达妙电机)</span></h3>
+            <h3>合并参数总览 <span class="muted">(20 颗达妙电机：四肢 18 + 头部 2)</span></h3>
             <div class="seg-mini" id="export-view-tabs">
               <button data-v="preview" class="active" onclick="setExportViewTab('preview')">本次勾选合并预览</button>
               <button data-v="official" onclick="setExportViewTab('official')">当前实机真源 YAML</button>
             </div>
           </div>
-          <div id="merged-meta" class="status-box mb-8">勾选上方拟合结果即可实时预览合并后的 18 关节参数。</div>
+          <div id="merged-meta" class="status-box mb-8">勾选上方拟合结果即可实时预览合并后的 20 关节参数。</div>
           <div class="table-wrap max-h-320">
             <table id="merged-params-table">
               <thead><tr><th>关节</th><th>状态 / 来源</th><th>惯量 (kg·m²)</th><th>粘性阻尼</th><th>库仑摩擦 (Nm)</th><th>零偏 (°)</th><th>延迟</th></tr></thead>

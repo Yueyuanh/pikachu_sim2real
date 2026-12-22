@@ -76,9 +76,10 @@ stages:
     allow_enable: true
     max_active_joints: 5
     amp_scale: 0.70                 # 70% 幅值
-    kp_scale: 0.85
+    kp_scale: 1.00
     kd_scale: 1.00
-    max_duration_s: 20.0
+    min_duration_s: 20.0
+    max_duration_s: 60.0
     max_freq_hz: 2.0
     max_tracking_err_deg: 22.0
     description: "按单肢体（4~5关节）同时悬空扫频，验证同肢体联动动力学与 CAN 通道带宽"
@@ -90,7 +91,8 @@ stages:
     amp_scale: 1.00                 # 100% 正式推荐 Chirp Box
     kp_scale: 1.00
     kd_scale: 1.00
-    max_duration_s: 20.0
+    min_duration_s: 20.0
+    max_duration_s: 60.0
     max_freq_hz: 2.5
     max_tracking_err_deg: 25.0
     description: "下半身 10 关节或上半身 10 关节正式 PACE 数据采集（默认推荐辨识粒度！）"
@@ -476,8 +478,9 @@ joints:
     xml_range_deg: [-45.0, 45.0]
     safe_range_deg: [-35.0, 10.0]
     chirp_center_deg: -13.0
-    chirp_amp_deg: 17.0
-    chirp_freq_hz: [0.2, 2.0]
+    chirp_amp_deg: 8.0
+    twin_l3_amp_deg: 10.0
+    chirp_freq_hz: [0.2, 1.5]
     test_kp: 6.0
     test_kd: 0.6
     test_torque_nm: 3.0
@@ -493,8 +496,9 @@ joints:
     xml_range_deg: [-45.0, 45.0]
     safe_range_deg: [-10.0, 12.0]
     chirp_center_deg: 1.0
-    chirp_amp_deg: 8.0
-    chirp_freq_hz: [0.2, 2.0]
+    chirp_amp_deg: 6.0
+    twin_l3_amp_deg: 8.0
+    chirp_freq_hz: [0.2, 1.5]
     test_kp: 6.0
     test_kd: 0.6
     test_torque_nm: 3.0

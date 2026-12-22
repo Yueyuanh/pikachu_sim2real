@@ -253,7 +253,7 @@ class TestPacePipelineOffline(unittest.TestCase):
                         rig_verify,
                         stage="L4_half",
                         group_label="legs_10",
-                        duration_s=3.0,
+                        duration_s=20.0,
                         output_root=tmp_dir / "runs",
                         is_mock=True,
                         allow_unverified_mock=False,  # Must pass real verified gate!

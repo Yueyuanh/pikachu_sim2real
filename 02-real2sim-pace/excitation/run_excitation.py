@@ -5,7 +5,7 @@ Default: twin backend; no physical device is opened. Hardware mode requires a
 fresh on-site safety record, verified direction/zero, firmware limit/watchdog
 checks and the operator's ENABLE confirmation. Hardware CLI runs also scan
 STL clearance. The web workbench offers that scan separately in step 2.
-Only limb DM motors participate while the head is uninstalled.
+Only the 20 DM motors (18 limb + 2 head) participate; DSPower servos remain excluded.
 
 Examples (repository root):
   python3 digital_twin/pace.py collect --backend twin --stage L2_single --joints left_knee
@@ -58,6 +58,15 @@ def _append_dataset_index(index_path: Path, entry: dict) -> None:
     index_path.write_text(yaml.safe_dump(doc, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
 
+def chirp_duration(stage_cfg: dict, requested: float | None) -> float:
+    upper = float(stage_cfg["max_duration_s"])
+    lower = float(stage_cfg.get("min_duration_s", 0))
+    duration = float(requested) if requested is not None else (lower or upper)
+    if not math.isfinite(duration) or duration <= 0 or not lower <= duration <= upper:
+        raise ValueError(f"扫频时长须在 {lower:g}–{upper:g} 秒范围内")
+    return duration
+
+
 def run_excitation_session(
     cfg: PaceWorkspaceConfig,
     joints: Sequence[JointRecord],
@@ -94,8 +103,8 @@ def run_excitation_session(
             "请遵守渐进安全流程，勿跨级直接测试过多关节。"
         )
 
-    if not joints or any(not j.is_dm_motor or j.group == "head" for j in joints):
-        raise ValueError("当前仅开放四肢 DM 电机采集；头部和舵机保持排除")
+    if not joints or any(not j.is_dm_motor for j in joints):
+        raise ValueError("当前仅开放 20 颗达妙电机（四肢+头部）采集；舵机保持排除")
     if not is_mock:
         assert_mapping_matches(list(joints))
         for j in joints:
@@ -129,8 +138,7 @@ def run_excitation_session(
     kd_scale = float(
         kd_scale_override if kd_scale_override is not None else stage_cfg.get("kd_scale", 1.0)
     )
-    max_stage_dur = float(stage_cfg.get("max_duration_s", 6.0))
-    chirp_dur = min(float(duration_s if duration_s is not None else max_stage_dur), max_stage_dur)
+    chirp_dur = chirp_duration(stage_cfg, duration_s)
     stage_max_freq = float(stage_cfg.get("max_freq_hz", 2.5))
     max_freq = (
         min(float(max_freq_override), stage_max_freq)
@@ -335,14 +343,14 @@ def run_excitation_session(
         if stopped:
             raise SafetyTripError(s_reason, code="USER_STOP")
         rig.enable_joints([j.name for j in joints])
-        # Capture the measured angle with a gradual gain ramp before motion.
+        # Capture the measured angle with full damping (zero torque at dq=0, prevents gravity drop on heavy head/limbs) and gradual Kp ramp.
         capture_steps = max(1, math.ceil(1.5 / dt))
         for capture in range(capture_steps):
             stopped, s_reason = _check_stop()
             if stopped:
                 raise SafetyTripError(s_reason, code="USER_STOP")
             alpha = (capture + 1) / capture_steps
-            hold = {j.name: (kp_vec[i]*alpha, kd_vec[i]*alpha, q_init_vec[i], 0., 0.) for i, j in enumerate(joints)}
+            hold = {j.name: (kp_vec[i]*alpha, kd_vec[i], q_init_vec[i], 0., 0.) for i, j in enumerate(joints)}
             capture_fb = rig.send_mit_robot(hold, wait_ms=wait_ms)
             guard.check_step(capture_fb, dict(zip([j.name for j in joints], q_init_vec)), active_names=set())
             if progress_callback is not None and (capture % 20 == 0 or capture == capture_steps - 1):
@@ -539,6 +547,7 @@ def run_excitation_session(
         "kp_scale": kp_scale,
         "kd_scale": kd_scale,
         "max_freq_hz": max_freq,
+        "joint_max_freq_hz": {j.name: min(max_freq, j.chirp_freq_hz[1]) for j in joints},
         "max_mos_temp_c": round(float(np.max(t_mos_log[:n_save])), 1) if n_save else None,
         "max_rotor_temp_c": round(float(np.max(t_rotor_log[:n_save])), 1) if n_save else None,
         "joint_names": [j.name for j in joints],
@@ -621,7 +630,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.twin_l3 and (args.backend != "twin" or args.mock_sim or args.stage != "L3_limb"):
         raise ValueError("扩大幅度仅开放给数字孪生 L3")
-    joints = experiment_joints(joints, twin_l3=args.twin_l3)
+    joints = experiment_joints(joints, twin_l3=args.twin_l3, simulation=args.backend == "twin" and not args.mock_sim)
     group_label = args.group if args.group else "_".join(j.name for j in joints[:3])
     is_mock = args.backend != "hardware" or args.mock_sim
     if args.backend == "hardware" and args.stage == "L0_offline":

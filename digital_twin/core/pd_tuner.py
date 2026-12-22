@@ -125,7 +125,8 @@ ACTUATOR_PD_LIMITS: dict[str, dict[str, float]] = {
 }
 
 # Round-3 conservative retest candidates from 2026-12-18 23:27-23:33 limb Step + 0.5Hz Sine logs;
-# retest required; head_pitch/head_roll unchanged until ~2 kg head shell is mounted.
+# Keep conservative head defaults for a missing profile. The 2026-12-22 real
+# head retest candidates and reduced pitch step live in pd_tuning_profile.yaml.
 SAFE_INITIAL_REAL_PD: dict[str, tuple[float, float]] = {
     "left_hip_pitch": (18.0, 1.15),
     "left_hip_roll": (16.5, 0.95),
@@ -169,6 +170,12 @@ class JointPDProfile:
     sim_recorded: bool = False
     real_tuned: bool = False
     locked_hold: bool = False
+
+    def step_amplitude(self, *, is_real: bool) -> float:
+        # A ±6° reversal at Kp=24 requests over 5 Nm before gravity.
+        if self.name == "head_pitch" and not is_real:
+            return min(self.step_amp_deg, 3.0)
+        return self.step_amp_deg
 
 
 @dataclass
@@ -495,15 +502,16 @@ class PDTuningManager:
         active_p = self.profiles[self.active_joint]
         t_rel = max(0.0, float(sim_time_s) - self.waveform_t0)
 
+        step_amp = active_p.step_amplitude(is_real=is_real)
         # 1. Active joint waveform setpoint (strictly inside safe bounds!)
         if self._manual_step_sign != 0:
-            q_des_deg = active_p.center_deg + self._manual_step_sign * active_p.step_amp_deg
+            q_des_deg = active_p.center_deg + self._manual_step_sign * step_amp
         elif self.waveform == "hold":
             q_des_deg = active_p.center_deg
         elif self.waveform == "step":
             half = max(0.5, self.step_period_s * 0.5)
             phase = int(t_rel / half) % 2
-            q_des_deg = active_p.center_deg + (active_p.step_amp_deg if phase == 1 else -active_p.step_amp_deg)
+            q_des_deg = active_p.center_deg + (step_amp if phase == 1 else -step_amp)
         elif self.waveform == "sine":
             q_des_deg = active_p.center_deg + active_p.sine_amp_deg * math.sin(
                 2.0 * math.pi * active_p.sine_freq_hz * t_rel

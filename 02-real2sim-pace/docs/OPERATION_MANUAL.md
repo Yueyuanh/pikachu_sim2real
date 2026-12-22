@@ -250,36 +250,36 @@ python3 02-real2sim-pace/excitation/run_excitation.py --stage L2_single --joints
 
 ---
 
-### Level 3 · 单肢体分组温和扫频（`--stage L3_limb` · 4~5 关节）
-- **内置硬约束**：最多 5 关节、幅值 **70%**、刚度 **85%**、频率上限 **`2.0 Hz`**。
+### Level 3 · 单肢体分组温和扫频（`--stage L3_limb` · 2~5 关节）
+- **内置硬约束**：最多 5 关节、幅值 **70%**、默认刚度 **100%**、扫频 **20–60 s**（默认 20 s）、头部最高 1.5 Hz、频率上限 **`2.0 Hz`**。
 - **操作顺序**：每次只动一条肢体（按 `leg_l` → `leg_r` → `arm_l` → `arm_r` → `head_dm` 依次验证）：
 
 ```bash
-python3 02-real2sim-pace/excitation/run_excitation.py --stage L3_limb --group leg_l --duration 5.0
-python3 02-real2sim-pace/excitation/run_excitation.py --stage L3_limb --group leg_r --duration 5.0
-python3 02-real2sim-pace/excitation/run_excitation.py --stage L3_limb --group arm_l --duration 5.0
-python3 02-real2sim-pace/excitation/run_excitation.py --stage L3_limb --group arm_r --duration 5.0
-python3 02-real2sim-pace/excitation/run_excitation.py --stage L3_limb --group head_dm --duration 5.0
+python3 02-real2sim-pace/excitation/run_excitation.py --stage L3_limb --group leg_l --duration 20
+python3 02-real2sim-pace/excitation/run_excitation.py --stage L3_limb --group leg_r --duration 20
+python3 02-real2sim-pace/excitation/run_excitation.py --stage L3_limb --group arm_l --duration 20
+python3 02-real2sim-pace/excitation/run_excitation.py --stage L3_limb --group arm_r --duration 20
+python3 02-real2sim-pace/excitation/run_excitation.py --stage L3_limb --group head_dm --duration 20
 ```
 **L3 过关标准**：5 颗同总线电机实测采样率 `>= 180 Hz`、P99 周期抖动 `< 8 ms`、整条肢体联动无自干涉、吊装架晃动 `< 3 mm`。
 
 ---
 
 ### Level 4 · 半身正式 PACE 采集（`--stage L4_half` · 推荐主力辨识粒度！）
-- **内置硬约束**：10 关节（`legs_10` 或 `arms_head_10`）、**100% 推荐 Chirp Box**、频段 `0.2 → 2.5 Hz`（头部 `2.0 Hz`）、时长 `6.0 ~ 8.0 s`。
+- **内置硬约束**：10 关节（`legs_10` 或 `arms_head_10`）、**100% 推荐 Chirp Box**、频段 `0.2 → 2.5 Hz`（头部 `1.5 Hz`）、时长 `20–60 s`。
 - **强烈建议分两组采集并额外多采一组「跨增益盲测集」**：
   ```bash
   # 1) 下半身 10 关节正式训练辨识集（标准增益 kp=1.0, kd=1.0）
   python3 02-real2sim-pace/excitation/run_excitation.py \
-    --stage L4_half --group legs_10 --duration 6.0
+    --stage L4_half --group legs_10 --duration 20
 
-  # 2) 下半身 10 关节跨增益验证盲测集（kp*0.7, kd*1.2 —— 用于检验泛化性！）
+  # 2) 下半身 10 关节跨增益验证盲测集（kp*0.7, kd*1.0 —— 用于检验泛化性！）
   python3 02-real2sim-pace/excitation/run_excitation.py \
-    --stage L4_half --group legs_10 --duration 5.0 --kp-scale 0.7 --kd-scale 1.2
+    --stage L4_half --group legs_10 --duration 20 --kp-scale 0.7 --kd-scale 1.0
 
   # 3) 上半身 10 关节（双臂 8 + 头部 2）正式辨识集（注意：先人工确认双臂已处于向下外展姿态！）
   python3 02-real2sim-pace/excitation/run_excitation.py \
-    --stage L4_half --group arms_head_10 --duration 6.0
+    --stage L4_half --group arms_head_10 --duration 20
   ```
 
 ---

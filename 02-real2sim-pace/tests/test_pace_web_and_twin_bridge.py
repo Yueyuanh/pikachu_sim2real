@@ -319,6 +319,126 @@ class TestPaceWebAndTwinBridgeE2E(unittest.TestCase):
                 twin.backend.pace_remote_close()
                 self.assertTrue(twin.hw_mirror.get_snapshot()["summary"].connected)
 
+    def test_head_dm_group_web_workflow_end_to_end(self) -> None:
+        cfg = yaml.safe_load((REPO_ROOT / "digital_twin" / "configs" / "twin_config.yaml").read_text(encoding="utf-8"))
+        twin = PikachuDigitalTwinApp(
+            cfg,
+            host="127.0.0.1",
+            port=0,
+            use_mock_hw=True,
+            use_mock_imu=True,
+        )
+        self.addCleanup(twin.close)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            wb = PaceWebWorkbench(
+                twin_target=f"127.0.0.1:{twin.pace_bridge_port}",
+                datasets_root=tmp_dir / "datasets",
+                fit_root=tmp_dir / "fits",
+                sim_export_dir=tmp_dir / "sim_export",
+                safety_record_path=tmp_dir / "operator_safety.local.yaml",
+            )
+            srv = PaceWebServer(wb, host="127.0.0.1", port=0)
+            web_port = srv.start()
+            self.addCleanup(srv.stop)
+
+            code, st = _http_json(web_port, "GET", "/api/state")
+            self.assertEqual(code, 200)
+            self.assertEqual(st["calibration"]["total_dm_joints"], 20)
+            cal_names = [r["name"] for r in st["calibration"]["rows"]]
+            self.assertIn("head_pitch", cal_names)
+            self.assertIn("head_roll", cal_names)
+            group_keys = [g["key"] for g in st["groups"]]
+            self.assertIn("head_dm", group_keys)
+            self.assertIn("arms_head_10", group_keys)
+
+            # Collect train & cross-gain validation for head_dm (L3_limb)
+            code, _ = _http_json(
+                web_port,
+                "POST",
+                "/api/sim_params",
+                {"armature_scale": 1.3, "damping": 0.22, "friction": 0.12, "bias": 0.008, "delay_steps": 1},
+            )
+            self.assertEqual(code, 200)
+
+            code, _ = _http_json(
+                web_port,
+                "POST",
+                "/api/collect/start",
+                {
+                    "stage": "L3_limb",
+                    "group": "head_dm",
+                    "round_kind": "train",
+                    "amp_scale": 0.7,
+                    "max_freq": 2.0,
+                    "real_time": False,
+                },
+            )
+            self.assertEqual(code, 200)
+            st_tr = _wait_job_done(web_port)
+            self.assertTrue(st_tr["job"]["ok"], st_tr["job"].get("error"))
+            train_dir = st_tr["job"]["result"]["run_dir"]
+            self.assertEqual(st_tr["job"]["result"]["joint_names"], ["head_pitch", "head_roll"])
+
+            code, _ = _http_json(
+                web_port,
+                "POST",
+                "/api/collect/start",
+                {
+                    "stage": "L3_limb",
+                    "group": "head_dm",
+                    "round_kind": "cross_gain_val",
+                    "amp_scale": 0.7,
+                    "max_freq": 2.0,
+                    "real_time": False,
+                },
+            )
+            self.assertEqual(code, 200)
+            st_va = _wait_job_done(web_port)
+            self.assertTrue(st_va["job"]["ok"], st_va["job"].get("error"))
+            val_dir = st_va["job"]["result"]["run_dir"]
+
+            for directory, scale in ((train_dir, 1.0), (val_dir, 0.70)):
+                meta = json.loads((Path(directory) / "pace_meta.json").read_text())
+                self.assertEqual(meta["num_raw_chirp_samples"], 4000)
+                controller = meta["controller"]
+                self.assertEqual(controller["kp"], [24.0 * scale, 22.0 * scale])
+                self.assertEqual(controller["kd"], [1.8, 1.2])
+
+            # CMA-ES fit + held-out cross-gain validation + demo export
+            code, _ = _http_json(
+                web_port,
+                "POST",
+                "/api/fit/start",
+                {"dataset_dir": train_dir, "population": 10, "iterations": 15, "max_delay": 4},
+            )
+            self.assertEqual(code, 200)
+            st_fit = _wait_job_done(web_port, timeout_s=480)
+            self.assertTrue(st_fit["job"]["ok"], st_fit["job"].get("error"))
+            fit_run_dir = st_fit["job"]["result"]["run_dir"]
+
+            code, val_res = _http_json(
+                web_port,
+                "POST",
+                "/api/validate",
+                {"run_dir": fit_run_dir, "validation_dataset_dir": val_dir, "threshold_rad": 0.035},
+            )
+            self.assertEqual(code, 200)
+            self.assertTrue(val_res["validation"]["cross_gain"])
+            self.assertTrue(val_res["passed"], val_res["evaluation"])
+
+            code, exp_res = _http_json(
+                web_port,
+                "POST",
+                "/api/export",
+                {"run_dirs": [fit_run_dir], "target": "demo"},
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(exp_res["exported_joint_count"], 2)
+            exported_json = json.loads(Path(exp_res["mjlab_export_json"]).read_text(encoding="utf-8"))
+            self.assertEqual(sorted(exported_json["joints"].keys()), ["head_pitch_joint", "head_roll_joint"])
+
 
 if __name__ == "__main__":
     unittest.main()

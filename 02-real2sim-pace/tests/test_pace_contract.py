@@ -17,7 +17,7 @@ import yaml
 PACE = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(PACE), str(PACE.parent)]
 from common.config import load_pace_config
-from common.experiment_contract import experiment_joints
+from common.experiment_contract import PROFILE_PATH, experiment_joints
 from common.hardware_io import DMCanFDRig, MockOfflineRig
 from common.operator_gate import REQUIRED_CHECKS, validate_operator_record
 from common.trajectory import build_cosine_ramp
@@ -71,6 +71,23 @@ class TestPaceFeedbackAndAmplitude(unittest.TestCase):
                     self.assertEqual((actual.test_kp, actual.test_kd), (2., .3))
             with self.assertRaises(ValueError):
                 experiment_joints([replace(j, chirp_amp_rad=float("nan"))], path)
+
+    def test_formal_capture_limits_and_legacy_duration(self):
+        from web.workbench import PaceWebWorkbench
+        from excitation.run_excitation import chirp_duration
+        wb = PaceWebWorkbench()
+        cfg = load_pace_config()
+        for stage in ("L3_limb", "L4_half"):
+            self.assertEqual(cfg.stages[stage]["kp_scale"], 1.0)
+            self.assertEqual(chirp_duration(cfg.stages[stage], None), 20)
+            self.assertEqual(chirp_duration(cfg.stages[stage], 60), 60)
+            for seconds in (19.99, 60.01, float("nan")):
+                payload = dict(stage=stage, group="head_dm", duration_s=seconds)
+                with self.assertRaisesRegex(ValueError, "扫频时长"):
+                    wb.start_collection(payload)
+                with self.assertRaisesRegex(ValueError, "扫频时长"):
+                    wb.run_geometry_preflight(payload)
+        self.assertEqual(chirp_duration(cfg.stages["L2_single"], 3), 3)
 
     def test_l3_preflight_switches_amplitude_only_in_twin(self):
         from web.workbench import PaceWebWorkbench
@@ -206,6 +223,48 @@ class TestPaceContract(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
+
+    def test_two_independent_replays_and_worst_case_gate(self):
+        from web.workbench import PaceWebWorkbench
+        from pace_fit.mujoco_fit import validate_fit
+        from evaluation.evaluate_run import evaluate_pace_run
+        wb = PaceWebWorkbench(datasets_root=self.root, fit_root=self.root)
+        run = self.root / "two_sets"
+        run.mkdir()
+        _, joints, _, meta = load_dataset(self.path)
+        with MujocoPaceRig(self.cfg, joints) as rig:
+            parameters = dict(armature=rig.model.dof_armature.tolist(), damping=[.04],
+                              friction=[.04], bias=[0.], delay_steps=0)
+        summary = dict(schema_version=2, dataset=str(self.path), controller=meta["controller"],
+                       source_backend=meta["source_backend"], joint_order=meta["mjcf_names"],
+                       fixture=meta["fixture"], dt=meta["dt_s"], best_params=parameters, best_score=0)
+        (run / "summary.json").write_text(json.dumps(summary))
+        paths = []
+        for scale in (.85, .70, 1.0):
+            with MujocoPaceRig(self.cfg, joints) as rig, redirect_stdout(io.StringIO()):
+                result = run_excitation_session(self.cfg, joints, rig, stage="L0_offline",
+                    group_label="old_train", duration_s=2., kp_scale_override=scale,
+                    output_root=self.root, is_mock=True, allow_unverified_mock=True)
+            paths.append(Path(result["run_dir"]))
+        payload = dict(run_dir=str(run), validation_dataset_dirs=list(map(str, paths[:2])))
+        result = wb.run_validation(payload)
+        self.assertTrue(result["passed"])
+        reports = result["validation"]["datasets"]
+        self.assertEqual([r["kp_scale"] for r in reports], [.85, .70])
+        for i, path in enumerate(paths[:2]):
+            view = wb.get_fit_preview(str(run), use_held_out=True, validation_index=i)
+            self.assertEqual(view["kind"], "held_out")
+            self.assertAlmostEqual(view["pred_deg"][40][0], view["meas_deg"][40][0], delta=.1)
+        for invalid in ([self.path], [paths[0], paths[0]], [paths[0], paths[2]]):
+            with self.assertRaises(ValueError):
+                validate_fit(run, invalid)
+        # A bad first replay must not be hidden by a good second one.
+        with patch("pace_fit.mujoco_fit.replay", side_effect=lambda rig, data, params:
+                   data["dof_pos"] + (0.06 if data["kp"][0] > joints[0].test_kp*.8 else 0.)):
+            report = validate_fit(run, paths[:2])
+        self.assertEqual([r["passed"] for r in report["datasets"]], [False, True])
+        self.assertFalse(evaluate_pace_run(run)["passed"])
+        self.assertAlmostEqual(report["per_joint_rmse_rad"][0], .06, places=5)
 
     def test_slow_entry_respects_speed_after_time_discretization(self):
         path = build_cosine_ramp(np.array([0.]), np.array([1.]), dt=.005,
@@ -344,12 +403,18 @@ class TestPaceContract(unittest.TestCase):
         with self.assertRaisesRegex(SafetyTripError, "NaN"):
             SafetyGuard([j], GuardLimits()).check_step(fb)
 
-    def test_hardware_and_head_gates_do_not_open_usb(self):
+    def test_hardware_and_servo_gates_do_not_open_usb(self):
         with patch("excitation.run_excitation.DMCanFDRig", side_effect=AssertionError("USB opened")):
             with self.assertRaisesRegex(ValueError, "safety-record"):
                 main(["--backend", "hardware", "--joints", "left_knee"])
-        with self.assertRaisesRegex(ValueError, "头部"):
-            experiment_joints([self.cfg.get_joint("head_pitch")])
+        head = experiment_joints(self.cfg.resolve_joints(group="head_dm", dm_only=True))
+        self.assertEqual([j.name for j in head], ["head_pitch", "head_roll"])
+        profiles = yaml.safe_load(PROFILE_PATH.read_text())["joints"]
+        for joint in head:
+            profile = profiles[joint.name]
+            self.assertEqual((joint.test_kp, joint.test_kd), (profile["real_kp"], profile["real_kd"]))
+        with self.assertRaisesRegex(ValueError, "舵机"):
+            experiment_joints([self.cfg.get_joint("head_yaw")])
         path = self.root / "operator.yaml"
         record = {k: True for k in REQUIRED_CHECKS}
         record.update(operator="test-only", checked_at=datetime.now(timezone.utc).isoformat())

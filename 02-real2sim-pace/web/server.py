@@ -88,7 +88,8 @@ class PaceWebServer:
                     if path == "/api/fit_preview":
                         rpath = (qs.get("path") or [""])[0]
                         held = (qs.get("held_out") or ["0"])[0] in ("1", "true", "True")
-                        self._send_json(200, wb.get_fit_preview(rpath, use_held_out=held))
+                        index = int(qs["validation_index"][0]) if "validation_index" in qs else None
+                        self._send_json(200, wb.get_fit_preview(rpath, use_held_out=held, validation_index=index))
                         return
 
                     # Static assets

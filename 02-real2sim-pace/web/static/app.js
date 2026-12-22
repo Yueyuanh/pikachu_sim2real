@@ -11,8 +11,8 @@
 
 const STAGE_DESC = {
   L2_single: { short: '单关节', desc: '挑 1 颗关节试跑' },
-  L3_limb: { short: '单肢体', desc: '推荐 · 最快最稳' },
-  L4_half: { short: '半身', desc: '双腿 / 双臂' },
+  L3_limb: { short: '单肢体 / 头部', desc: '推荐 · 最快最稳' },
+  L4_half: { short: '半身', desc: '双腿 / 双臂 / 上半身' },
 };
 const FIT_PRESETS = {
   quick: { pop: 16, iters: 25 },
@@ -20,7 +20,7 @@ const FIT_PRESETS = {
   fine: { pop: 24, iters: 100 },
 };
 const GATE_DEG = 2.0;
-const TOTAL_LIMB_JOINTS = 18;
+const TOTAL_DM_JOINTS = 20;
 
 let gState = null;
 let gStep = 1;
@@ -322,16 +322,14 @@ function handleJobTransitions(job, firstRender) {
         previewFitPath(runDir, false);
         if ($('cb-auto-validate').checked) {
           const run = (gState?.fit_runs || []).find(r => r.path === runDir);
-          const val = run && findValDatasetFor(run);
-          if (val) {
-            $('sel-val-run').value = runDir;
-            $('sel-val-dataset').value = val.path;
+          $('sel-val-run').value = runDir;
+          if (run && autoPickValDataset()) {
             checkValPairing();
-            toast(`自动执行独立验证：${val.group || val.name}`, 'info');
+            toast(`自动执行独立验证，共 ${selectedValPaths().length} 组`, 'info');
             gotoStep(5);
             runValidation($('btn-validate'));
           } else {
-            toast('未找到同分组的 _val 验证集录包，请回到步骤 3 采集验证集后再做步骤 5', 'warn', 6000);
+            toast('未找到同组不同增益的录包，请回到步骤 3 采集验证集后再做步骤 5', 'warn', 6000);
           }
         }
       }, 300);
@@ -401,11 +399,10 @@ function computeStepStatus(st) {
   else if (hw && !safetyOk) s[2] = ['warn', '安全记录未签发'];
   else s[2] = ['done', pfFresh ? `手动预检 ${Number(st.preflight.min_clearance_mm).toFixed(1)} mm` : '方案已选 · STL 可选'];
   // 3
-  const pair = currentPair(st);
+  const history = (st.datasets || []).filter(d => d.passed && !d.aborted && d.schema_version === 2 &&
+    srcMatchesMode(d.source_backend) && d.base_group === planLabel());
   if (job.running && job.kind === 'collect') s[3] = ['running', `采集中 ${Math.round((job.progress || 0) * 100)}%`];
-  else if (pair.train && pair.val) s[3] = ['done', '训练 ✓ 验证 ✓'];
-  else if (pair.train) s[3] = ['warn', '训练 ✓ · 缺验证集'];
-  else if (pair.val) s[3] = ['warn', '缺训练集'];
+  else if (history.length) s[3] = ['todo', `历史录包 ${history.length} 份`];
   else s[3] = ['todo', `${planLabel()} 未采集`];
   // 4
   const fitDs = $('sel-fit-dataset')?.value;
@@ -444,7 +441,7 @@ function renderContext(st) {
     return d ? `${d.group || '?'} · ${tsFromName(d.name)}` : '—';
   };
   $('ctx-train').textContent = dsName($('sel-fit-dataset').value);
-  $('ctx-val').textContent = dsName($('sel-val-dataset').value);
+  $('ctx-val').textContent = selectedValPaths().map(dsName).join(' + ') || '—';
   const run = (st.fit_runs || []).find(r => r.path === $('sel-val-run').value);
   $('ctx-fit').textContent = run ? `${run.group || '?'} · ${run.best_rms_deg}°${run.eval_passed ? ' ✓' : ''}` : '—';
 }
@@ -536,7 +533,7 @@ function renderCalibrationTable(cal, force = false) {
   const issues = (cal.rows || []).filter(r => !r.mapping_aligned || !r.verified_zero || !r.verified_direction).length;
   setBox(
     'cal-summary',
-    `四肢达妙电机 <b>${cal.total_limb_joints}</b> 颗 · 映射不一致 <b>${cal.mismatches}</b> 颗 · 零点/方向待现场确认 <b>${cal.unverified_zero_count}</b> 颗` +
+    `全机达妙电机 <b>${cal.total_dm_joints ?? cal.total_limb_joints}</b> 颗（四肢 18 + 头部 2）· 映射不一致 <b>${cal.mismatches}</b> 颗 · 零点/方向待现场确认 <b>${cal.unverified_zero_count}</b> 颗` +
       (isHw() ? '（实机模式要求全部已验）' : '（孪生模式可直接运行）'),
     cal.mismatches ? 'err' : (cal.unverified_zero_count && isHw() ? 'warn' : 'ok')
   );
@@ -545,6 +542,7 @@ function renderCalibrationTable(cal, force = false) {
   const tb = document.querySelector('#cal-table tbody');
   tb.innerHTML = rows.map(r => {
     const issue = !r.mapping_aligned || !r.verified_zero || !r.verified_direction;
+    const simHead = !isHw() && ["head_pitch", "head_roll"].includes(r.name);
     const verified = r.verified_zero && r.verified_direction;
     return `<tr class="${issue ? 'row-issue' : ''}">
       <td><strong>${esc(r.name)}</strong></td>
@@ -552,7 +550,7 @@ function renderCalibrationTable(cal, force = false) {
       <td>${esc(r.actuator)}</td>
       <td>${r.direction > 0 ? '+1' : '−1'}</td>
       <td>${Number(r.motor_zero_deg).toFixed(1)}°</td>
-      <td>${Number(r.real_kp).toFixed(1)} / ${Number(r.real_kd).toFixed(2)}</td>
+      <td>${Number(simHead ? r.sim_kp : r.real_kp).toFixed(1)} / ${Number(simHead ? r.sim_kd : r.real_kd).toFixed(2)}${simHead ? " (仿真)" : ""}</td>
       <td>${Number(r.effective_amp_deg).toFixed(1)}° / ${Number(r.twin_l3_amp_deg).toFixed(1)}°</td>
       <td><span class="badge ${verified ? 'badge-ok' : 'badge-warn'}">${verified ? '已验' : '待验'}</span></td>
       <td><span class="badge ${r.mapping_aligned ? 'badge-ok' : 'badge-err'}">${r.mapping_aligned ? '一致' : '需同步'}</span></td>
@@ -587,12 +585,15 @@ function selectStage(key, opts = {}) {
     $('in-max-freq').value = stg.max_freq_hz;
     $('in-max-freq').max = stg.max_freq_hz;
     $('in-amp-scale').max = stg.amp_scale;
-    const maxD = stg.max_duration_s;
+    $('in-kp-scale').max = stg.kp_scale;
+    $('val-gain-field').classList.toggle('hidden', key === 'L2_single');
+    const minD = stg.min_duration_s, maxD = stg.max_duration_s;
+    $('in-duration').min = $('in-duration-range').min = minD;
     $('in-duration').max = maxD;
     $('in-duration-range').max = maxD;
-    const dur = opts.restoreDuration && Number(opts.restoreDuration) <= maxD ? Number(opts.restoreDuration) : (stg.default_duration_s ?? Math.min(12, maxD));
+    const dur = Number(opts.restoreDuration) >= minD && Number(opts.restoreDuration) <= maxD ? Number(opts.restoreDuration) : stg.default_duration_s;
     syncDuration(dur, false, false);
-    $('duration-hint').textContent = key === 'L2_single' ? `(试跑 4~6 s · 上限 ${maxD} s)` : `(正式建议 12~${maxD} s)`;
+    $('duration-hint').textContent = key === 'L2_single' ? `(试跑 4~6 s · 上限 ${maxD} s)` : `(正式 20~${maxD} s)`;
   }
   // Targets
   const sel = $('sel-target');
@@ -605,7 +606,16 @@ function selectStage(key, opts = {}) {
   }
   sel.innerHTML = opts2.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
   if (opts.restoreTarget && opts2.some(o => o[0] === opts.restoreTarget)) sel.value = opts.restoreTarget;
+  setTargetFrequency();
   onPlanChanged();
+}
+
+function setTargetFrequency() {
+  const stageMax = stageCfg().max_freq_hz;
+  const names = planJoints();
+  const limits = (gState.calibration?.rows || []).filter(r => names.includes(r.name)).map(r => r.max_freq_hz);
+  const cap = limits.length ? Math.min(stageMax, Math.max(...limits)) : stageMax;
+  $('in-max-freq').value = $('in-max-freq').max = cap;
 }
 
 function syncDuration(v, fromNumber = false, notify = true) {
@@ -665,6 +675,7 @@ function readCollectPayload(roundKind = 'train') {
     duration_s: Number($('in-duration').value),
     amp_scale: Number($('in-amp-scale').value),
     kp_scale: Number($('in-kp-scale').value),
+    validation_kp_scale: Number($('val-gain').value),
     max_freq: Number($('in-max-freq').value),
     real_time: $('cb-realtime').checked,
     confirm_enable: $('cb-hw-enable-confirm').checked,
@@ -746,18 +757,26 @@ async function saveSafetyRecord() {
 /* =====================================================================
  * STEP 3 · collection
  * ===================================================================== */
-function datasetsFor(st, baseGroup, roundKind) {
-  return (st.datasets || []).filter(d => d.passed && d.schema_version === 2 && srcMatchesMode(d.source_backend)
-    && (d.base_group || '') === baseGroup && d.round_kind === roundKind);
+function plannedKp(payload) {
+  if (payload.round_kind === 'train') return payload.kp_scale;
+  return payload.stage === 'L2_single'
+    ? Number(Math.max(0.45, payload.kp_scale * 0.72).toFixed(2))
+    : payload.validation_kp_scale;
 }
-function currentPair(st) {
-  const g = planLabel();
-  return { train: datasetsFor(st, g, 'train')[0] || null, val: datasetsFor(st, g, 'cross_gain_val')[0] || null };
+
+function collectionPlanCards() {
+  return [['训练集', 'train'], ['新采验证集（可选）', 'cross_gain_val']].map(([label, kind]) => {
+    const payload = readCollectPayload(kind);
+    return `<div class="pair-item"><div class="pi-title">${label}</div>
+      <div class="pi-val">Kp ×${plannedKp(payload).toFixed(2)} · ${payload.duration_s} 秒</div></div>`;
+  }).join('');
 }
 
 function collectBlockers(st) {
   const out = [];
   const hw = st.mode === 'hardware';
+  if (!$('in-duration').value || !$('in-duration').checkValidity()) out.push(['bad', '请在分级允许的时长范围内选择扫频秒数', 2]);
+  if (!$('in-max-freq').value || !$('in-max-freq').checkValidity()) out.push(['bad', '扫频上限超出当前关节范围', 2]);
   if (!planLabel()) out.push(['bad', '未选择测试对象', 2]);
   if (!hw) {
     out.push([st.twin_status?.connected ? 'ok' : 'bad', st.twin_status?.connected ? '数字孪生已连通' : '数字孪生未连通', 1]);
@@ -779,13 +798,13 @@ function renderCollectPanel(st) {
   if (changed('readiness', html)) $('collect-readiness').innerHTML = html;
 
   const stg = stageCfg();
-  const planHtml = `<span>对象 <b>${esc(planLabel() || '—')}</b></span><span>分级 <b>${esc(gStage.split('_')[0])}</b></span><span>时长 <b>${Number($('in-duration').value).toFixed(1)} s</b></span><span>${useTwinL3() ? '孪生扩大幅度' : '基础幅度'} <b>×${$('in-amp-scale').value}</b></span><span>Kp <b>×${$('in-kp-scale').value}</b></span><span>≤ <b>${$('in-max-freq').value} Hz</b></span>${stg ? '' : ''}`;
+  const limits = (st.calibration?.rows || []).filter(r => planJoints().includes(r.name))
+    .map(r => Math.min(Number($('in-max-freq').value), r.max_freq_hz));
+  const caps = [...new Set(limits)].sort((a,b) => a-b).join(' / ');
+  const planHtml = `<span>对象 <b>${esc(planLabel() || '—')}</b></span><span>分级 <b>${esc(gStage.split('_')[0])}</b></span><span>时长 <b>${Number($('in-duration').value).toFixed(1)} s</b></span><span>${useTwinL3() ? '孪生扩大幅度' : '基础幅度'} <b>×${$('in-amp-scale').value}</b></span><span>Kp <b>×${$('in-kp-scale').value}</b></span><span>各轴上限 <b>${caps} Hz</b></span>${stg ? '' : ''}`;
   if (changed('plan', planHtml)) $('collect-plan').innerHTML = planHtml;
 
-  const pair = currentPair(st);
-  const pairHtml = [
-    ['训练集', pair.train], ['跨增益验证集', pair.val],
-  ].map(([t, d]) => `<div class="pair-item ${d ? 'have' : ''}"><div class="pi-title">${d ? '✓ ' : '○ '}${t}</div><div class="pi-val">${d ? `${esc(tsFromName(d.name))} · Kp×${d.kp_scale ?? '?'}` : '尚未采集'}</div></div>`).join('');
+  const pairHtml = collectionPlanCards();
   if (changed('pair', pairHtml)) $('pair-status').innerHTML = pairHtml;
 }
 
@@ -796,7 +815,7 @@ function refreshButtons() {
   const blockers = collectBlockers(gState).some(([c]) => c === 'bad');
   for (const id of ['btn-collect-train', 'btn-collect-val', 'btn-collect-both']) $(id).disabled = busy || blockers;
   $('btn-start-fit').disabled = busy || !$('sel-fit-dataset').value;
-  $('btn-validate').disabled = busy || !$('sel-val-run').value || !$('sel-val-dataset').value;
+  $('btn-validate').disabled = busy || !$('sel-val-run').value || !$('sel-val-dataset').value || !!$('val-pair-hint').dataset.invalid;
 
   // Export buttons
   const runs = (gState.fit_runs || []).filter(r => gExportSel.has(r.path));
@@ -811,7 +830,8 @@ async function startCollection(roundKind, opts = {}) {
   const payload = readCollectPayload(roundKind);
   if (isHw()) {
     const n = planJoints().length;
-    if (!confirm(`即将使能 ${planLabel()} 的 ${n} 个关节，慢速移至中性位后执行${roundKind === 'cross_gain_val' ? '跨增益验证集' : '训练集'}扫频。\n\n本次采集不扫描 STL。请确认进位和扫频路径无干涉，急停在手边。\n确认开始？`)) return;
+    const gain = plannedKp(payload).toFixed(2);
+    if (!confirm(`即将使能 ${planLabel()} 的 ${n} 个关节，慢速移至中性位后执行${roundKind === 'cross_gain_val' ? '跨增益验证集' : '训练集'}扫频，Kp ×${gain}，时长 ${payload.duration_s} 秒。\n\n本次采集不扫描 STL。请确认进位和扫频路径无干涉，急停在手边。\n确认开始？`)) return;
   }
   try {
     await api('/api/collect/start', 'POST', payload);
@@ -853,7 +873,7 @@ function renderDatasetsTable(list) {
     return `<tr class="${selected ? 'row-selected' : ''}" title="${esc(d.name)}">
       <td>${esc(tsFromName(d.name))}</td>
       <td><strong>${esc(d.base_group || d.group || '—')}</strong> <span class="muted small">${(d.joint_names || []).length}J</span></td>
-      <td>${isVal ? '<span class="badge badge-teal">验证</span>' : '<span class="badge badge-muted">训练</span>'}</td>
+      <td>${isVal ? '<span class="badge badge-teal">验证</span>' : '<span class="badge badge-muted">训练</span>'} <span class="muted small">×${esc(d.kp_scale ?? '—')}</span></td>
       <td>${srcBadge(d.source_backend)}</td>
       <td>${d.passed ? '<span class="badge badge-ok">PASS</span>' : `<span class="badge badge-err" title="${esc(d.aborted ? '已中止' : '')}">FAIL</span>`}</td>
       <td class="ta-r"><span class="row-actions">
@@ -922,24 +942,27 @@ async function deleteFailedDatasets() {
  * STEP 4 · fitting
  * ===================================================================== */
 function dsOptionLabel(d) {
-  return `${tsFromName(d.name)} · ${d.group || '?'} · ${(d.joint_names || []).length} 关节 · ${srcLabel(d.source_backend)}`;
+  return `${tsFromName(d.name)} · ${d.group || '?'} · Kp ×${d.kp_scale ?? '?'} · ${srcLabel(d.source_backend)}`;
 }
 
 function renderDatasetSelects(list) {
   const fitSel = $('sel-fit-dataset');
   const valSel = $('sel-val-dataset');
-  const usable = list.filter(d => d.passed && d.schema_version === 2);
+  const usable = list.filter(d => d.passed && !d.aborted && d.schema_version === 2);
   const trainList = usable.filter(d => d.round_kind !== 'cross_gain_val');
   // Prefer datasets from the current mode first
   const order = arr => [...arr.filter(d => srcMatchesMode(d.source_backend)), ...arr.filter(d => !srcMatchesMode(d.source_backend))];
   const prevFit = ui._pendingTrain || fitSel.value;
   const prevVal = ui._pendingVal || valSel.value;
+  const second = $('sel-val-second'), prevSecond = second.value;
   ui._pendingTrain = ui._pendingVal = undefined;
 
   fitSel.innerHTML = order(trainList).map(d => `<option value="${esc(d.path)}">${esc(dsOptionLabel(d))}</option>`).join('') || '<option value="">(暂无通过 QC 的训练集录包)</option>';
   const valOrdered = order([...usable.filter(d => d.round_kind === 'cross_gain_val'), ...usable.filter(d => d.round_kind !== 'cross_gain_val')]);
   valSel.innerHTML = valOrdered.map(d => `<option value="${esc(d.path)}">${esc(dsOptionLabel(d))}</option>`).join('') || '<option value="">(暂无通过 QC 的录包)</option>';
 
+  second.innerHTML = '<option value="">只验证 A</option>' + valSel.innerHTML;
+  if (prevSecond && usable.some(d => d.path === prevSecond)) second.value = prevSecond;
   if (prevFit && trainList.some(d => d.path === prevFit)) fitSel.value = prevFit;
   else {
     const best = trainList.find(d => srcMatchesMode(d.source_backend) && d.base_group === planLabel()) || trainList.find(d => srcMatchesMode(d.source_backend));
@@ -995,7 +1018,8 @@ function runOptionLabel(r) {
 function renderFitSelects(runs) {
   const valRunSel = $('sel-val-run');
   const viewSel = $('sel-fit-view');
-  const prevRun = ui._pendingRun || valRunSel.value;
+  const priorRun = valRunSel.value;
+  const prevRun = ui._pendingRun || priorRun;
   const prevView = gFitViewPath || viewSel.value;
   ui._pendingRun = undefined;
   const opts = runs.map(r => `<option value="${esc(r.path)}">${esc(runOptionLabel(r))}</option>`).join('');
@@ -1005,7 +1029,7 @@ function renderFitSelects(runs) {
   valRunSel.value = runs.some(r => r.path === prevRun) ? prevRun : pickDefault();
   viewSel.value = runs.some(r => r.path === prevView) ? prevView : pickDefault();
   if (viewSel.value && viewSel.value !== gFitViewPath && !gState?.job?.running) previewFitPath(viewSel.value, false);
-  if (valRunSel.value !== prevRun) onValRunChanged();
+  if (valRunSel.value !== priorRun) onValRunChanged();
   else checkValPairing();
 }
 
@@ -1020,7 +1044,7 @@ async function previewFitPath(path, goto = false) {
     const run = (gState?.fit_runs || []).find(r => r.path === path);
     renderParamsTable(res.joint_names.map(shortJoint), res.best_params, res.dt,
       `${run ? `${run.group || '?'} · 训练 RMSE ${run.best_rms_deg}° · ` : ''}${res.joint_names.length} 关节 · 延迟 ${res.best_params?.delay_steps ?? 0} 帧 (${((res.best_params?.delay_steps ?? 0) * res.dt * 1000).toFixed(0)} ms)`);
-    if ($('sel-val-run').value === path) { gValData = res; syncJointDropdown('sel-val-joint', res.joint_names.map(shortJoint)); redrawValChart(); }
+
     if (goto) gotoStep(4);
   } catch (err) { toast(err.message, 'err'); }
 }
@@ -1055,19 +1079,29 @@ function jointPairingError(run, ds) {
   return '';
 }
 
-function findValDatasetFor(run) {
-  const candidates = (gState?.datasets || []).filter(d =>
-    d.passed && d.schema_version === 2 && d.round_kind === 'cross_gain_val' &&
-    d.source_backend === run.source_backend && d.path !== run.dataset_path && !jointPairingError(run, d));
-  return candidates.find(d => d.base_group === run.group) || candidates[0] || null;
+function selectedValPaths() {
+  return [$('sel-val-dataset').value, $('sel-val-second').value].filter(Boolean);
+}
+
+function sameGains(controller, ds) {
+  return ['kp', 'kd'].every(k => controller?.[k]?.length === ds[k]?.length &&
+    ds[k]?.every((v, i) => Math.abs(v - controller[k][i]) <= 1e-5 + 1e-4 * Math.abs(v)));
 }
 
 function autoPickValDataset() {
   const run = (gState?.fit_runs || []).find(r => r.path === $('sel-val-run').value);
   if (!run) return false;
-  const v = findValDatasetFor(run);
-  if (v) { $('sel-val-dataset').value = v.path; return true; }
-  return false;
+  const candidates = (gState.datasets || []).filter(d =>
+    d.passed && !d.aborted && d.schema_version === 2 && d.base_group === run.group &&
+    d.source_backend === run.source_backend && d.path !== run.dataset_path &&
+    !jointPairingError(run, d) && !sameGains(run.controller, d));
+  // Only a full-gain fit automatically reuses former training captures.
+  const preferred = run.kp_scale === 1 ? [0.85, 0.70, 0.61] : [];
+  const picks = preferred.map(scale => candidates.find(d => d.kp_scale === scale)).filter(Boolean);
+  if (!picks.length) picks.push(...candidates.filter(d => d.round_kind === 'cross_gain_val').slice(0, 1));
+  $('sel-val-dataset').value = picks[0]?.path || '';
+  $('sel-val-second').value = picks[1]?.path || '';
+  return !!picks.length;
 }
 
 function onValRunChanged() {
@@ -1083,43 +1117,48 @@ function onValRunChanged() {
 }
 
 async function loadValPreview(path) {
+  const index = $('val-preview').value;
+  gValData = null;
+  redrawValChart();
   try {
-    const res = await api(`/api/fit_preview?path=${encodeURIComponent(path)}&held_out=1`);
+    const res = await api('/api/fit_preview?' + new URLSearchParams({path, held_out: 1, validation_index: index || 0}));
+    if ($('sel-val-run').value !== path || index !== $('val-preview').value) return;
     gValData = res;
     syncJointDropdown('sel-val-joint', res.joint_names.map(shortJoint));
     redrawValChart();
-  } catch { /* ignore */ }
+  } catch (err) { toast(err.message, 'warn'); }
 }
 
 function checkValPairing() {
   const run = (gState?.fit_runs || []).find(r => r.path === $('sel-val-run').value);
-  const ds = (gState?.datasets || []).find(d => d.path === $('sel-val-dataset').value);
+  const paths = selectedValPaths();
   const el = $('val-pair-hint');
-  if (!run || !ds) { el.innerHTML = ''; refreshButtons(); return; }
   const msgs = [];
-  if (run.dataset_path === ds.path) msgs.push(['err', '✕ 验证集与训练集是同一份录包，无法检验泛化']);
-  else {
-    const jointError = jointPairingError(run, ds);
-    if (jointError) msgs.push(['err', `✕ ${jointError}`]);
-    if (ds.round_kind !== 'cross_gain_val') msgs.push(['warn', '! 所选不是跨增益验证集（_val），门禁可能判定「未跨增益」']);
-    if (run.source_backend !== ds.source_backend) msgs.push(['err', '✕ 拟合结果与验证集的采集来源不同']);
+  if (paths.length !== new Set(paths).size) msgs.push('两组验证不能重复选择同一录包');
+  if (run) for (const path of paths) {
+    const ds = gState.datasets.find(d => d.path === path);
+    if (!ds) continue;
+    if (run.dataset_path === path) msgs.push('验证集与拟合训练集重复');
+    else if (jointPairingError(run, ds)) msgs.push(jointPairingError(run, ds));
+    else if (run.source_backend !== ds.source_backend) msgs.push('拟合和验证来源不同');
+    else if (sameGains(run.controller, ds)) msgs.push('录包实际增益与训练集相同');
   }
-  el.innerHTML = msgs.length
-    ? msgs.map(([t, m]) => `<span style="color:${t === 'err' ? 'var(--red)' : 'var(--amber)'}">${esc(m)}</span>`).join('<br/>')
-    : `<span style="color:var(--green)">✓ 配对正确：${esc(run.group || '')} 训练结果 ↔ ${esc(ds.group || ds.name)} 跨增益验证集</span>`;
+  el.dataset.invalid = msgs.length ? '1' : '';
+  el.textContent = msgs.length ? msgs.join('。') : run && paths.length ?
+    '将分别使用 ' + paths.length + ' 组录包的实际 Kp/Kd 回放，按每个关节的最大 RMSE 验收。' : '';
   if (gState) renderContext(gState);
   refreshButtons();
 }
 
 async function runValidation(btn) {
   const run_dir = $('sel-val-run').value;
-  const validation_dataset_dir = $('sel-val-dataset').value;
-  if (!run_dir || !validation_dataset_dir) { toast('请先选择拟合结果与独立验证集', 'warn'); return; }
+  const validation_dataset_dirs = selectedValPaths();
+  if (!run_dir || !validation_dataset_dirs.length || $('val-pair-hint').dataset.invalid) { toast('请先选择拟合结果与独立验证集', 'warn'); return; }
   gValidating = true;
   refreshButtons();
   await withLoading(btn, async () => {
     try {
-      const res = await api('/api/validate', 'POST', { run_dir, validation_dataset_dir });
+      const res = await api('/api/validate', 'POST', { run_dir, validation_dataset_dirs });
       renderValidationResult(res, true);
       gSig.fits = null;
       await refreshState();
@@ -1155,9 +1194,20 @@ function renderValTable(joints, rmseRad, thresholdRad) {
   }).join('') || '<tr><td colspan="4" class="empty">无数据</td></tr>';
 }
 
+function validationDetails(v, joints) {
+  const reports = v?.datasets || (v ? [v] : []);
+  const label = r => (r.dataset || '').split('/').pop() + ' · Kp ×' + (r.kp_scale ?? '?');
+  $('val-preview-field').classList.toggle('hidden', reports.length < 2);
+  $('val-preview').innerHTML = reports.map((r,i) => '<option value="' + i + '">' + esc(label(r)) + '</option>').join('');
+  $('val-preview').value = String(v?.preview_index ?? 0);
+  return reports.map(r => esc(label(r)) + ' · ' + (r.passed && r.cross_gain ? 'PASS' : 'FAIL') +
+    ' · ' + r.per_joint_rmse_rad.map((e,i) => esc(joints[i]) + ' ' + rad2deg(e).toFixed(3) + '°').join(' / '));
+}
+
 function renderVerdictFromRun(run) {
   const v = run.validation;
   if (!v) {
+    validationDetails(null, []);
     $('val-verdict').className = 'verdict hidden';
     document.querySelector('#val-table tbody').innerHTML = '<tr><td colspan="4" class="empty">该拟合结果尚未执行独立验证，点「执行验证」</td></tr>';
     return;
@@ -1165,7 +1215,7 @@ function renderVerdictFromRun(run) {
   const joints = (run.joint_order || []).map(shortJoint);
   renderValTable(joints, v.per_joint_rmse_rad || [], v.threshold_rad);
   const lines = [
-    `验证集：${esc(run.validation_dataset || '?')} · 跨增益：<b>${v.cross_gain ? '是' : '否'}</b>`,
+    ...validationDetails(v, joints),
     `训练 RMSE ${run.best_rms_deg}° · 延迟 ${run.delay_ms} ms · 最大瞬时误差 ${rad2deg(v.max_error_rad || 0).toFixed(2)}°`,
   ];
   if (!run.eval_passed && run.eval_failures?.length) lines.push(`未通过原因：${esc(run.eval_failures.join('；'))}`);
@@ -1178,6 +1228,7 @@ function renderValidationResult(res, announce) {
   const joints = (ev.per_joint || []).map(r => r.short_name || shortJoint(r.mjcf_name));
   renderValTable(joints, vr.per_joint_rmse_rad || [], vr.threshold_rad);
   const lines = [
+    ...validationDetails(vr, joints),
     `跨增益：<b>${vr.cross_gain ? '是' : '否'}</b> · 训练 RMSE ${esc(ev.best_joint_rms_deg)}° · 延迟 ${esc(ev.delay_ms)} ms`,
     `最大瞬时误差 ${rad2deg(vr.max_error_rad || 0).toFixed(2)}° · 门限 ${rad2deg(vr.threshold_rad || 0.035).toFixed(1)}°`,
   ];
@@ -1319,9 +1370,9 @@ function renderMergedExportTable(runs) {
   } else {
     setBox(
       'merged-meta',
-      `本次勾选合并预览：已选 <b>${sel.length}</b> 个拟合结果 · 覆盖 <b>${covered} / ${jointNames.length || TOTAL_LIMB_JOINTS}</b> 颗四肢关节` +
+      `本次勾选合并预览：已选 <b>${sel.length}</b> 个拟合结果 · 覆盖 <b>${covered} / ${jointNames.length || TOTAL_DM_JOINTS}</b> 颗达妙关节` +
         (dups ? ` · <span style="color:var(--red)">有 ${dups} 颗关节重复覆盖（导出将按后项覆盖）</span>` : ' · 无重复冲突'),
-      dups ? 'warn' : (covered >= (jointNames.length || TOTAL_LIMB_JOINTS) ? 'ok' : 'info')
+      dups ? 'warn' : (covered >= (jointNames.length || TOTAL_DM_JOINTS) ? 'ok' : 'info')
     );
   }
   const list = jointNames.length ? jointNames : [...merged.keys()];
@@ -1359,10 +1410,10 @@ function renderCoverage(runs) {
   sel.forEach(r => (r.joint_order || []).forEach(j => count.set(j, (count.get(j) || 0) + 1)));
   const dup = [...count.entries()].filter(([, n]) => n > 1).map(([j]) => shortJoint(j));
   const n = count.size;
-  const pct = Math.min(100, (n / TOTAL_LIMB_JOINTS) * 100);
+  const pct = Math.min(100, (n / TOTAL_DM_JOINTS) * 100);
   const mixed = sel.some(r => r.source_backend === 'hardware') && sel.some(r => r.source_backend !== 'hardware');
   $('export-coverage').innerHTML = `
-    <span>已选 <b>${sel.length}</b> 个结果 · 覆盖 <b>${n}</b> / ${TOTAL_LIMB_JOINTS} 关节</span>
+    <span>已选 <b>${sel.length}</b> 个结果 · 覆盖 <b>${n}</b> / ${TOTAL_DM_JOINTS} 关节</span>
     <div class="cov-bar"><div class="cov-fill" style="width:${pct}%"></div></div>
     ${dup.length ? `<span style="color:var(--red)">✕ 关节重复：${esc(dup.join(', '))}</span>` : ''}
     ${mixed ? '<span style="color:var(--amber)">! 混选了实机与孪生结果</span>' : ''}`;
@@ -1433,7 +1484,7 @@ const GUIDE = {
   1: {
     title: '步骤 1 · 连接与标定',
     html: `
-      <p><b>干嘛的：</b>确认控制通道通了，且 18 颗四肢电机的方向 / 零点与孪生一致。</p>
+      <p><b>干嘛的：</b>确认控制通道通了，且 20 颗达妙电机（四肢 18 + 头部 2）的方向 / 零点与孪生一致。</p>
       <h4>孪生模式</h4>
       <ul>
         <li>先在终端启动 <code>python3 digital_twin/launch.py</code>。</li>
@@ -1453,8 +1504,8 @@ const GUIDE = {
     html: `
       <p>选择关节和扫频时长。可在这里手动检查扫频轨迹的 STL 净空。</p>
       <ul>
-        <li><b>分级：</b>第一次先 <code>L2</code> 挑 1 颗试跑；正式辨识用 <code>L3</code>（4 个单肢体，最快最稳）或 <code>L4</code>（双腿 / 双臂）。</li>
-        <li><b>时长：</b>孪生试跑 4~6 s；正式 12~20 s（覆盖低频静摩擦、中频阻尼、高频惯量与延迟）。</li>
+        <li><b>分级：</b>第一次先 <code>L2</code> 挑 1 颗试跑；正式辨识用 <code>L3</code>（4 个单肢体 + 头部 <code>head_dm</code>，最快最稳）或 <code>L4</code>（双腿 / 双臂 / 双臂+头部）。</li>
+        <li><b>时长：</b>孪生试跑 4~6 s；正式 20~60 s（覆盖低频静摩擦、中频阻尼、高频惯量与延迟）。</li>
         <li>高级参数随分级自动设定，一般无需修改。</li>
         <li>「运行预检」从中性位模拟训练扫频，净空门限为 <code>5.0 mm</code>。请另行确认从实际起姿到中性位的路径。</li>
       </ul>
@@ -1465,12 +1516,12 @@ const GUIDE = {
     html: `
       <p>训练集和验证集都只控制所选关节，从实测角慢速移至中性位后扫频。采集时不扫描 STL。</p>
       <ul>
-        <li><b>为什么采两轮：</b>训练集用于拟合；验证集自动降 Kp 0.72× / 幅值 0.88× / 频率 0.80×，各项有下限，用于步骤 5「闭卷考试」防过拟合。</li>
+        <li><b>为什么采两轮：</b>训练集用于拟合；正式验证集可选 Kp 0.70× 或 0.85× / 幅值 0.88× / 频率 0.80×，各项有下限，用于步骤 5「闭卷考试」防过拟合。</li>
         <li><b>孪生模式</b>可直接点「连续采集」，训练集完成后自动接着采验证集。</li>
         <li><b>实机模式</b>每次采集都需重新勾选「最终使能确认」并二次确认弹窗。</li>
         <li>左侧「采集前检查」有红色 ✕ 时按钮不可用，点「去步骤 N」修复。</li>
       </ul>
-      <div class="g-ok">正常表现：3D 视图里能看到动作；实线紧跟虚线、无剧烈抖动；结束后列表出现绿色 PASS，右上「本分组采集进度」两项都打勾。</div>`,
+      <div class="g-ok">结束后查看采集质检结果。已有独立旧包时，可直接拟合新训练包，再到步骤 5 选取旧包。</div>`,
   },
   4: {
     title: '步骤 4 · PACE 拟合',
@@ -1479,7 +1530,7 @@ const GUIDE = {
       <ul>
         <li>训练集会自动选中刚采集的那份（下拉中已隐藏 <code>_val</code>）。</li>
         <li><b>强度：</b>孪生用「快速试跑」；实机正式拟合用「实机精细」（80~120 轮）。</li>
-        <li>保持勾选「完成后自动验证」，拟合结束会自动配对 <code>_val</code> 并跳到步骤 5。</li>
+        <li>保持勾选「完成后自动验证」，拟合结束会匹配同组历史录包并跳到步骤 5。</li>
         <li><b>参数含义：</b><code>armature</code> 转子惯量 · <code>damping</code> 粘性阻尼 · <code>friction</code> 库仑摩擦（实机常见 0.05~0.35 Nm）· <code>bias</code> 残余零偏（应 &lt; 3°）· <code>delay</code> 系统延迟（每帧 5 ms）。</li>
       </ul>
       <div class="g-ok">正常表现：收敛曲线单调下降并趋平。</div>`,
@@ -1489,7 +1540,7 @@ const GUIDE = {
     html: `
       <p><b>干嘛的：</b>拿另一轮不同增益的数据检验参数是否真学到了物理规律。</p>
       <ul>
-        <li>选拟合结果后，会自动配对同分组最新的 <code>_val</code> 验证集；下方会提示配对是否正确。</li>
+        <li>满增益训练后优先配对 0.85× 和 0.70×，缺档时可选 0.61×。历史训练包可用于验证新模型。</li>
         <li>已验证过的结果切换后会直接显示历史门禁报告。</li>
       </ul>
       <div class="g-ok"><b>过关标准：</b>绿色「验收 PASS」、跨增益 = 是、每关节 RMSE ≤ 0.035 rad（≈ 2.0°），红虚线与黑实线基本重合。</div>`,

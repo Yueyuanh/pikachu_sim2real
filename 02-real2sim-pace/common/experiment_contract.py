@@ -15,18 +15,20 @@ SCHEMA_VERSION = 2
 
 
 def experiment_joints(
-    joints: list[JointRecord], profile_path: Path = PROFILE_PATH, *, twin_l3: bool = False
+    joints: list[JointRecord], profile_path: Path = PROFILE_PATH, *, twin_l3: bool = False, simulation: bool = False
 ) -> list[JointRecord]:
-    """Share calibrated PD gains only. PACE owns the chirp amplitude."""
+    """Use simulated head gains only in the twin. PACE owns the chirp amplitude."""
     profiles = yaml.safe_load(profile_path.read_text())["joints"]
     result = []
     for j in joints:
-        if not j.is_dm_motor or j.group == "head":
-            raise ValueError(f"当前采集仅开放四肢达妙电机，头部尚未装好：{j.name}")
+        if not j.is_dm_motor:
+            raise ValueError(f"当前采集仅开放 20 颗达妙电机（四肢+头部），舵机暂未接入：{j.name}")
         p = profiles[j.name]
-        if not p.get("real_tuned"):
+        sim_head = simulation and j.name in ("head_pitch", "head_roll")
+        if not sim_head and not p.get("real_tuned"):
             raise ValueError(f"尚未完成实机 PD 整定：{j.name}")
-        kp, kd = float(p["real_kp"]), float(p["real_kd"])
+        source = "sim" if sim_head else "real"
+        kp, kd = float(p[f"{source}_kp"]), float(p[f"{source}_kd"])
         if not (np.isfinite([kp, kd]).all() and 0 < kp <= j.mit_limits.kp_max and 0 <= kd <= j.mit_limits.kd_max):
             raise ValueError(f"无效实验增益：{j.name}")
         amp = j.twin_l3_amp_rad if twin_l3 else j.chirp_amp_rad

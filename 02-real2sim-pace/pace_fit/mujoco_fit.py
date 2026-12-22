@@ -185,26 +185,65 @@ def fit_dataset(
     return result
 
 
-def validate_fit(run_dir: Path, validation_data: Path, *, threshold=0.035):
-    fit = json.loads((run_dir / "summary.json").read_text())
-    if validation_data.resolve() == Path(fit["dataset"]).resolve():
+def _validation_replay(fit, validation_data: Path, threshold):
+    training = Path(fit["dataset"]).resolve()
+    if validation_data == (training.parent if training.is_file() else training):
         raise ValueError("独立验证须使用另一轮录制数据")
     cfg, joints, data, meta = load_dataset(validation_data)
     if meta["mjcf_names"] != fit["joint_order"] or meta["fixture"] != fit["fixture"] or meta["source_backend"] != fit["source_backend"]:
         raise ValueError("训练与验证的关节顺序、工装或后端不一致")
-    rig = MujocoPaceRig(cfg, joints, dt=meta["dt_s"])
+    capture = validation_data / "metadata.json"
+    recording = json.loads(capture.read_text()) if capture.exists() else {}
+    if recording.get("aborted"):
+        raise ValueError("验证录包已中止")
+    if all(np.allclose(fit["controller"][key], meta["controller"][key], rtol=1e-4, atol=1e-5)
+           for key in ("kp", "kd")):
+        raise ValueError("验证录包与训练集的实际 Kp、Kd 相同")
     if not np.isclose(fit["dt"], meta["dt_s"]):
         raise ValueError("训练与验证的时间基准不一致")
+    rig = MujocoPaceRig(cfg, joints, dt=meta["dt_s"])
     prediction = replay(rig, data, fit["best_params"])
     residual = prediction - data["dof_pos"]
     per_joint = np.sqrt(np.mean(residual**2, axis=0))
-    changed_gains = not (np.allclose(fit["controller"]["kp"], meta["controller"]["kp"], rtol=1e-4, atol=1e-5) and np.allclose(fit["controller"]["kd"], meta["controller"]["kd"], rtol=1e-4, atol=1e-5))
     report = {"passed": bool(np.isfinite(per_joint).all() and np.all(per_joint <= threshold)),
               "source_backend": meta["source_backend"], "dataset": str(validation_data.resolve()),
-              "cross_gain": changed_gains, "per_joint_rmse_rad": per_joint.tolist(),
+              "cross_gain": True, "per_joint_rmse_rad": per_joint.tolist(),
               "max_error_rad": float(np.max(np.abs(residual))), "threshold_rad": threshold}
-    (run_dir / "held_out_validation.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
-    np.savez(run_dir / "held_out_replay.npz", time=data["time"], measured=data["dof_pos"], predicted=prediction)
-    np.savez(run_dir / "held_out_twin_replay.npz", time=data["time"], dof_pos=prediction,
-             des_dof_pos=data["dof_pos"], mjcf_names=np.asarray(meta["mjcf_names"]), dt=meta["dt_s"])
-    return report
+    if not np.isfinite(residual).all():
+        raise ValueError("验证回放含非有限值")
+    report["kp_scale"] = recording.get("kp_scale")
+    report["controller"] = meta["controller"]
+    return report, data, prediction
+
+
+def validate_fit(run_dir: Path, validation_data: Path | list[Path], *, threshold=0.035):
+    """Replay each held-out capture from its own initial state and frozen PD settings."""
+    fit = json.loads((run_dir / "summary.json").read_text())
+    paths = validation_data if isinstance(validation_data, list) else [validation_data]
+    paths = [(p if p.is_dir() else p.parent).resolve() for p in paths]
+    if not paths or len(set(paths)) != len(paths):
+        raise ValueError("请选择互不重复的独立验证录包")
+    if not np.isfinite(threshold) or threshold <= 0:
+        raise ValueError("验证阈值无效")
+    results = [_validation_replay(fit, p, threshold) for p in paths]
+    reports = [item[0] for item in results]
+    # Keep the default plot tied to an actual capture, never a concatenated trajectory.
+    worst = max(range(len(results)), key=lambda i: max(reports[i]["per_joint_rmse_rad"]))
+    summary = dict(reports[worst])
+    if len(results) > 1:
+        summary.update(
+            datasets=reports, preview_index=worst,
+            passed=all(r["passed"] for r in reports),
+            per_joint_rmse_rad=np.max([r["per_joint_rmse_rad"] for r in reports], axis=0).tolist(),
+            max_error_rad=max(r["max_error_rad"] for r in reports),
+        )
+    for i, (_, data, prediction) in enumerate(results):
+        prefix = "held_out" if i == worst else f"held_out_{i}"
+        np.savez(run_dir / f"{prefix}_replay.npz", time=data["time"], measured=data["dof_pos"], predicted=prediction)
+        np.savez(run_dir / f"{prefix}_twin_replay.npz", time=data["time"], dof_pos=prediction,
+                 des_dof_pos=data["dof_pos"], mjcf_names=np.asarray(fit["joint_order"]), dt=fit["dt"])
+    report_path = run_dir / "held_out_validation.json"
+    tmp = report_path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(summary, indent=2, ensure_ascii=False, allow_nan=False))
+    tmp.replace(report_path)
+    return summary
