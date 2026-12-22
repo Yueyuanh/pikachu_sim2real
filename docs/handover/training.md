@@ -2,6 +2,11 @@
 
 [返回交接首页](../HANDOVER.md) · 新增实验按编号、起点、配置、指标、结论和报告位置登记。
 
+## 2026-12-22 16:47 · 双足复核与四足回姿
+
+- E10-R04-26-12-22（efa9696，balanced）已回传。原始 Stand-Hold 999 独立更新 2000 次，候选 2750。见 mjlab 日志 `velocity/V2/biped/R04-balanced-omni/diagnostics/E10-R04-final/report.md`。直行与转向改善，低速首步慢、侧移过快、倒退持续 10 s 偏航 12.29°，未通过。
+- E11-R03 从 R02 3250 续训，16:46 到 4032，目标 5250。E10-R05-26-12-22（84b9d18，precision）已在 4090 的 `velocity/V2/biped/.jobs/` 等待四足成功结束和空闲显卡。从原始 999 训练 2000 次，输出 R05-precision-step。沿用原评估门槛和 Body01，复核首步、纯侧移、倒退偏航及转向。磁盘余约 18 GB，下轮前检查。
+
 ## 2026-12-22 · PACE V2 / Body01
 
 - 训练仓为 `../pikachu_playground/mjlab_pikachu`，从该仓 `logs/pace/pikachu_v038/README.md` 查目录及播放命令。保留 V1，V2 按 velocity 或 tracking、任务、轮次归档。
