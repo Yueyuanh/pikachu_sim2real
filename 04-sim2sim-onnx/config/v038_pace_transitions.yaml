@@ -1,0 +1,19 @@
+# V038 PACE V2 四模型连续门控热更新参数表
+# 仅包含 PACE 训练的 4 个模型（biped / crawl / transition_down / transition_up）门控与刹停参数。
+# 修改数值并保存后约 0.5 s 内自动热生效。
+
+gate:
+  up_playback_speed: 1.0      # PACE V2 R02 起立教师按 1.0× 参考时长训练，避免中段过度拖慢
+  slew_rate: 0.25             # 姿态状态推进速率 (1/s)；0.25 = 4.0 s 走完
+  endpoint_mix: 0.10          # 端点教师权重上限 (0, 1]；避免起立末段过早混入 biped 导致后仰摔倒
+  endpoint_sharpness: 2       # 端点权重指数 (|2p-1|^sharpness)，整数 >= 1
+  handoff_blend_steps: 15     # 过渡结束切回纯稳态(BIPED/CRAWL)的 S 曲线淡入步数 (0.30 s)
+  zero_twist_in_interior: true
+
+# 趴下前稳态刹停确认窗口
+posture_settle:
+  min_s: 0.60                 # 最短刹停停留时间 (s)
+  stable_s: 0.30              # 速度/角速度连续达标窗口 (s)
+  timeout_s: 5.0              # 刹停等待超时上限 (s)
+  max_lin_vel: 0.06           # 线速度达标上限 (m/s)
+  max_ang_vel: 0.20           # 角速度达标上限 (rad/s)

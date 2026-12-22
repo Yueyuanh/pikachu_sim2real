@@ -1,11 +1,32 @@
-# Stage 04 · `04-sim2sim-onnx`（部署同源的独立 MuJoCo + ONNX 闭环验收）
+# Stage 04 · `04-sim2sim-onnx`（4 个 PACE V2 模型的独立连续门控验收）
 
-## 设计核心：部署同源（Shared `policy_core`）
+本目录是**完全脱离 `mjlab` 与 `torch`** 的部署同源仿真验收工程，**仅加载 PACE V2 训练得到的 4 个 ONNX 模型并通过连续门控串联**（不加载 `recovery / getup / getdown / motion_*` 等非 PACE 扩展模型）：
 
-虽然 `pikachu_playground/mjlab_pikachu` 已完成同仿真环境 Sim2Sim，但在脱离训练框架走向真机之前，**必须在原生 MuJoCo 中使用与真机完全相同的推理前端再验收一次**。
+- **`policy_core/`**（与 Stage 05 真机 100% 共用，纯 `numpy + onnxruntime + pyyaml`）：
+  - `topology.py`：23-DoF `real ↔ policy` 关节置换与软限位
+  - `bundle.py`：读取 `03-model-bridge/imported/v038_pace_v2/policy_meta.yaml`
+  - `math_utils.py`：`wxyz` 四元数与坐标变换
+  - `onnx_runner.py`：单线程 CPU ONNX Runtime 推理封装
+  - `observations.py`：严格对齐 PACE V2 的 4 套观测构造（`biped=87`, `crawl=83`, `transition_down=130`, `transition_up=130`）
+  - `gating.py`：连续 4 模型门控、`up_playback_speed`、端点 S 曲线淡入、热更新 YAML 与 `tail_yaw_joint` 零缩放保护
+  - `safety.py`：规则安全围栏、阻尼锁存与热更新 YAML
+  - `gamepad.py`：Linux GameSir 手柄读取与映射
+- **`mujoco_harness/`**：原生 `mujoco + viser` 仿真运行器，直接加载 `03-model-bridge/imported/v038_pace_v2/scene.xml`，包含玻璃侧栏 UI（**手柄实时 SVG 位于右侧侧栏「手柄」面板**）、姿态切换、安全围栏、头部齿隙、地面摩擦、键盘控制与 CSV 遥测录制。
+- **`reports/`**：保存 6 阶段验收 CSV / JSON 报告与 Viser 遥测记录。
 
-- `policy_core/`：**真机与离线验收 100% 共用的核心模块**，封装 23-DoF `real ↔ sim` 关节置换、IMU 四元数 `wxyz` 重力投影、观测拼接/历史帧缓冲、ONNX Runtime 50 Hz 推理、动作缩放与 PACE §2.3.2 位置软限位饱和。
-- `mujoco_harness/`：脱离 `mjlab`，加载 `03-model-bridge/imported/<ver>/scene.xml` 与 Stage 02 辨识出的真实通信延迟、摩擦和 3 舵机限速，调用 `policy_core` 做闭环测试。
-- `reports/`：保存验收曲线、抗扰测试记录与误差统计报告。
+## 快速启动
 
-> **工程红线**：任何策略或 `policy_core` 代码修改，未通过本目录闭环验收前，严禁进入 Stage 05 真机测试。
+```bash
+# 打开 Viser（默认端口 8080，右侧侧栏含手柄实时 SVG）
+python3 04-sim2sim-onnx/run_sim2sim_pace.py
+
+# 四足起步
+python3 04-sim2sim-onnx/run_sim2sim_pace.py --start-posture quad
+
+# 无窗口闭环切换测试
+python3 04-sim2sim-onnx/run_sim2sim_pace.py --viewer none --max-steps 560 \
+  --script "20:quad,300:biped"
+
+# 6 阶段脚本化验收评估（输出到 04-sim2sim-onnx/reports/）
+python3 04-sim2sim-onnx/mujoco_harness/evaluate.py --trial v038_pace_v2_4model_clean
+```

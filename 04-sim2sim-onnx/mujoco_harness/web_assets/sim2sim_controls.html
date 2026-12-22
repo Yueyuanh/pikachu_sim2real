@@ -1,0 +1,88 @@
+<div class="sw-left-stack">
+<section class="sw-safety-monitor" aria-label="安全读数与阈值监看" hidden>
+  <header><b>安全读数与阈值</b><button data-safety-close aria-label="关闭安全监看">×</button></header>
+  <div data-safety-status role="status"></div>
+  <div class="sw-safety-stages" data-safety-stages></div>
+  <div class="sw-safety-columns"><span>检测项 · 单位</span><span>当前</span><span>预警 / 连续 / 严重</span></div>
+  <div data-safety-rows></div>
+  <div class="sw-safety-note" data-safety-reason></div>
+</section>
+<section class="sw-fsm-monitor" aria-label="状态机实时视图" hidden>
+  <header><b>状态机 · FSM 实时流向</b><button data-fsm-close aria-label="关闭状态机悬浮窗">×</button></header>
+  <div data-fsm-body></div>
+</section>
+<section class="sw-hud" aria-label="键盘与实时状态">
+  <header><b>键盘与实时状态</b><button data-hints-close aria-label="关闭提示面板" title="关闭提示面板">×</button></header>
+  <div class="sw-hud-drive">
+    <div class="sw-keyboard" aria-label="按住控制运动">
+      <div><button data-key="KeyQ" aria-label="左转 Q">Q</button><button data-key="KeyE" aria-label="右转 E">E</button></div>
+      <div><button data-key="KeyW" aria-label="前进 W">W</button></div>
+      <div><button data-key="KeyA" aria-label="左移 A">A</button><button data-key="KeyS" aria-label="后退 S">S</button><button data-key="KeyD" aria-label="右移 D">D</button></div>
+    </div>
+    <div class="sw-hud-readout"><b>移动 / 转向</b><div data-readout="xy">vx +0.00 · vy +0.00 m/s</div><div data-readout="yaw">wz +0.00 rad/s</div><small>按住移动 · 松开回零</small></div>
+  </div>
+  <div class="sw-shortcuts"><span><kbd>F</kbd><span data-readout="posture">等待姿态</span></span><span><kbd>Z</kbd> 显示 / 隐藏界面</span><span><kbd>R</kbd> 重置</span></div>
+  <div class="sw-hud-note">W+A / W+D 可组合 · 相反方向互相抵消</div>
+  <div class="sw-alert" role="status" data-alert hidden></div>
+</section>
+</div>
+
+<button class="sw-hints-open" data-hints-open hidden>显示界面 <kbd>Z</kbd></button>
+
+<section class="sw-chart-dock" data-chart-dock aria-label="实时陀螺仪与电机曲线" hidden>
+  <div class="sw-chart-bar">
+    <div class="sw-chart-title">
+      <span class="sw-chart-badge" data-chart-badge>LIVE</span>
+      <b>实时曲线 · 陀螺仪 &amp; 电机</b>
+      <span class="sw-chart-count" data-chart-count>0 条曲线</span>
+    </div>
+
+    <div class="sw-param-checks" data-param-checks>
+      <label class="sw-chk"><input type="checkbox" value="gyro" /><span>陀螺仪 ω (r/s)</span></label>
+      <label class="sw-chk"><input type="checkbox" value="rpy" /><span>IMU 姿态 (°)</span></label>
+      <label class="sw-chk"><input type="checkbox" value="acc" /><span>加速度 a (m/s²)</span></label>
+      <label class="sw-chk"><input type="checkbox" value="q" checked /><span>电机角度 q (°)</span></label>
+      <label class="sw-chk"><input type="checkbox" value="dq" /><span>速度 dq (r/s)</span></label>
+      <label class="sw-chk"><input type="checkbox" value="tau" /><span>力矩 τ (Nm)</span></label>
+    </div>
+
+    <div class="sw-chart-actions">
+      <button class="sw-pill-btn" data-motor-drawer-btn title="勾选要叠加显示的电机">选择电机 (0/23)</button>
+      <button class="sw-pill-btn" data-norm-btn title="多单位叠加时可切换 0~100% 归一化">原始值</button>
+      <select class="sw-mini-select" data-win-sel title="时间窗口">
+        <option value="5">5s</option>
+        <option value="10" selected>10s</option>
+        <option value="20">20s</option>
+        <option value="30">30s</option>
+      </select>
+      <button class="sw-pill-btn" data-pause-btn title="暂停/继续波形刷新">暂停</button>
+      <button class="sw-pill-btn" data-clear-btn title="清空历史曲线缓冲">清空</button>
+      <button class="sw-pill-btn" data-tall-btn title="切换曲线面板高度">加高</button>
+      <button class="sw-icon-btn" data-chart-min title="收起曲线面板">−</button>
+    </div>
+  </div>
+
+  <div class="sw-motor-drawer" data-motor-drawer hidden>
+    <div class="sw-drawer-quick" data-drawer-quick>
+      <span>快速选择：</span>
+      <button class="sw-qbtn" data-mgroup="all">全部</button>
+      <button class="sw-qbtn" data-mgroup="leg_l">左腿</button>
+      <button class="sw-qbtn" data-mgroup="leg_r">右腿</button>
+      <button class="sw-qbtn" data-mgroup="arm_l">左臂</button>
+      <button class="sw-qbtn" data-mgroup="arm_r">右臂</button>
+      <button class="sw-qbtn" data-mgroup="head">头部</button>
+      <button class="sw-qbtn" data-mgroup="tail">尾部</button>
+      <button class="sw-qbtn" data-mgroup="none">清空</button>
+    </div>
+    <div class="sw-motor-grid" data-motor-grid></div>
+  </div>
+
+  <div class="sw-legend-strip" data-chart-legend></div>
+
+  <div class="sw-canvas-wrap" data-canvas-wrap>
+    <canvas data-chart-canvas></canvas>
+    <div class="sw-chart-tooltip" data-chart-tooltip hidden></div>
+  </div>
+</section>
+
+<button class="sw-chart-reopen" data-chart-reopen>展开实时曲线 · 陀螺仪 / 电机</button>

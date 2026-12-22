@@ -1,0 +1,602 @@
+#pikachu-sim2sim-ui, [data-pikachu-panel] {
+  --sw-text: var(--mantine-color-text, #263447);
+  --sw-muted: #58697d;
+  --sw-border: rgba(130, 151, 180, .24);
+  --sw-accent: var(--mantine-primary-color-filled, #228be6);
+  color: var(--sw-text); font: 13px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", Inter, sans-serif;
+}
+#pikachu-sim2sim-ui {position: fixed; inset: 0; z-index: 40; pointer-events: none;}
+#pikachu-sim2sim-ui * {box-sizing: border-box;}
+#pikachu-sim2sim-ui [hidden] {display: none !important;}
+#pikachu-sim2sim-ui button {
+  color: inherit; font: inherit; cursor: pointer; border: 1px solid var(--sw-border);
+  border-radius: 12px; background: var(--mantine-color-default, #fff); padding: 7px 10px;
+  transition: background 150ms ease, box-shadow 150ms ease; touch-action: manipulation;
+}
+#pikachu-sim2sim-ui button:hover:not(:disabled) {background: rgba(132, 171, 224, .20);}
+#pikachu-sim2sim-ui button:focus-visible, #pikachu-sim2sim-ui summary:focus-visible, #pikachu-sim2sim-ui input:focus-visible {outline: 2px solid #3189ee; outline-offset: 3px;}
+#pikachu-sim2sim-ui button:disabled, #pikachu-sim2sim-ui input:disabled {cursor: not-allowed; opacity: .45;}
+#pikachu-sim2sim-ui small {display: block; color: var(--sw-muted); font-size: 11px; margin-top: 7px;}
+#pikachu-sim2sim-ui kbd {font: 10px var(--mantine-font-family-monospace, monospace); border: 1px solid var(--sw-border); border-radius: 4px; padding: 1px 4px; opacity: .8;}
+#pikachu-sim2sim-ui .sw-left-stack {position:absolute;top:16px;left:16px;display:flex;flex-direction:column;align-items:flex-start;gap:12px;max-height:calc(100dvh - 32px);overflow:auto;scrollbar-width:none;}
+#pikachu-sim2sim-ui .sw-hud, #pikachu-sim2sim-ui .sw-safety-monitor, #pikachu-sim2sim-ui .sw-fsm-monitor {width:268px;flex-shrink:0;max-width:calc(100vw - 32px);padding:12px 14px;border-radius:12px;pointer-events:auto;border:1px solid var(--mantine-color-default-border, #ced4da);background:color-mix(in srgb,var(--mantine-color-body, #fff) 82%,transparent);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);box-shadow:0 2px 8px #0002;}
+#pikachu-sim2sim-ui .sw-fsm-monitor {width:348px;font-size:11px;}
+#pikachu-sim2sim-ui .sw-fsm-monitor header {display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;}
+#pikachu-sim2sim-ui [data-fsm-close] {width:22px;height:22px;padding:0;font-size:17px;}
+#pikachu-sim2sim-ui .sw-safety-monitor {width:362px;font-size:11px;font-variant-numeric:tabular-nums;}
+#pikachu-sim2sim-ui .sw-safety-monitor header {display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;}
+#pikachu-sim2sim-ui [data-safety-close] {width:22px;height:22px;padding:0;font-size:17px;}
+#pikachu-sim2sim-ui .sw-safety-stages {display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin:9px 0;}
+#pikachu-sim2sim-ui .sw-safety-stages > span {border:1px solid var(--sw-border);border-radius:5px;text-align:center;padding:3px 0;}
+#pikachu-sim2sim-ui .sw-safety-columns, #pikachu-sim2sim-ui .sw-safety-row {display:grid;grid-template-columns:minmax(100px,1fr) 45px 112px;gap:5px;align-items:baseline;}
+#pikachu-sim2sim-ui .sw-safety-columns {color:var(--sw-muted);font-size:10px;padding-bottom:5px;}
+#pikachu-sim2sim-ui .sw-safety-row {border-top:1px solid var(--sw-border);padding:5px 0;}
+#pikachu-sim2sim-ui .sw-safety-row > :nth-child(2), #pikachu-sim2sim-ui .sw-safety-row > :nth-child(3) {text-align:right;}
+#pikachu-sim2sim-ui .sw-safety-row small {grid-column:1 / -1;margin:0;font-size:9px;overflow-wrap:anywhere;}
+#pikachu-sim2sim-ui [data-tone="pending"] {color:var(--sw-muted);}
+#pikachu-sim2sim-ui [data-tone="pass"] {color:var(--mantine-color-green-7,#27834c);}
+#pikachu-sim2sim-ui [data-tone="warning"] {color:var(--mantine-color-orange-7,#c96c10);}
+#pikachu-sim2sim-ui [data-tone="trip"] {color:var(--mantine-color-red-7,#e03131);}
+#pikachu-sim2sim-ui .sw-safety-note {font-size:10px;color:var(--sw-muted);margin-top:5px;overflow-wrap:anywhere;}
+#pikachu-sim2sim-ui [data-stale="true"] [data-safety-rows] {opacity:.45;}
+#pikachu-sim2sim-ui .sw-hud-drive {display: flex; align-items: center; gap: 13px;}
+#pikachu-sim2sim-ui .sw-keyboard {display: flex; flex-direction: column; align-items: center; gap: 3px; flex-shrink: 0;}
+#pikachu-sim2sim-ui .sw-keyboard > div {display: flex; gap: 3px;}
+#pikachu-sim2sim-ui .sw-keyboard button {display: grid; place-items: center; width: 23px; height: 23px; border-radius: 5px; padding: 0; font: 600 11px var(--mantine-font-family-monospace, monospace); touch-action: none; user-select: none;}
+#pikachu-sim2sim-ui button[data-pressed="true"], #pikachu-sim2sim-ui button[aria-pressed="true"], #pikachu-sim2sim-ui .sw-primary {background: var(--sw-accent); border-color: transparent; color: white;}
+#pikachu-sim2sim-ui .sw-primary:hover:not(:disabled), #pikachu-sim2sim-ui button[aria-pressed="true"]:hover:not(:disabled), #pikachu-sim2sim-ui button[data-pressed="true"]:hover:not(:disabled) {background: var(--mantine-primary-color-filled-hover, #1c7ed6);}
+#pikachu-sim2sim-ui .sw-hud-readout {font-size: 11px; line-height: 1.7; font-variant-numeric: tabular-nums; white-space: nowrap;}
+#pikachu-sim2sim-ui .sw-hud-readout > div {color: var(--sw-muted); font-size: 10px; font-family: var(--mantine-font-family-monospace, monospace);}
+#pikachu-sim2sim-ui .sw-hud-readout small {font-size: 10px; margin: 0;}
+#pikachu-sim2sim-ui .sw-shortcuts {display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; border-top: 1px solid var(--sw-border); padding-top: 9px; font-size: 10px;}
+#pikachu-sim2sim-ui .sw-shortcuts > span {display: flex; align-items: center; gap: 4px;}
+#pikachu-sim2sim-ui .sw-hud-note {color: var(--sw-muted); font-size: 10px; margin-top: 7px;}
+#pikachu-sim2sim-ui .sw-alert {margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--sw-border); color: #d94841; font-size: 12px; overflow-wrap: anywhere;}
+
+#pikachu-sim2sim-ui .sw-hud header {display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;}
+#pikachu-sim2sim-ui [data-hints-close] {padding:0;width:24px;height:24px;font-size:18px;line-height:1;}
+#pikachu-sim2sim-ui .sw-hints-open {position:absolute;top:16px;left:16px;pointer-events:auto;background:var(--mantine-color-body, #fff);}
+[data-pikachu-source] {display:none !important;}
+[data-mantine-color-scheme="dark"] #pikachu-sim2sim-ui, [data-mantine-color-scheme="dark"] [data-pikachu-panel] {--sw-muted: #b4c0d2;}
+[data-mantine-color-scheme="dark"] #pikachu-sim2sim-ui .sw-alert {color:#ffaaa4;}
+@media (max-width:700px) {#pikachu-sim2sim-ui .sw-hud {top:10px;left:10px;width:248px;padding:10px;}}
+
+/* Same surface, section and input tokens as mjswan's index.css. */
+[data-pikachu-panel].mantine-Paper-root {
+  --mantine-color-dimmed: var(--sw-muted);
+  --sw-section-inset: 12px;
+  width: 27rem !important;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 32px) !important;
+  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, .62);
+  background: linear-gradient(145deg, rgba(250, 252, 255, .88), rgba(237, 244, 253, .76));
+  -webkit-backdrop-filter: blur(30px) saturate(160%);
+  backdrop-filter: blur(30px) saturate(160%);
+  box-shadow: 0 20px 60px rgba(22, 35, 60, .18), inset 0 1px 0 rgba(255, 255, 255, .9);
+  overflow: hidden;
+}
+[data-pikachu-panel][data-ui-hidden="true"] {visibility: hidden; pointer-events: none;}
+[data-pikachu-panel] .mantine-ScrollArea-viewport {overscroll-behavior: contain; overflow-x: hidden !important; scrollbar-width:none; padding-right:0 !important;}
+[data-pikachu-panel] .mantine-ScrollArea-viewport > div {display: block !important; min-width: 0 !important; max-width: 100% !important;}
+[data-pikachu-panel] .mantine-ScrollArea-scrollbar, [data-pikachu-panel] .mantine-ScrollArea-corner {display:none !important;}
+[data-pikachu-panel] .mantine-ScrollArea-viewport::-webkit-scrollbar, #pikachu-sim2sim-ui .sw-left-stack::-webkit-scrollbar {display:none;}
+[data-pikachu-panel] .mantine-Tabs-list {flex-wrap:wrap;row-gap:2px;overflow-x:hidden;scrollbar-width:none;}
+[data-pikachu-panel] .mantine-Tabs-list::-webkit-scrollbar {display:none;}
+[data-pikachu-panel] .mantine-Tabs-tab {flex-shrink:0;padding:7px 6px;font-size:11px;}
+[data-pikachu-panel] .mantine-Tabs-tabSection {margin-inline-end:4px;}
+[data-pikachu-panel] .mantine-Tabs-tabSection svg {width:13px;height:13px;}
+[data-pikachu-panel] [data-pikachu-panel-content] {width: 100% !important; min-width: 0;}
+[data-pikachu-panel] [data-pikachu-panel-scroll] {max-height: calc(100dvh - 92px) !important;}
+[data-pikachu-panel] [data-pikachu-header] {padding-right: 42px !important; touch-action: none;}
+[data-pikachu-panel] [data-ui-close] {
+  position: absolute; top: 7px; right: 10px; width: 26px; height: 26px;
+  display: grid; place-items: center; padding: 0; cursor: pointer;
+  border: 0; border-radius: 12px; background: transparent; color: inherit; font-size: 20px;
+}
+[data-pikachu-panel] [data-ui-close]:hover {background: rgba(132, 171, 224, .20);}
+[data-pikachu-panel] [data-pikachu-section] {
+  min-width: 0; margin: 6px 10px; padding-bottom: 0;
+  border-radius: 14px; border-color: rgba(90, 115, 145, .12);
+  background: rgba(255, 255, 255, .24); box-shadow: none;
+}
+[data-pikachu-panel] [data-pikachu-section] > .mantine-Paper-root:first-child {
+  position: relative; top: auto; left: auto; transform: none;
+  display: flex; align-items: center; justify-content: space-between;
+  width: 100%; padding: 8px var(--sw-section-inset); border-radius: 13px;
+  background: transparent; font-size: .8rem; font-weight: 600; letter-spacing: .01em;
+}
+[data-pikachu-panel] [data-pikachu-section] > .mantine-Paper-root:first-child:hover {background: rgba(255, 255, 255, .16);}
+/* Viser's second Collapse is an empty spacer for its original floating label. */
+[data-pikachu-panel] [data-pikachu-folder-spacer] {display:none !important;}
+/* Inset each folder once, including raw HTML; native inputs otherwise add a
+   second inset, and Markdown's 95% width leaves an extra gap on the right. */
+[data-pikachu-panel] [data-pikachu-folder-body] > div {padding-top:0 !important;}
+[data-pikachu-panel] [data-pikachu-folder-body] > div > div {padding:2px var(--sw-section-inset) 4px !important;}
+[data-pikachu-panel] [data-pikachu-folder-body] > div > div > div:not([data-pikachu-section]) {
+  padding-inline:0 !important; margin-inline:0 !important; max-width:100% !important;
+}
+[data-pikachu-panel] [data-pikachu-section] :is(p,small) {overflow-wrap:anywhere;line-height:1.55;}
+[data-pikachu-panel] [data-pikachu-section] p {margin:5px 0;}
+[data-pikachu-panel] [data-pikachu-section] small {display:block;padding:0 0 6px;}
+[data-pikachu-panel] :is(.pikachu-viewer-info, #pikachu-safety-live) {padding-inline:0 !important;}
+[data-pikachu-panel] .pikachu-viewer-info span {color:var(--sw-muted);}
+[data-pikachu-panel] .pikachu-viewer-info b {font-weight:500;font-variant-numeric:tabular-nums;}
+[data-pikachu-panel] .mantine-InputWrapper-label {overflow-wrap:anywhere;}
+[data-pikachu-panel] .mantine-Flex-root:has(> div > .mantine-Text-root > label):has(input[type="checkbox"]) > div:first-child {width:auto !important;flex:1;min-width:0;}
+[data-pikachu-panel] .mantine-Flex-root:has(> div > .mantine-Text-root > label):has(input[type="checkbox"]) > div:last-child {flex:0 0 auto !important;margin-left:auto;}
+[data-pikachu-panel] .pikachu-help {padding:0 0 7px;font-size:11px;color:var(--sw-muted);}
+[data-pikachu-panel] .pikachu-help summary {cursor:pointer;user-select:none;}
+[data-pikachu-panel] .pikachu-help p {margin:6px 0;}
+[data-pikachu-panel] [data-pikachu-section] [data-pikachu-section] {
+  margin: 4px 0 8px; border: 0; background: rgba(255, 255, 255, .18);
+}
+[data-pikachu-panel] .mantine-Input-root {min-width: 0;}
+[data-pikachu-panel] .mantine-Input-input {
+  border-radius: 9px; background: rgba(255, 255, 255, .56);
+  border-color: rgba(100, 125, 160, .2); box-shadow: inset 0 1px 2px rgba(36, 55, 85, .025);
+}
+[data-pikachu-panel] .mantine-Button-root {
+  border-radius: 12px; transition: background 150ms ease, box-shadow 150ms ease;
+  min-width: 0;
+}
+[data-pikachu-panel] .mantine-ButtonGroup-root {
+  width: 100%; max-width: 100%; min-width: 0;
+}
+[data-pikachu-panel] .mantine-ButtonGroup-root .mantine-Button-root {
+  flex: 1 1 0; min-width: 0; padding-inline: 6px; font-size: 11px;
+}
+[data-pikachu-panel] .mantine-Button-label {font-weight: 450; overflow: hidden; text-overflow: ellipsis;}
+[data-pikachu-panel] .mantine-Button-root[data-variant="filled"] {
+  box-shadow: 0 3px 10px rgba(24, 104, 212, .14), inset 0 1px 0 rgba(255, 255, 255, .22);
+}
+[data-pikachu-panel] :is(button, input, [role="button"]):focus-visible {
+  outline: 2px solid #3189ee; outline-offset: -3px;
+}
+[data-mantine-color-scheme="dark"] [data-pikachu-panel].mantine-Paper-root {
+  background: linear-gradient(140deg, rgba(42, 49, 63, .82), rgba(27, 33, 46, .72));
+  border-color: rgba(255, 255, 255, .2);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .3), inset 0 1px 0 rgba(255, 255, 255, .14);
+}
+[data-mantine-color-scheme="dark"] [data-pikachu-panel] [data-pikachu-section] {
+  background: rgba(255, 255, 255, .035); border-color: rgba(255, 255, 255, .12);
+}
+[data-mantine-color-scheme="dark"] [data-pikachu-panel] .mantine-Input-input {
+  background: rgba(255, 255, 255, .065); border-color: rgba(255, 255, 255, .14);
+}
+@media (max-width:700px) {
+  [data-pikachu-panel].mantine-Paper-root {
+    position: fixed !important; top: 220px !important; right: 10px !important;
+    left: auto !important; bottom: auto !important;
+    max-width: calc(100vw - 20px); max-height: calc(100dvh - 230px) !important;
+  }
+  [data-pikachu-panel] [data-pikachu-panel-scroll] {max-height: calc(100dvh - 290px) !important;}
+  [data-pikachu-panel][data-hud-hidden="true"] {top: 10px !important; max-height: calc(100dvh - 20px) !important;}
+  [data-pikachu-panel][data-hud-hidden="true"] [data-pikachu-panel-scroll] {max-height: calc(100dvh - 80px) !important;}
+}
+@media (prefers-reduced-transparency:reduce) {
+  [data-pikachu-panel].mantine-Paper-root, #pikachu-sim2sim-ui .sw-hud {
+    -webkit-backdrop-filter: none; backdrop-filter: none; background: #f0f4fa;
+  }
+  [data-mantine-color-scheme="dark"] [data-pikachu-panel].mantine-Paper-root,
+  [data-mantine-color-scheme="dark"] #pikachu-sim2sim-ui .sw-hud {background: #242c3b;}
+}
+@media (prefers-reduced-motion:reduce) {
+  #pikachu-sim2sim-ui *, [data-pikachu-panel] * {
+    transition-duration: 0s !important; animation-duration: 0s !important; scroll-behavior: auto !important;
+  }
+}
+
+.pikachu-posture-status {color:var(--mantine-color-text);font:12px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums;padding:3px 0 8px;}
+.pikachu-posture-status .row {display:flex;justify-content:space-between;gap:12px;}
+.pikachu-posture-status .row > :first-child,.pikachu-posture-status .note {color:var(--mantine-color-dimmed);}
+.pikachu-posture-status .note {font-size:11px;overflow-wrap:anywhere;margin-top:6px;}
+
+[data-pikachu-panel] .sw-gamepad-sidebar, .sw-gamepad-sidebar {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 4px 0 6px;
+  padding: 10px 11px;
+  border: 1px solid rgba(110, 134, 168, .22);
+  border-radius: 14px;
+  background: linear-gradient(155deg, rgba(255, 255, 255, .62), rgba(238, 245, 255, .42));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .85);
+}
+[data-mantine-color-scheme="dark"] [data-pikachu-panel] .sw-gamepad-sidebar,
+[data-mantine-color-scheme="dark"] .sw-gamepad-sidebar {
+  background: linear-gradient(155deg, rgba(40, 48, 64, .62), rgba(24, 30, 42, .48));
+  border-color: rgba(255, 255, 255, .14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08);
+}
+.sw-gamepad-sidebar .sw-pad-header {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px;
+}
+.sw-gamepad-sidebar .sw-pad-header-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.sw-gamepad-sidebar .sw-pad-pill {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 99px;
+  font-size: 10.5px; font-weight: 600; border: 1px solid rgba(110, 134, 168, .24);
+  background: rgba(148, 163, 184, .16); color: var(--sw-muted);
+}
+.sw-gamepad-sidebar .sw-pad-dot { width: 7px; height: 7px; border-radius: 50%; background: #94a3b8; flex-shrink: 0; }
+.sw-gamepad-sidebar .sw-pad-pill[data-tone="off"] { background: rgba(225, 29, 72, .10); border-color: rgba(225, 29, 72, .28); color: #be123c; }
+.sw-gamepad-sidebar .sw-pad-pill[data-tone="off"] .sw-pad-dot { background: #e11d48; }
+.sw-gamepad-sidebar .sw-pad-pill[data-tone="warn"] { background: rgba(217, 119, 6, .12); border-color: rgba(217, 119, 6, .32); color: #b45309; }
+.sw-gamepad-sidebar .sw-pad-pill[data-tone="warn"] .sw-pad-dot { background: #f59e0b; box-shadow: 0 0 6px rgba(245, 158, 11, .6); }
+.sw-gamepad-sidebar .sw-pad-pill[data-tone="ready"] { background: rgba(34, 160, 107, .12); border-color: rgba(34, 160, 107, .32); color: #16794f; }
+.sw-gamepad-sidebar .sw-pad-pill[data-tone="ready"] .sw-pad-dot { background: #22a06b; box-shadow: 0 0 6px rgba(34, 160, 107, .65); }
+.sw-gamepad-sidebar .sw-pad-pill[data-tone="active"] { background: rgba(0, 122, 255, .14); border-color: rgba(0, 122, 255, .36); color: #0066d6; }
+.sw-gamepad-sidebar .sw-pad-pill[data-tone="active"] .sw-pad-dot { background: #007aff; box-shadow: 0 0 7px rgba(0, 122, 255, .75); }
+.sw-gamepad-sidebar .sw-pad-battery { font-size: 10px; color: var(--sw-muted); font-variant-numeric: tabular-nums; }
+.sw-gamepad-sidebar .sw-pad-refresh {
+  padding: 2px 8px; border-radius: 99px; font-size: 10.5px; font-weight: 550; cursor: pointer;
+  border: 1px solid rgba(0, 122, 255, .30); background: rgba(255, 255, 255, .72); color: #0066d6;
+  transition: background 120ms ease, transform 120ms ease;
+}
+.sw-gamepad-sidebar .sw-pad-refresh:hover { background: rgba(0, 122, 255, .12); }
+.sw-gamepad-sidebar .sw-pad-refresh:active { transform: scale(.96); }
+[data-mantine-color-scheme="dark"] .sw-gamepad-sidebar .sw-pad-refresh {
+  background: rgba(255, 255, 255, .08); border-color: rgba(100, 181, 255, .35); color: #7cc0ff;
+}
+.sw-gamepad-sidebar .sw-gamepad-meta {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+  font-size: 10.5px; color: var(--sw-muted); margin-bottom: 5px; overflow-wrap: anywhere;
+}
+.sw-gamepad-sidebar .sw-pad-name { color: var(--sw-text); font-weight: 550; }
+.sw-gamepad-sidebar .sw-pad-device { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9.5px; white-space: nowrap; }
+.sw-gamepad-sidebar .sw-gamepad-svg { display: block; width: 100%; height: auto; max-height: 184px; margin: 2px 0; }
+.sw-gamepad-sidebar .sw-gamepad-svg text { fill: var(--sw-text); font: 700 8.5px -apple-system, BlinkMacSystemFont, sans-serif; text-anchor: middle; pointer-events: none; user-select: none; }
+.sw-gamepad-sidebar .sw-gamepad-svg .pad-lbl-sm { font-size: 7.5px; letter-spacing: .04em; opacity: .78; }
+.sw-gamepad-sidebar .pad-shell { fill: url(#sw-pad-shell-grad); stroke: #94a3b8; stroke-width: 1.5; stroke-linejoin: round; }
+[data-mantine-color-scheme="dark"] .sw-gamepad-sidebar .pad-shell { fill: url(#sw-pad-shell-dark); stroke: rgba(148, 163, 184, .42); }
+.sw-gamepad-sidebar .pad-highlight { fill: none; stroke: rgba(255, 255, 255, .85); stroke-width: 1.3; stroke-linecap: round; pointer-events: none; }
+[data-mantine-color-scheme="dark"] .sw-gamepad-sidebar .pad-highlight { stroke: rgba(255, 255, 255, .20); }
+.sw-gamepad-sidebar .pad-grip { fill: none; stroke: rgba(100, 116, 139, .26); stroke-width: 1.3; stroke-linecap: round; }
+.sw-gamepad-sidebar .pad-led-ring { fill: rgba(148, 163, 184, .18); stroke: rgba(100, 116, 139, .30); stroke-width: 1; }
+.sw-gamepad-sidebar .pad-led { fill: #94a3b8; transition: fill 140ms ease, filter 140ms ease; }
+.sw-gamepad-sidebar .pad-led[data-tone="off"] { fill: #e11d48; filter: drop-shadow(0 0 3px rgba(225, 29, 72, .55)); }
+.sw-gamepad-sidebar .pad-led[data-tone="warn"] { fill: #f59e0b; filter: drop-shadow(0 0 4px rgba(245, 158, 11, .7)); }
+.sw-gamepad-sidebar .pad-led[data-tone="ready"] { fill: #22a06b; filter: drop-shadow(0 0 4px rgba(34, 160, 107, .75)); }
+.sw-gamepad-sidebar .pad-led[data-tone="active"] { fill: #007aff; filter: drop-shadow(0 0 5px rgba(0, 122, 255, .85)); }
+.sw-gamepad-sidebar .pad-key, .sw-gamepad-sidebar .pad-dpad rect { fill: #e2e8f0; stroke: #8a99ad; stroke-width: 1.1; transition: fill 90ms ease, stroke 90ms ease, filter 90ms ease; }
+[data-mantine-color-scheme="dark"] .sw-gamepad-sidebar .pad-key,
+[data-mantine-color-scheme="dark"] .sw-gamepad-sidebar .pad-dpad rect { fill: #334155; stroke: #64748b; }
+.sw-gamepad-sidebar .pad-dpad-dish { fill: rgba(100, 116, 139, .18); stroke: rgba(100, 116, 139, .32); stroke-width: 1; }
+.sw-gamepad-sidebar .pad-dpad-core { fill: #cbd5e1; stroke: none; }
+[data-mantine-color-scheme="dark"] .sw-gamepad-sidebar .pad-dpad-core { fill: #293548; }
+.sw-gamepad-sidebar .pad-key.pad-trigger, .sw-gamepad-sidebar .pad-key.pad-bumper { fill: #d5dde8; }
+[data-mantine-color-scheme="dark"] .sw-gamepad-sidebar .pad-key.pad-trigger,
+[data-mantine-color-scheme="dark"] .sw-gamepad-sidebar .pad-key.pad-bumper { fill: #2a3446; }
+.sw-gamepad-sidebar .pad-key[data-pressed="true"], .sw-gamepad-sidebar .pad-dpad rect[data-pressed="true"] { fill: #007aff; stroke: #0055b8; filter: drop-shadow(0 0 4px rgba(0, 122, 255, .6)); }
+.sw-gamepad-sidebar .pad-key[data-pad-button="8"][data-pressed="true"] { fill: #e11d48; stroke: #9f1239; filter: drop-shadow(0 0 5px rgba(225, 29, 72, .7)); }
+.sw-gamepad-sidebar .pad-key.pad-btn-a { fill: rgba(34, 160, 107, .16); stroke: #22a06b; }
+.sw-gamepad-sidebar .pad-key.pad-btn-b { fill: rgba(225, 29, 72, .16); stroke: #e11d48; }
+.sw-gamepad-sidebar .pad-key.pad-btn-x { fill: rgba(0, 122, 255, .16); stroke: #007aff; }
+.sw-gamepad-sidebar .pad-key.pad-btn-y { fill: rgba(217, 119, 6, .16); stroke: #d97706; }
+.sw-gamepad-sidebar .sw-gamepad-svg .pad-lbl-a { fill: #16794f; }
+.sw-gamepad-sidebar .sw-gamepad-svg .pad-lbl-b { fill: #be123c; }
+.sw-gamepad-sidebar .sw-gamepad-svg .pad-lbl-x { fill: #0055b8; }
+.sw-gamepad-sidebar .sw-gamepad-svg .pad-lbl-y { fill: #b45309; }
+[data-mantine-color-scheme="dark"] .sw-gamepad-sidebar .sw-gamepad-svg .pad-lbl-a { fill: #4ade80; }
+[data-mantine-color-scheme="dark"] .sw-gamepad-sidebar .sw-gamepad-svg .pad-lbl-b { fill: #fb7185; }
+[data-mantine-color-scheme="dark"] .sw-gamepad-sidebar .sw-gamepad-svg .pad-lbl-x { fill: #60a5fa; }
+[data-mantine-color-scheme="dark"] .sw-gamepad-sidebar .sw-gamepad-svg .pad-lbl-y { fill: #fbbf24; }
+.sw-gamepad-sidebar .pad-key.pad-btn-a[data-pressed="true"] { fill: #22a06b; stroke: #14532d; filter: drop-shadow(0 0 5px rgba(34, 160, 107, .75)); }
+.sw-gamepad-sidebar .pad-key.pad-btn-b[data-pressed="true"] { fill: #e11d48; stroke: #881337; filter: drop-shadow(0 0 5px rgba(225, 29, 72, .75)); }
+.sw-gamepad-sidebar .pad-key.pad-btn-x[data-pressed="true"] { fill: #007aff; stroke: #1e3a8a; filter: drop-shadow(0 0 5px rgba(0, 122, 255, .75)); }
+.sw-gamepad-sidebar .pad-key.pad-btn-y[data-pressed="true"] { fill: #d97706; stroke: #78350f; filter: drop-shadow(0 0 5px rgba(217, 119, 6, .75)); }
+.sw-gamepad-sidebar .pad-stick-well { fill: url(#sw-pad-well-grad); stroke: rgba(71, 85, 105, .45); stroke-width: 1.2; }
+.sw-gamepad-sidebar .pad-cross { stroke: rgba(100, 116, 139, .38); stroke-width: 0.8; stroke-dasharray: 2 2; }
+.sw-gamepad-sidebar .pad-deadzone { fill: rgba(0, 122, 255, .06); stroke: rgba(0, 122, 255, .42); stroke-width: 0.9; }
+.sw-gamepad-sidebar .pad-vec { stroke: #007aff; stroke-width: 2.2; stroke-linecap: round; opacity: .82; }
+.sw-gamepad-sidebar .pad-stick { fill: url(#sw-pad-cap-grad); stroke: #5f7186; stroke-width: 1.5; }
+.sw-gamepad-sidebar .pad-stick-inner { fill: none; stroke: rgba(100, 116, 139, .35); stroke-width: 1.1; }
+[data-mantine-color-scheme="dark"] .sw-gamepad-sidebar .pad-stick { fill: #475569; stroke: #94a3b8; }
+[data-mantine-color-scheme="dark"] .sw-gamepad-sidebar .pad-stick-inner { stroke: rgba(255, 255, 255, .20); }
+.sw-gamepad-sidebar .sw-pad-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 5px; }
+.sw-gamepad-sidebar .sw-pad-metric {
+  padding: 4px 7px; border-radius: 9px; background: rgba(255, 255, 255, .52);
+  border: 1px solid rgba(110, 134, 168, .15); font-variant-numeric: tabular-nums;
+}
+[data-mantine-color-scheme="dark"] .sw-gamepad-sidebar .sw-pad-metric { background: rgba(255, 255, 255, .05); border-color: rgba(255, 255, 255, .10); }
+.sw-gamepad-sidebar .sw-pad-metric span { display: block; font-size: 9.5px; color: var(--sw-muted); }
+.sw-gamepad-sidebar .sw-pad-metric b { display: block; font-size: 10.5px; font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.sw-gamepad-sidebar .sw-pad-pressed {
+  margin-top: 5px; padding: 3px 7px; border-radius: 8px; background: rgba(110, 134, 168, .08);
+  font-size: 10px; color: var(--sw-muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.sw-gamepad-sidebar .sw-gamepad-axes, .sw-gamepad-sidebar .sw-gamepad-help { font-size: 10px; color: var(--sw-muted); font-variant-numeric: tabular-nums; line-height: 1.45; }
+.sw-gamepad-sidebar .sw-gamepad-help { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--sw-border); }
+.sw-gamepad-sidebar[data-stale="true"] .sw-gamepad-svg { opacity: .42; }
+
+/* =============================================================================
+ * Bottom Apple Liquid Glass Multi-Curve Oscilloscope Dock (from digital_twin)
+ * ============================================================================= */
+#pikachu-sim2sim-ui .sw-chart-dock {
+  --lg-border: rgba(255, 255, 255, .68);
+  --lg-accent: #007aff;
+  position: absolute;
+  left: 16px;
+  right: calc(27rem + 32px);
+  bottom: 14px;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 13px 11px;
+  border-radius: 22px;
+  border: 1px solid var(--lg-border);
+  background: linear-gradient(
+    148deg,
+    rgba(252, 254, 255, .84) 0%,
+    rgba(238, 245, 255, .70) 55%,
+    rgba(246, 250, 255, .78) 100%
+  );
+  -webkit-backdrop-filter: blur(34px) saturate(185%);
+  backdrop-filter: blur(34px) saturate(185%);
+  box-shadow:
+    0 20px 56px rgba(16, 30, 56, .18),
+    0 2px 10px rgba(16, 30, 56, .06),
+    inset 0 1px 0 rgba(255, 255, 255, .94);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 1120px) {
+  #pikachu-sim2sim-ui .sw-chart-dock { right: 16px; }
+}
+#pikachu-sim2sim-ui .sw-chart-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+#pikachu-sim2sim-ui .sw-chart-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+}
+#pikachu-sim2sim-ui .sw-chart-badge {
+  padding: 1px 6px;
+  border-radius: 99px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  background: rgba(34, 160, 107, .16);
+  color: #16794f;
+  border: 1px solid rgba(34, 160, 107, .32);
+}
+#pikachu-sim2sim-ui .sw-chart-badge[data-paused="true"] {
+  background: rgba(217, 119, 6, .18);
+  color: #b45309;
+  border-color: rgba(217, 119, 6, .38);
+}
+#pikachu-sim2sim-ui .sw-chart-count {
+  font-size: 10.5px;
+  color: var(--sw-muted);
+}
+#pikachu-sim2sim-ui .sw-param-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+#pikachu-sim2sim-ui .sw-chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, .52);
+  border: 1px solid rgba(110, 134, 168, .20);
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+  user-select: none;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+#pikachu-sim2sim-ui .sw-chk:hover { background: rgba(255, 255, 255, .86); }
+#pikachu-sim2sim-ui .sw-chk input {
+  margin: 0;
+  accent-color: #007aff;
+  cursor: pointer;
+}
+#pikachu-sim2sim-ui .sw-chart-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+#pikachu-sim2sim-ui .sw-pill-btn,
+#pikachu-sim2sim-ui .sw-qbtn,
+#pikachu-sim2sim-ui .sw-mini-select {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 99px;
+  border: 1px solid rgba(110, 134, 168, .24);
+  background: rgba(255, 255, 255, .58);
+  color: var(--sw-text);
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+#pikachu-sim2sim-ui .sw-pill-btn:hover,
+#pikachu-sim2sim-ui .sw-qbtn:hover { background: rgba(255, 255, 255, .92); }
+#pikachu-sim2sim-ui .sw-pill-btn[data-active="true"] {
+  background: rgba(0, 122, 255, .15);
+  border-color: rgba(0, 122, 255, .42);
+  color: #0066d6;
+  font-weight: 650;
+}
+#pikachu-sim2sim-ui .sw-icon-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(110, 134, 168, .22);
+  background: rgba(255, 255, 255, .52);
+  color: var(--sw-muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+}
+#pikachu-sim2sim-ui .sw-icon-btn:hover { background: rgba(255, 255, 255, .88); color: var(--sw-text); }
+#pikachu-sim2sim-ui .sw-motor-drawer {
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, .48);
+  border: 1px solid rgba(110, 134, 168, .18);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#pikachu-sim2sim-ui .sw-drawer-quick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--sw-muted);
+}
+#pikachu-sim2sim-ui .sw-motor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 4px 6px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+#pikachu-sim2sim-ui .sw-mchk {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, .46);
+  border: 1px solid rgba(110, 134, 168, .14);
+  font-size: 10.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#pikachu-sim2sim-ui .sw-mchk input {
+  margin: 0;
+  accent-color: #007aff;
+}
+#pikachu-sim2sim-ui .sw-mcolor {
+  display: inline-block;
+  width: 3px;
+  height: 11px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+#pikachu-sim2sim-ui .sw-mchk code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  color: #0066d6;
+}
+#pikachu-sim2sim-ui .sw-legend-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 44px;
+  overflow-y: auto;
+}
+#pikachu-sim2sim-ui .sw-leg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, .52);
+  border: 1px solid rgba(110, 134, 168, .18);
+  font-size: 10.5px;
+}
+#pikachu-sim2sim-ui .sw-leg-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+#pikachu-sim2sim-ui .sw-leg-val {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+}
+#pikachu-sim2sim-ui .sw-canvas-wrap {
+  position: relative;
+  width: 100%;
+  height: 162px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: rgba(14, 23, 38, .86);
+  border: 1px solid rgba(255, 255, 255, .20);
+  transition: height 180ms ease;
+}
+#pikachu-sim2sim-ui .sw-chart-dock[data-tall="true"] .sw-canvas-wrap { height: 278px; }
+#pikachu-sim2sim-ui .sw-canvas-wrap canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+#pikachu-sim2sim-ui .sw-chart-tooltip {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  max-width: 280px;
+  padding: 6px 9px;
+  border-radius: 10px;
+  background: rgba(12, 19, 34, .88);
+  border: 1px solid rgba(255, 255, 255, .18);
+  color: #eef4ff;
+  font-size: 10.5px;
+  line-height: 1.45;
+  pointer-events: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+#pikachu-sim2sim-ui .sw-chart-reopen {
+  position: absolute;
+  left: 16px;
+  bottom: 14px;
+  pointer-events: auto;
+  padding: 8px 14px;
+  border-radius: 99px;
+  border: 1px solid rgba(255, 255, 255, .68);
+  background: linear-gradient(145deg, rgba(252, 254, 255, .86), rgba(235, 244, 255, .74));
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow: 0 12px 32px rgba(18, 34, 62, .16), inset 0 1px 0 rgba(255, 255, 255, .92);
+  color: var(--sw-text);
+  font-weight: 600;
+  font-size: 12px;
+  cursor: pointer;
+}
+[data-mantine-color-scheme="dark"] #pikachu-sim2sim-ui .sw-chart-dock,
+[data-mantine-color-scheme="dark"] #pikachu-sim2sim-ui .sw-chart-reopen {
+  background: linear-gradient(145deg, rgba(34, 42, 58, .82) 0%, rgba(20, 26, 38, .74) 100%) !important;
+  border-color: rgba(255, 255, 255, .20) !important;
+}
+[data-mantine-color-scheme="dark"] #pikachu-sim2sim-ui .sw-chk,
+[data-mantine-color-scheme="dark"] #pikachu-sim2sim-ui .sw-pill-btn,
+[data-mantine-color-scheme="dark"] #pikachu-sim2sim-ui .sw-qbtn,
+[data-mantine-color-scheme="dark"] #pikachu-sim2sim-ui .sw-icon-btn,
+[data-mantine-color-scheme="dark"] #pikachu-sim2sim-ui .sw-mini-select,
+[data-mantine-color-scheme="dark"] #pikachu-sim2sim-ui .sw-leg-chip,
+[data-mantine-color-scheme="dark"] #pikachu-sim2sim-ui .sw-mchk,
+[data-mantine-color-scheme="dark"] #pikachu-sim2sim-ui .sw-motor-drawer {
+  background: rgba(255, 255, 255, .07) !important;
+  border-color: rgba(255, 255, 255, .14) !important;
+  color: #eef3fb !important;
+}
+[data-mantine-color-scheme="dark"] #pikachu-sim2sim-ui .sw-mchk code { color: #7ac0ff; }
+[data-mantine-color-scheme="dark"] #pikachu-sim2sim-ui .sw-chart-badge {
+  background: rgba(52, 211, 153, .16);
+  color: #5ce1a3;
+}
+[data-mantine-color-scheme="dark"] #pikachu-sim2sim-ui .sw-pill-btn[data-active="true"] {
+  background: rgba(0, 122, 255, .24) !important;
+  border-color: rgba(100, 181, 255, .48) !important;
+  color: #7cc0ff !important;
+}
