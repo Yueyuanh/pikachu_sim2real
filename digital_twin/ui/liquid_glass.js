@@ -45,7 +45,7 @@
   const canvas = root.querySelector('[data-lg-canvas]');
   const tooltip = root.querySelector('[data-lg-tooltip]');
 
-  // Left-panel live 20-motor monitor & multi-select DOM elements
+  // Left-panel live 23-joint monitor & multi-select DOM elements
   const motorMinBtn = root.querySelector('[data-lg-motor-min]');
   const motorBody = root.querySelector('[data-lg-motor-body]');
   const motorTabs = root.querySelector('[data-lg-motor-tabs]');
@@ -164,7 +164,7 @@
   // 4. Bottom Multi-Curve Real-Time Oscilloscope Engine
   // =========================================================================
   const MOTORS = Array.isArray(ASSETS.motors) ? ASSETS.motors : [];
-  // Fixed, unique signature color per canonical DM joint (0..19): each joint ALWAYS keeps its own color!
+  // Fixed, unique signature color per joint: each joint ALWAYS keeps its own color!
   const MOTOR_COLORS = [
     '#38bdf8', // 0x11 left_hip_pitch    (Sky)
     '#60a5fa', // 0x12 left_hip_roll     (Azure)
@@ -205,7 +205,7 @@
   ];
 
   const MAX_BUF = 3600; // ~3.3 minutes continuous history at 18 Hz (never dropped during view pause)
-  const buf = []; // [{t, q:[20], dq:[20], tau:[20], t_mos:[20], imu:[3]}]
+  const buf = []; // [{t, q:[23], dq:[23], tau:[23], t_mos:[23], imu:[3]}]
   let pausedBuf = null; // Fallback snapshot if paused longer than MAX_BUF
   let pausedEndT = null; // Frozen right-edge timestamp while inspecting paused view
   let plotPanStart = null; // { clientX, endT } for dragging time-axis while paused
@@ -222,12 +222,7 @@
   const leftMotorRows = [];
 
   function isGroupVisible(group) {
-    return (
-      motorFilter === 'all' ||
-      (motorFilter === 'upper_r'
-        ? (group === 'arm_r' || group === 'head')
-        : group === motorFilter)
-    );
+    return motorFilter === 'all' || group === motorFilter;
   }
 
   function syncMotorCheckboxes() {
@@ -374,7 +369,7 @@
       const pm = PARAM_META[p];
       for (const mIdx of motorIndices) {
         const m = MOTORS[mIdx];
-        if (!m) continue;
+        if (!m || (p === 'tau' && m.servo)) continue;
         // Every joint keeps its own deterministic signature color!
         const baseColor = colorForMotor(mIdx);
         list.push({
@@ -443,10 +438,11 @@
     if (legendStrip) {
       const lastPt = pts.length > 0 ? pts[pts.length - 1] : null;
       if (series.length === 0) {
-        legendStrip.innerHTML = '<span style="font-size:10.5px;color:var(--lg-muted)">请在左侧「20 电机实时状态」勾选要叠加显示的电机</span>';
+        legendStrip.innerHTML = '<span style="font-size:10.5px;color:var(--lg-muted)">请在左侧「23 关节实时状态」勾选要叠加显示的关节</span>';
       } else {
         const chips = series.slice(0, 24).map(s => {
           const val = lastPt ? s.getter(lastPt) : 0;
+          if (!Number.isFinite(val)) return `<span class="lg-leg-chip">${s.label} —</span>`;
           const desVal = (lastPt && lastPt.show_des && s.desGetter) ? s.desGetter(lastPt) : null;
           if (desVal !== null) {
             return (
@@ -500,6 +496,7 @@
       let sMin = Infinity, sMax = -Infinity;
       for (const pt of pts) {
         const v = s.getter(pt);
+        if (!Number.isFinite(v)) continue;
         if (v < sMin) sMin = v;
         if (v > sMax) sMax = v;
         if (pt.show_des && s.desGetter) {
@@ -600,9 +597,11 @@
       for (let i = 0; i < pts.length; i++) {
         const pt = pts[i];
         const x = padL + ((pt.t - tMin) / plotWindowSec) * plotW;
-        const normY = (s.getter(pt) - y0) / span;
+        const value = s.getter(pt);
+        if (!Number.isFinite(value)) continue;
+        const normY = (value - y0) / span;
         const y = padT + plotH * (1 - Math.max(0, Math.min(1, normY)));
-        const isBreak = i === 0 || pt._gap || (pt.t - pts[i - 1].t) > 0.6 || pt.t < pts[i - 1].t;
+        const isBreak = i === 0 || !Number.isFinite(s.getter(pts[i - 1])) || pt._gap || (pt.t - pts[i - 1].t) > 0.6 || pt.t < pts[i - 1].t;
         if (isBreak) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
@@ -629,6 +628,7 @@
       const rows = [`t = ${rel.toFixed(2)}s`];
       for (const s of series.slice(0, 10)) {
         const v = s.getter(nearest);
+        if (!Number.isFinite(v)) continue;
         const vd = (nearest.show_des && s.desGetter) ? s.desGetter(nearest) : null;
         if (vd !== null) {
           rows.push(`<span style="color:${s.color}">●</span> ${s.label}: 实${v >= 0 ? '+' : ''}${v.toFixed(2)} / 设${vd >= 0 ? '+' : ''}${vd.toFixed(2)}${s.unit}`);
@@ -665,7 +665,7 @@
       selectedMotors.clear();
       const gset = new Set(cfg.groups);
       MOTORS.forEach((m, i) => {
-        if (gset.has(m.group) || (gset.has('upper_r') && (m.group === 'arm_r' || m.group === 'head'))) {
+        if (gset.has(m.group)) {
           selectedMotors.add(i);
         }
       });
@@ -685,7 +685,7 @@
     drawChart();
   };
 
-  // Pre-build 20 selectable rows in left status panel for zero-flicker in-place updates
+  // Pre-build 23 selectable rows in left status panel for zero-flicker in-place updates
   if (motorTbody && MOTORS.length > 0) {
     motorTbody.innerHTML = '';
     MOTORS.forEach((m, idx) => {
@@ -748,19 +748,25 @@
       const show = isGroupVisible(ref.group);
       ref.tr.hidden = !show;
       if (!show || !rows[i]) continue;
-      // Row compact tuple: [status_code ('on'|'off'|'err'|'sim'), q_deg, dq, tau, t_mos, t_rot, err]
-      const [st, q, dq, tau, tm, trt, err] = rows[i];
+      const [st, q, dq, tau, tm, rotor, err, ticks, alarm, preview] = rows[i];
       if (ref.dot) ref.dot.dataset.st = st;
-      ref.cQ.textContent = `${q >= 0 ? '+' : ''}${q.toFixed(1)}°`;
-      ref.cDq.textContent = `${dq >= 0 ? '+' : ''}${dq.toFixed(1)}`;
-      ref.cTau.textContent = `${tau >= 0 ? '+' : ''}${tau.toFixed(2)}`;
+      const signed = (v, digits) => Number.isFinite(v)
+        ? `${v >= 0 ? '+' : ''}${v.toFixed(digits)}` : '—';
+      ref.cQ.textContent = Number.isFinite(q) ? (preview ? '≈' : '') + signed(q, 1) + '°'
+        : (Number.isFinite(ticks) ? `${ticks}计` : '—');
+      ref.cQ.title = preview ? `相对预览 · 原始计数 ${ticks} · 未标定` : '';
+      ref.cDq.textContent = signed(dq, 1);
+      ref.cTau.textContent = signed(tau, 2);
+      ref.cTemp.title = alarm || '';
       if (st === 'err') {
-        ref.cTemp.innerHTML = `<span class="lg-merr">E0x${Number(err).toString(16).toUpperCase()}</span>`;
+        ref.cTemp.textContent = err ? `E0x${err.toString(16).toUpperCase()}` : '告警';
       } else if (st === 'on') {
-        ref.cTemp.textContent = `${Math.round(tm)}/${Math.round(trt)}°`;
+        ref.cTemp.textContent = Number.isFinite(rotor)
+          ? `${Math.round(tm)}/${Math.round(rotor)}°` : `${Math.round(tm)}°`;
       } else {
-        ref.cTemp.textContent = '-';
+        ref.cTemp.textContent = '—';
       }
+      ref.cTemp.classList.toggle('lg-merr', st === 'err');
     }
   }
 
@@ -793,7 +799,7 @@
     }
 
     const hwMeta = q('[data-lg-hw-meta]');
-    if (hwMeta) hwMeta.textContent = s.hw_meta || '0/20 · 0°C';
+    if (hwMeta) hwMeta.textContent = s.hw_meta || '0/23';
     if (s.channels) {
       for (const [key, pair] of Object.entries(s.channels)) {
         const el = q(`[data-lg-ch="${key}"]`);

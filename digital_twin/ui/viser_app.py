@@ -17,6 +17,8 @@ import yaml
 from mjlab.viewer.viser.scene import MjlabViserScene
 from mjlab.viewer.viser.skybox import SkyboxControls
 
+from .servo_panel import ServoPanel
+from ..core.dspower import JOINTS, ds
 from .hanging_rig import HangingRigVisual
 
 from ..core.experiment_hooks import (
@@ -41,6 +43,25 @@ from ..core.state_bus import CANONICAL_MJCF_JOINTS, MJCF_TO_IDX, RobotStateSnaps
 
 UI_DIR = Path(__file__).resolve().parent
 REPO_ROOT = UI_DIR.parent.parent
+
+
+BODY_PARTS = {
+    "leg_l": "左腿", "leg_r": "右腿", "arm_l": "左臂",
+    "arm_r": "右臂", "head": "头部", "tail": "尾部",
+}
+SERVO_INDICES = {MJCF_TO_IDX[j["mjcf_name"]] for j in JOINTS.values()}
+
+
+PART_BY_INDEX = {
+    MJCF_TO_IDX[j["mjcf_name"]]: (
+        j["name"].split("_")[0] if j["group"] == "servo" else j["group"]
+    )
+    for j in ds.TOPOLOGY["joints"]
+}
+
+
+def body_part(j):
+    return PART_BY_INDEX[MJCF_TO_IDX[j.mjcf_name]]
 
 
 def _short_joint_label(name: str) -> str:
@@ -142,7 +163,6 @@ def format_hud_payload(
     sim_paused: bool = False,
 ) -> dict[str, Any]:
     r_deg, p_deg, y_deg = (math.degrees(float(v)) for v in snap.imu.euler_rpy_rad)
-    hw = snap.hw_summary
     imu_label = (
         f"{snap.imu.source} ({snap.imu.rate_hz:.0f}Hz)"
         if snap.imu.connected
@@ -156,7 +176,7 @@ def format_hud_payload(
             if snap.mode == TwinMode.ON_GROUND
             else "安全监看正常 · 23-DoF 无干涉 / 无故障"
         )
-    idxs = motor_indices if motor_indices is not None else list(range(min(20, len(snap.joint_pos))))
+    idxs = motor_indices if motor_indices is not None else list(range(len(snap.joint_pos)))
     show_des = (
         snap.mode in (
             TwinMode.SIM_PD_TUNE,
@@ -173,45 +193,39 @@ def format_hud_payload(
         if snap.mode in (TwinMode.SYNC_MIRROR, TwinMode.REAL_PD_TUNE, TwinMode.REPLAY)
         else float(snap.sim_time_s)
     )
+    live = snap.mode in (TwinMode.SYNC_MIRROR, TwinMode.REAL_PD_TUNE)
     plot_sample = {
-        "t": round(t_plot, 3),
-        "sim_paused": bool(sim_paused),
-        "q": [round(math.degrees(float(snap.joint_pos[i])), 2) for i in idxs],
-        "q_des": [round(math.degrees(float(snap.joint_target[i])), 2) for i in idxs],
-        "show_des": show_des,
-        "dq": [round(float(snap.joint_vel[i]), 2) for i in idxs],
-        "tau": [round(float(snap.joint_tau[i]), 2) for i in idxs],
-        "t_mos": [round(float(snap.joint_temp_mos[i]), 1) for i in idxs],
+        "t": round(t_plot, 3), "sim_paused": bool(sim_paused),
+        "show_des": show_des or live,
         "imu": [round(r_deg, 2), round(p_deg, 2), round(y_deg, 2)],
+        "q": [], "q_des": [], "dq": [], "tau": [], "t_mos": [],
     }
     motor_rows = []
     for i in idxs:
+        servo = i in SERVO_INDICES
+        f = snap.servo_feedback.get(i, {})
+        online = bool(snap.joint_online[i])
         err = int(snap.joint_err[i])
-        if hw.connected:
-            if not bool(snap.joint_online[i]):
-                st = "off"
-            elif err >= 0x8:
-                st = "err"
-            else:
-                st = "on"
-        else:
-            st = "sim"
-        motor_rows.append(
-            [
-                st,
-                round(math.degrees(float(snap.joint_pos[i])), 1),
-                round(float(snap.joint_vel[i]), 1),
-                round(float(snap.joint_tau[i]), 2),
-                round(float(snap.joint_temp_mos[i]), 0),
-                round(float(snap.joint_temp_rotor[i]), 0),
-                err,
-            ]
-        )
-    motor_summary = (
-        f"CAN {hw.online_total}/{hw.expected_total} · {hw.poll_hz:.0f}Hz"
-        if hw.connected
-        else f"仿真 · {snap.mode.value}"
-    )
+        fault = (err != 0 or bool(f.get("alarm"))) if servo else err >= 0x8
+        st = "sim" if not live else ("off" if not online else ("err" if fault else "on"))
+        valid = not live or (online and (not servo or f.get("calibrated") or f.get("preview")))
+        q = round(math.degrees(float(snap.joint_pos[i])), 2) if valid else None
+        des = (round(math.degrees(float(snap.joint_target[i])), 2)
+               if valid and (show_des or (servo and live)) and (not live or not servo or (f.get("calibrated") and f.get("torque"))) else None)
+        dq = round(float(snap.joint_vel[i]), 2) if valid else f.get("speed")
+        tau = round(float(snap.joint_tau[i]), 2) if valid and not servo else None
+        tm = round(float(snap.joint_temp_mos[i]), 1) if live and online else None
+        rotor = round(float(snap.joint_temp_rotor[i]), 1) if tm is not None and not servo else None
+        ticks = f.get("ticks") if live and online else None
+        for key, value in (("q", q), ("q_des", des), ("dq", dq), ("tau", tau), ("t_mos", tm)):
+            plot_sample[key].append(value)
+        motor_rows.append([st, q, dq, tau, tm, rotor, err, ticks, f.get("alarm"), bool(live and f.get("preview"))])
+    count = sum(bool(snap.joint_online[i]) for i in idxs)
+    motor_summary = f"在线 {count}/{len(idxs)}" if live else f"仿真 · {snap.mode.label_zh}"
+    groups = {key: [0, 0] for key in BODY_PARTS}
+    for i, part in PART_BY_INDEX.items():
+        groups[part][0] += int(snap.joint_online[i])
+        groups[part][1] += 1
     payload: dict[str, Any] = {
         "mode_label": snap.mode.label_zh,
         "subtitle": f"实验: {snap.active_experiment} · t={snap.sim_time_s:.1f}s",
@@ -221,8 +235,8 @@ def format_hud_payload(
         "pitch": f"{p_deg:+5.1f}°",
         "yaw": f"{y_deg:+5.1f}°",
         "tilt_deg": round(snap.imu.tilt_deg, 1),
-        "hw_meta": f"{hw.online_total}/{hw.expected_total} · {hw.max_mos_temp_c:.0f}°C",
-        "channels": hw.per_channel,
+        "hw_meta": f"{int(snap.joint_online.sum())}/{len(snap.joint_online)}",
+        "channels": groups,
         "safety_tone": snap.safety_tone,
         "safety_text": safety_text,
         "pace_badge": "PACE: 已注入实测" if pace_applied else "PACE: 名义参数",
@@ -254,10 +268,11 @@ class PikachuDigitalTwinApp:
         imu_baud: int | None = None,
         replay_file: Path | None = None,
     ) -> None:
+        self._mock_hw = use_mock_hw
         self.twin_cfg = twin_cfg
         srv_cfg = twin_cfg.get("server", {})
-        self.host = host or str(srv_cfg.get("host", "0.0.0.0"))
-        self.port = int(port if port is not None else srv_cfg.get("port", 8080))
+        self.host = host or str(srv_cfg.get("host", "127.0.0.1"))
+        self.port = int(port if port is not None else srv_cfg.get("port", 8082))
         self.target_fps = float(srv_cfg.get("target_fps", 60.0))
 
         # Construct hardware & IMU bridges (never enables motors!)
@@ -301,6 +316,10 @@ class PikachuDigitalTwinApp:
             hw_mirror=self.hw_mirror,
             imu_source=self.imu_source,
         )
+        self.backend.servos.writable = (
+            self.host in ("127.0.0.1", "localhost", "::1") and not use_mock_hw
+            and not self.backend.servos.calibration_error
+        )
         if start_mode is not None:
             self.backend.set_mode(start_mode)
 
@@ -309,29 +328,31 @@ class PikachuDigitalTwinApp:
             self.backend.set_replay_clip(clip)
             self.backend.set_mode(TwinMode.REPLAY)
 
-        # Canonical 20 DM motor metadata from SSOT (used by sidebar monitor, zero-set, and bottom oscilloscope)
+        # Keep the physical joint order for the HUD and index snapshots by MJCF name.
         # Fixed unique signature color per joint so every joint always keeps its own curve color
         motor_colors = [
             "#38bdf8", "#60a5fa", "#818cf8", "#22d3ee", "#3b82f6",
             "#34d399", "#4ade80", "#2dd4bf", "#a3e635", "#10b981",
             "#fb923c", "#fbbf24", "#f59e0b", "#f97316",
             "#fb7185", "#e879f9", "#c084fc", "#f43f5e",
-            "#facc15", "#f472b6",
+            "#facc15", "#f472b6", "#14b8a6", "#6d5dfc", "#db2777",
         ]
         self._dm_joints = [j for j in self.backend.pace_cfg.joints if j.is_dm_motor]
-        self._dm_canonical_indices = [MJCF_TO_IDX[j.mjcf_name] for j in self._dm_joints]
+        self._display_joints = list(self.backend.pace_cfg.joints)
+        self._display_indices = [MJCF_TO_IDX[j.mjcf_name] for j in self._display_joints]
         self._motors_meta = [
             {
-                "id": j.id_label,
+                "id": j.id_label if j.is_dm_motor else f"S{j.servo_id}",
                 "name": j.name,
                 "mjcf_name": j.mjcf_name,
                 "short": _short_joint_label(j.name),
-                "port": f"{'lower' if j.bus == 'can_lower' else 'upper'}/ch{j.channel}",
-                "group": j.group,
+                "port": f"{j.bus}/ch{j.channel}" if j.is_dm_motor else j.bus,
+                "group": body_part(j),
+                "servo": not j.is_dm_motor,
                 "idx": MJCF_TO_IDX[j.mjcf_name],
                 "color": motor_colors[k % len(motor_colors)],
             }
-            for k, j in enumerate(self._dm_joints)
+            for k, j in enumerate(self._display_joints)
         ]
 
         # Session-only multi-confirmation guard for motor 0xFE zero-setting (NEVER persisted!)
@@ -482,9 +503,9 @@ class PikachuDigitalTwinApp:
         # === 0. Quick Actions & Emergency Stop (Always pinned at top with live stateful buttons) ===
         with gui.add_folder("快捷联调与紧急急停", expand_by_default=True):
             btn_estop = gui.add_button("紧急急停 (连发 3×0xFD 失能)", color="red")
-            self._btn_hw_conn = gui.add_button("连接实机 (CAN+IMU · 未连接)", color="blue")
+            self._btn_hw_conn = gui.add_button("连接整机 (23 关节 + IMU)", color="blue")
             self._btn_sync_toggle = gui.add_button("同步状态 (当前未同步)", color="gray")
-            self._btn_scan_motors = gui.add_button("电机在线检测 (未连接)", color="gray")
+            self._btn_scan_motors = gui.add_button("关节在线检测 (未连接)", color="gray")
             quick_status_md = gui.add_markdown("就绪 · 点击上方按钮连接实机、同步状态或检测电机")
             self._quick_status_md = quick_status_md
             self._btn_clear_alert = gui.add_button("消除警报 (解除急停 / 告警)", color="orange", visible=False)
@@ -583,6 +604,8 @@ class PikachuDigitalTwinApp:
                         self.backend.clear_estop()
                     else:
                         self.backend.paused = not self.backend.paused
+                        if self.backend.paused:
+                            self.backend.servos.release()
                 elif ctrl_grp.value == "重置当前":
                     if self.backend.mode in (TwinMode.SIM_PD_TUNE, TwinMode.REAL_PD_TUNE):
                         self._pd_status_md.content = "请使用整机慢速姿态按钮缓慢归位"
@@ -604,7 +627,7 @@ class PikachuDigitalTwinApp:
             self._handle_drag_wire_payload(str(self._pd_drag_wire.value))
 
         # === 1.5 PD Controller Tuning Workbench (Simulation -> Real Hardware) ===
-        with gui.add_folder("PD 控制器调试 (仿真 → 实机)", expand_by_default=False):
+        with gui.add_folder("达妙电机 · PD 控制 (仿真 → 实机)", expand_by_default=False):
             pd_mode_btns = gui.add_button_group(
                 "调试模式",
                 options=("仿真 PD 调试", "实机 PD 调试"),
@@ -824,20 +847,22 @@ class PikachuDigitalTwinApp:
 
             self._sync_pd_ui_from_tuner()
 
+        self.servo_panel = ServoPanel(gui, self.backend, self._mode_dd)
+
         # === 2. Bottom Multi-Curve Parameter Selection ===
         with gui.add_folder("底部实时曲线参数勾选 (多选叠加)", expand_by_default=False):
             cb_plot_show = gui.add_checkbox("显示底部实时曲线面板", initial_value=False)
             cb_p_q = gui.add_checkbox("叠加：角度 q (°)", initial_value=True)
             cb_p_dq = gui.add_checkbox("叠加：速度 dq (rad/s)", initial_value=False)
             cb_p_tau = gui.add_checkbox("叠加：力矩 τ (N·m)", initial_value=False)
-            cb_p_temp = gui.add_checkbox("叠加：MOS 温度 (°C)", initial_value=False)
+            cb_p_temp = gui.add_checkbox("叠加：温度 (°C)", initial_value=False)
             cb_p_imu = gui.add_checkbox("叠加：IMU 姿态 (Roll/Pitch/Yaw °)", initial_value=False)
             cb_p_norm = gui.add_checkbox("多单位归一化叠加 (0~100%)", initial_value=False)
-            cb_g_ll = gui.add_checkbox("勾选组：左腿 (0x11~0x15)", initial_value=True)
-            cb_g_lr = gui.add_checkbox("勾选组：右腿 (0x21~0x25)", initial_value=False)
-            cb_g_al = gui.add_checkbox("勾选组：左臂 (0x31~0x34)", initial_value=False)
-            cb_g_ur = gui.add_checkbox("勾选组：右臂+头 (0x41~0x52)", initial_value=False)
-            gui.add_markdown("提示：直接在左侧 **「20 电机实时状态」** 表格中勾选任意多颗电机即可在底部曲线叠加。")
+            group_checks = {
+                key: gui.add_checkbox(f"勾选组：{label}", initial_value=key == "leg_l")
+                for key, label in BODY_PARTS.items()
+            }
+            gui.add_markdown("在左侧「23 关节实时状态」勾选任意关节，即可叠加曲线。")
 
             def _push_plot_from_sidebar(_=None) -> None:
                 params = []
@@ -851,15 +876,7 @@ class PikachuDigitalTwinApp:
                     params.append("t_mos")
                 if cb_p_imu.value:
                     params.append("imu")
-                groups = []
-                if cb_g_ll.value:
-                    groups.append("leg_l")
-                if cb_g_lr.value:
-                    groups.append("leg_r")
-                if cb_g_al.value:
-                    groups.append("arm_l")
-                if cb_g_ur.value:
-                    groups.append("upper_r")
+                groups = [key for key, cb in group_checks.items() if cb.value]
                 push_plot_config(
                     self.server,
                     {
@@ -878,15 +895,12 @@ class PikachuDigitalTwinApp:
                 cb_p_temp,
                 cb_p_imu,
                 cb_p_norm,
-                cb_g_ll,
-                cb_g_lr,
-                cb_g_al,
-                cb_g_ur,
+                *group_checks.values(),
             ):
                 _cb.on_update(_push_plot_from_sidebar)
 
         # === 2.8 Session-Scoped Multi-Confirm One-Click Motor Zero-Set (0xFE) ===
-        with gui.add_folder("电机一键设零 (0xFE · 逐关节偏置零位)", expand_by_default=False):
+        with gui.add_folder("达妙电机一键设零 (0xFE · 逐关节偏置零位)", expand_by_default=False):
             self._zero_status_md = gui.add_markdown(
                 "**[已锁定]**（重启默认重新锁定）  \n"
                 "完成下方 **3 步安全确认** 后，本会话内 20 颗电机均可一键写入内部零点（`0xFD`→`0xFE`），无需重复确认。"
@@ -943,7 +957,8 @@ class PikachuDigitalTwinApp:
                 ("左腿 ch0 · 设零组", [j for j in self._dm_joints if j.group == "leg_l"]),
                 ("右腿 ch1 · 设零组", [j for j in self._dm_joints if j.group == "leg_r"]),
                 ("左臂 ch0 · 设零组", [j for j in self._dm_joints if j.group == "arm_l"]),
-                ("右臂+头 ch1 · 设零组", [j for j in self._dm_joints if j.group in ("arm_r", "head")]),
+                ("右臂 · 设零组", [j for j in self._dm_joints if j.group == "arm_r"]),
+                ("头部 · 设零组", [j for j in self._dm_joints if j.group == "head"]),
             ]
 
             def _compact_axis(name: str) -> str:
@@ -1129,13 +1144,6 @@ class PikachuDigitalTwinApp:
                         mode_dd.value = TwinMode.REPLAY.value
 
         # === 4. Per-Limb 23-DoF Step Jog Control (Read-Only Sliders + ±5° Buttons; Supports Real Mirror Mode) ===
-        limb_groups = [
-            ("左腿 5 DoF (lower/ch0)", "leg_l"),
-            ("右腿 5 DoF (lower/ch1)", "leg_r"),
-            ("左臂 4 DoF (upper/ch0)", "arm_l"),
-            ("右臂 4 DoF (upper/ch1)", "arm_r"),
-            ("头部 & 尾部 5 DoF", "head_tail"),
-        ]
         with gui.add_folder("23 关节交互调试", expand_by_default=False):
             self._mirror_jog_confirm_cb = gui.add_checkbox(
                 "确认机器人摆放/吊装位置安全、方向与零点无误，允许镜像模式实机使能",
@@ -1146,22 +1154,16 @@ class PikachuDigitalTwinApp:
                 color="blue",
             )
             self._mirror_jog_status_md = gui.add_markdown(
-                "说明：滑块已禁用（仅作实时角度显示）；请使用下方左右 `-5° / +5°` 按钮按 5° 安全步进，严格受全局限位约束（超限拒绝设置）。"
+                "滑块显示当前角度。±5° 按关节步进，头部偏航和尾部实机步进沿用对应关节的单次安全确认。"
             )
 
             @self._mirror_jog_arm_btn.on_click
             def _on_mirror_jog_arm(_) -> None:
                 self.action_mirror_jog_toggle_arm()
 
-            for title, gkey in limb_groups:
-                if gkey == "head_tail":
-                    jlist = [
-                        j for j in self.backend.pace_cfg.joints
-                        if j.group in ("head", "servo")
-                    ]
-                else:
-                    jlist = [j for j in self.backend.pace_cfg.joints if j.group == gkey]
-                with gui.add_folder(title, expand_by_default=False):
+            for gkey, label in BODY_PARTS.items():
+                jlist = [j for j in self._display_joints if body_part(j) == gkey]
+                with gui.add_folder(f"{label} {len(jlist)} DoF", expand_by_default=False):
                     for j in jlist:
                         lo_d, hi_d = j.xml_range_deg if self.backend.use_xml_limits else j.safe_range_deg
                         init_d = round(math.degrees(float(self.backend.manual_target_q[MJCF_TO_IDX[j.mjcf_name]])), 1)
@@ -1252,7 +1254,7 @@ class PikachuDigitalTwinApp:
                 snap,
                 fps=fps,
                 pace_applied=self.backend.pace_dynamics_applied,
-                motor_indices=self._dm_canonical_indices,
+                motor_indices=self._display_indices,
                 drag_mode=drag_on,
                 drag_bodies=self.backend.get_draggable_body_spheres() if drag_on else None,
                 plot_time_s=t_plot,
@@ -1372,7 +1374,9 @@ class PikachuDigitalTwinApp:
         hw_sum = self.hw_mirror.get_snapshot()["summary"]
         imu_conn = bool(self.imu_source.get_latest().connected)
         hw_conn = bool(hw_sum.connected)
-        any_conn = hw_conn or imu_conn
+        servo_conn = self.backend.servos.connected
+        total = hw_sum.online_total + sum(f.online for f in self.backend.servos.frames.values())
+        any_conn = hw_conn or imu_conn or servo_conn
         in_sync = self.backend.mode == TwinMode.SYNC_MIRROR
         sync_paused = bool(self.backend.sync_paused)
         pd_armed = bool(self.hw_mirror.pd_active)
@@ -1388,8 +1392,8 @@ class PikachuDigitalTwinApp:
         batch_tag = (self.pd_batch.joint_idx, self.pd_batch.current_phase_name) if batch_on else (-1, "")
         sig = (
             hw_conn,
-            hw_sum.online_total,
-            hw_sum.expected_total,
+            total,
+            servo_conn,
             imu_conn,
             in_sync,
             sync_paused,
@@ -1429,10 +1433,10 @@ class PikachuDigitalTwinApp:
         # 1) Connection toggle button: 连接实机 / 断开连接
         if any_conn:
             imu_tag = "IMU" if imu_conn else "无IMU"
-            self._btn_hw_conn.label = f"已连实机 ({hw_sum.online_total}/{hw_sum.expected_total} · {imu_tag}) · 断开连接"
+            self._btn_hw_conn.label = f"已连实机 ({total}/23 · {imu_tag}) · 断开连接"
             self._btn_hw_conn.color = "green"
         else:
-            self._btn_hw_conn.label = "连接实机 (CAN+IMU · 未连接)"
+            self._btn_hw_conn.label = "连接整机 (23 关节 + IMU)"
             self._btn_hw_conn.color = "blue"
 
         # 2) Sync toggle button: 同步状态 / 暂停同步 / 恢复同步
@@ -1447,10 +1451,10 @@ class PikachuDigitalTwinApp:
             self._btn_sync_toggle.color = "blue" if any_conn else "gray"
 
         # 3) Motor online scan button
-        if hw_conn:
-            self._btn_scan_motors.label = f"电机在线检测 ({hw_sum.online_total}/{hw_sum.expected_total} 在线)"
+        if hw_conn or servo_conn:
+            self._btn_scan_motors.label = f"关节在线检测 ({total}/23 在线)"
         else:
-            self._btn_scan_motors.label = "电机在线检测 (未连接)"
+            self._btn_scan_motors.label = "关节在线检测 (未连接)"
 
         # 4) Real PD enable toggle button
         if hasattr(self, "_pd_real_toggle_btn"):
@@ -1480,16 +1484,18 @@ class PikachuDigitalTwinApp:
             self._refresh_pd_info_md()
 
     def action_toggle_hw_connection(self) -> dict[str, Any]:
-        """Stateful top-bar button: connect CAN+IMU when disconnected, disconnect cleanly when connected."""
+        """Toggle the whole robot connection."""
         hw_conn = bool(self.hw_mirror.get_snapshot()["summary"].connected)
         imu_conn = bool(self.imu_source.get_latest().connected)
-        if hw_conn or imu_conn:
+        if hw_conn or imu_conn or self.backend.servos.connected:
             self.action_sync_disconnect()
             return {"connected": False}
 
         self.backend.clear_estop()
         hw_ok = self.hw_mirror.start()
         imu_ok = self.imu_source.start()
+        if not self._mock_hw and not self.backend.servos.connected:
+            self.servo_panel.connect()
         rep = self.hw_mirror.scan_all_motors(rounds=2, wait_ms=5.0) if hw_ok else {
             "ok": False,
             "error": self.hw_mirror.get_snapshot()["summary"].error,
@@ -1498,14 +1504,15 @@ class PikachuDigitalTwinApp:
             "per_channel": self.hw_mirror.get_snapshot()["summary"].per_channel,
             "motors": [],
         }
-        can_tag = f"CAN {rep['online_total']}/{rep['expected_total']} 在线" if hw_ok else "CAN 未连"
+        total = rep["online_total"] + sum(f.online for f in self.backend.servos.frames.values())
+        joint_tag = f"关节 {total}/23 在线"
         imu_tag = "IMU 已连" if imu_ok else "IMU 未连"
-        msg = f"实机连接完成 · {can_tag} · {imu_tag}（点击「开始同步状态」即可实时镜像）"
+        msg = f"实机连接完成 · {joint_tag} · {imu_tag}（点击「开始同步状态」即可实时镜像）"
         self._quick_status_md.content = msg
         self._hw_status_md.content = msg
         self._refresh_top_bar_buttons()
         self._push_hud_now()
-        return {"connected": bool(hw_ok or imu_ok), "hw_ok": hw_ok, "imu_ok": imu_ok, "scan": rep}
+        return {"connected": bool(hw_ok or imu_ok or self.backend.servos.connected), "hw_ok": hw_ok, "imu_ok": imu_ok, "scan": rep}
 
     def action_toggle_sync_state(self) -> dict[str, Any]:
         """Stateful top-bar button: start SYNC_MIRROR <-> pause sync <-> resume sync."""
@@ -1515,6 +1522,7 @@ class PikachuDigitalTwinApp:
 
         if not self.backend.sync_paused:
             self.backend.sync_paused = True
+            self.backend.servos.release()
             msg = "已暂停同步映射（CAN 与 IMU 仍保持在线，点击「恢复同步」即可继续）"
         else:
             self.backend.sync_paused = False
@@ -1526,27 +1534,17 @@ class PikachuDigitalTwinApp:
         return {"syncing": not self.backend.sync_paused, "paused": self.backend.sync_paused}
 
     def action_scan_motors(self) -> dict[str, Any]:
-        """Button action: scan all 20 DM motors across 4 channels (read-only, never enables)."""
+        """Combine a read-only CAN scan with the latest serial feedback."""
         rep = self.hw_mirror.scan_all_motors(rounds=3, wait_ms=6.0)
-        on, tot = rep["online_total"], rep["expected_total"]
-        pc = rep.get("per_channel", {})
-        ch_line = (
-            f"左腿 `{pc.get('lower/ch0', (0, 5))[0]}/5` · "
-            f"右腿 `{pc.get('lower/ch1', (0, 5))[0]}/5` · "
-            f"左臂 `{pc.get('upper/ch0', (0, 4))[0]}/4` · "
-            f"右臂+头 `{pc.get('upper/ch1', (0, 6))[0]}/6`"
-        )
-        if on == tot:
-            msg = f"在线检测完成：整机 **{on}/{tot}** 颗电机全部在线（无力矩安全态）  \n{ch_line}"
-        else:
-            offline = [f"`{m['id']}`({m['name']})" for m in rep.get("motors", []) if not m.get("online")]
-            off_txt = "、".join(offline[:8]) + (" 等" if len(offline) > 8 else "")
-            if rep.get("error"):
-                msg = f"在线检测：**{on}/{tot}** · {rep['error']}  \n{ch_line}"
-            elif off_txt:
-                msg = f"在线检测：**{on}/{tot}** 在线 · 离线：{off_txt}  \n{ch_line}"
-            else:
-                msg = f"在线检测：**{on}/{tot}** 在线，请查看左侧状态栏 20 电机明细  \n{ch_line}"
+        online = {m["name"] for m in rep.get("motors", []) if m.get("online")}
+        online.update(JOINTS[sid]["name"] for sid, f in self.backend.servos.frames.items() if f.online)
+        counts = []
+        for key, label in BODY_PARTS.items():
+            names = [j.name for j in self._display_joints if body_part(j) == key]
+            counts.append(f"{label} {sum(n in online for n in names)}/{len(names)}")
+        msg = f"关节在线 **{len(online)}/23**  \n" + " · ".join(counts)
+        if rep.get("error"):
+            msg += f"  \n{rep['error']}"
         self._quick_status_md.content = msg
         self._hw_status_md.content = msg
         self._refresh_top_bar_buttons()
@@ -1554,11 +1552,13 @@ class PikachuDigitalTwinApp:
         return rep
 
     def action_one_click_sync(self) -> dict[str, Any]:
-        """Button action: connect 20-motor CAN + HiPNUC IMU and switch to SYNC_MIRROR."""
+        """Connect the robot and switch to SYNC_MIRROR."""
         self.backend.clear_estop()
         self.backend.sync_paused = False
         hw_ok = self.hw_mirror.start()
         imu_ok = self.imu_source.start()
+        if not self._mock_hw and not self.backend.servos.connected:
+            self.servo_panel.connect()
         rep = self.hw_mirror.scan_all_motors(rounds=2, wait_ms=5.0) if hw_ok else {
             "ok": False,
             "error": self.hw_mirror.get_snapshot()["summary"].error,
@@ -1571,8 +1571,9 @@ class PikachuDigitalTwinApp:
         self._mode_dd.value = TwinMode.SYNC_MIRROR.value
         self._sync_rig_visibility()
         imu_tag = "IMU 已连" if imu_ok else f"IMU 未连({self.imu_source.get_latest().error or '离线'})"
-        can_tag = f"CAN {rep['online_total']}/{rep['expected_total']} 在线" if hw_ok else "CAN 未连"
-        msg = f"已进入同步映射模式 · {can_tag} · {imu_tag}"
+        total = rep["online_total"] + sum(f.online for f in self.backend.servos.frames.values())
+        joint_tag = f"关节 {total}/23 在线"
+        msg = f"已进入同步映射模式 · {joint_tag} · {imu_tag}"
         self._quick_status_md.content = msg
         self._hw_status_md.content = msg
         self._refresh_top_bar_buttons()
@@ -1580,16 +1581,17 @@ class PikachuDigitalTwinApp:
         return {"hw_ok": hw_ok, "imu_ok": imu_ok, "scan": rep}
 
     def action_sync_disconnect(self) -> None:
-        """Button action: disconnect both 20-motor CAN and HiPNUC IMU, return safely to IN_AIR."""
+        """Disconnect all devices and return to IN_AIR."""
         self._mirror_jog_active = False
         self._mirror_jog_targets_rad.clear()
         self.backend.sync_paused = False
         self.hw_mirror.stop()
         self.imu_source.stop()
+        self.servo_panel.disconnect()
         self.backend.set_mode(TwinMode.IN_AIR)
         self._mode_dd.value = TwinMode.IN_AIR.value
         self._sync_rig_visibility()
-        msg = "已断开实机 CAN 与 IMU 连接，安全切回悬空固定 (In-Air) 模式"
+        msg = "已断开整机关节与 IMU 连接，安全切回悬空固定 (In-Air) 模式"
         self._quick_status_md.content = msg
         self._hw_status_md.content = msg
         self._refresh_top_bar_buttons()
@@ -1626,7 +1628,7 @@ class PikachuDigitalTwinApp:
     def _focus_plot_on_active_pd_joint(self, *, open_chart: bool = True) -> list[int]:
         """Show ONLY the currently tuned joint's curve (unless the user manually adds others on the left)."""
         tuner = self.backend.pd_tuner
-        dm_name_to_plot_idx = {j.name: i for i, j in enumerate(self._dm_joints)}
+        dm_name_to_plot_idx = {j.name: i for i, j in enumerate(self._display_joints)}
         idx = dm_name_to_plot_idx.get(tuner.active_joint)
         idxs = [idx] if idx is not None else []
         push_plot_config(
@@ -1678,7 +1680,7 @@ class PikachuDigitalTwinApp:
         is_sim = self.backend.mode == TwinMode.SIM_PD_TUNE
         lo_d, hi_d = tuner.safe_bounds_deg(jname)
         max_amp = tuner.max_safe_amp_deg(jname, p.center_deg)
-        active_amp = p.sine_amp_deg if tuner.waveform == "sine" else p.step_amp_deg
+        active_amp = p.sine_amp_deg if tuner.waveform == "sine" else p.step_amplitude(is_real=is_real)
         self._syncing_pd_ui = True
         try:
             self._pd_joint_dd.value = self._pd_joint_name_to_label[jname]
@@ -1889,7 +1891,7 @@ class PikachuDigitalTwinApp:
         self._refresh_pd_info_md()
         msg = (
             f"已记录 `{p.name}` 仿真测试范围并写入 `digital_twin/configs/pd_tuning_profile.yaml`："
-            f"中心 `{p.center_deg:+.1f}°` · 阶跃 `±{p.step_amp_deg:.1f}°` · 正弦 `±{p.sine_amp_deg:.1f}° @ {p.sine_freq_hz:.2f}Hz`"
+            f"中心 `{p.center_deg:+.1f}°` · 阶跃 `±{p.step_amplitude(is_real=False):.1f}°` · 正弦 `±{p.sine_amp_deg:.1f}° @ {p.sine_freq_hz:.2f}Hz`"
         )
         self._pd_status_md.content = msg
         self._quick_status_md.content = msg
@@ -2000,7 +2002,7 @@ class PikachuDigitalTwinApp:
             "kd": p.real_kd if is_real else p.sim_kd,
             "waveform": tuner.waveform,
             "center_deg": p.center_deg,
-            "step_amp_deg": p.step_amp_deg,
+            "step_amp_deg": p.step_amplitude(is_real=is_real),
             "sine_amp_deg": p.sine_amp_deg,
             "sine_freq_hz": p.sine_freq_hz,
             "use_xml_limits": bool(tuner.use_xml_limits),
@@ -2056,7 +2058,7 @@ class PikachuDigitalTwinApp:
                     "kd": p.real_kd if is_real else p.sim_kd,
                     "waveform": "step+sine",
                     "center_deg": p.center_deg,
-                    "step_amp_deg": p.step_amp_deg,
+                    "step_amp_deg": p.step_amplitude(is_real=is_real),
                     "sine_amp_deg": p.sine_amp_deg,
                     "sine_freq_hz": p.sine_freq_hz,
                     "use_xml_limits": bool(tuner.use_xml_limits),
@@ -2244,6 +2246,8 @@ class PikachuDigitalTwinApp:
             return False, msg
 
         with self.backend._mj_lock:
+            if self.backend.servos.claimed:
+                return _reject("请先在德晟舵机面板关闭已接管关节的扭矩")
             if safety_confirmed is not None:
                 self._mirror_jog_confirm_cb.value = bool(safety_confirmed)
 
@@ -2337,7 +2341,13 @@ class PikachuDigitalTwinApp:
 
             if self.backend.mode == TwinMode.SYNC_MIRROR:
                 if not j.is_dm_motor:
-                    return _reject(f"[提示] `{j.name}` 为德晟总线舵机，暂未接入实机使能控制（当前仅支持 20 颗达妙电机）")
+                    panel = next(item for item in self.servo_panel.joints if item.sid == j.servo_id)
+                    try:
+                        msg = panel.step(delta_deg)
+                    except (ValueError, OSError) as error:
+                        return _reject(f"[舵机] {j.name} · {error}")
+                    self._mirror_jog_status_md.content = msg
+                    return True, msg
                 if not (self._mirror_jog_active and self.hw_mirror.pd_active):
                     self._mirror_jog_active = False
                     self._refresh_top_bar_buttons()
@@ -2531,7 +2541,7 @@ class PikachuDigitalTwinApp:
         print(f"   初始模式  : {self.backend.mode.label_zh} | PACE动力学注入: {'已启用' if self.backend.pace_dynamics_applied else '名义参数'}")
         if self.pace_bridge is not None:
             print(f"   PACE 接口桥: http://{self.pace_bridge.host}:{self.pace_bridge_port} (PACE Web 填 {self.port} 自动发现)")
-        print("   按 Ctrl+C 安全退出（硬件镜像全程保持无力矩只读）。\n")
+        print("   按 Ctrl+C 退出。启动不使能电机。\n")
 
         frame_period = 1.0 / max(self.target_fps, 10.0)
         substeps = max(1, int(round(frame_period / self.backend.dt)))
@@ -2556,9 +2566,10 @@ class PikachuDigitalTwinApp:
                     fps_t0 = now
                     fps_cnt = 0
 
-                if now - self._last_hud_push >= 0.055:  # ~18 Hz smooth left HUD, 20-motor monitor & curves
+                if now - self._last_hud_push >= 0.055:  # ~18 Hz smooth left HUD, 23-joint monitor & curves
                     self._last_hud_push = now
                     self._refresh_top_bar_buttons()
+                    self.servo_panel.update(now)
                     self._sync_mirror_sliders_if_needed(snap, now)
                     drag_on = (snap.mode == TwinMode.SIM_PD_TUNE) and self._pd_drag_enabled
                     t_plot, sim_paused = self._advance_plot_clock()
@@ -2568,7 +2579,7 @@ class PikachuDigitalTwinApp:
                             snap,
                             fps=meas_fps,
                             pace_applied=self.backend.pace_dynamics_applied,
-                            motor_indices=self._dm_canonical_indices,
+                            motor_indices=self._display_indices,
                             drag_mode=drag_on,
                             drag_bodies=self.backend.get_draggable_body_spheres() if drag_on else None,
                             plot_time_s=t_plot,
@@ -2585,6 +2596,10 @@ class PikachuDigitalTwinApp:
             self.close()
 
     def close(self) -> None:
+        try:
+            self.backend.servos.close()
+        except OSError as error:
+            print(f"舵机断开异常，请检查扭矩状态 {error}")
         try:
             if self.pace_bridge is not None:
                 self.pace_bridge.stop()

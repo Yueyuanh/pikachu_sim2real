@@ -76,3 +76,6 @@ digital_twin/logs/
 
 02-real2sim-pace/configs/*.local.yaml
 *.local.bak
+
+# DSPower vendor reference (manual PDFs and original examples stay local)
+01-motors/dspower/DSpower/

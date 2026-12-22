@@ -36,6 +36,7 @@ from .experiment_hooks import (  # noqa: E402
     ReplayClip,
     TwinExperiment,
 )
+from .dspower import JOINTS, ServoBridge
 from .hardware_bridge import BaseHardwareMirror  # noqa: E402
 from .imu_driver import BaseImuSource  # noqa: E402
 from .pd_tuner import PDTuningManager, pose_command_bounds_rad  # noqa: E402
@@ -296,6 +297,7 @@ class MjlabDigitalTwinBackend:
         self.twin_cfg = twin_cfg
         self.pace_cfg = pace_cfg or load_pace_config()
         self.hw_mirror = hw_mirror
+        self.servos = ServoBridge()
         self.imu_source = imu_source
 
         self.mj_model, self.pace_dynamics_applied = build_v038_twin_mj_model(
@@ -461,6 +463,8 @@ class MjlabDigitalTwinBackend:
             if self.hw_mirror is not None and self.hw_mirror.pd_active:
                 self.hw_mirror.disarm_pd_control(reason="切换运行模式自动失能")
         with self._mj_lock:
+            if new_mode != self.mode:
+                self.servos.release()
             self.pd_tuner.cancel_pose()
             self.mode = new_mode
             self.clear_drag_force()
@@ -812,6 +816,7 @@ class MjlabDigitalTwinBackend:
     def trigger_estop(self, reason: str = "操作员点击紧急急停") -> str:
         """Immediately halt simulation/experiments and broadcast 3x 0xFD disable to hardware."""
         with self._mj_lock:
+            self.servos.release()
             self.pd_tuner.cancel_pose()
             if self._pace_remote_rig is not None:
                 try:
@@ -954,6 +959,7 @@ class MjlabDigitalTwinBackend:
                         self.mj_data.qpos[self._qpos_adrs] = q_cur
                         self.mj_data.qvel[self._qvel_adrs] = hw_snap["joint_vel"]
                         q_target = q_cur.copy()
+                    self.servos.mirror(self, q_target)
                     mujoco.mj_forward(self.mj_model, self.mj_data)
                 else:
                     q_target = self.mj_data.qpos[self._qpos_adrs].copy()
@@ -962,7 +968,6 @@ class MjlabDigitalTwinBackend:
                 exp_name = "live_hardware_mirror(jog_armed)"
                 pd_cmds = self.hw_mirror.get_pd_commands()
                 if pd_cmds:
-                    q_target = self.mj_data.qpos[self._qpos_adrs].copy()
                     active_mjcf: set[str] = set()
                     for cmd in pd_cmds.values():
                         q_target[cmd.idx] = cmd.q_des_rad
@@ -1178,10 +1183,10 @@ class MjlabDigitalTwinBackend:
                 q_cur[on_mask] = hw_snap["joint_pos"][on_mask]
                 self.mj_data.qpos[self._qpos_adrs] = q_cur
                 self.mj_data.qvel[self._qvel_adrs] = hw_snap["joint_vel"]
-            mujoco.mj_forward(self.mj_model, self.mj_data)
-
             plan = self.pd_tuner.build_control_plan(now, is_real=True, advance_pose=not self.paused)
             q_target = self.pd_tuner.build_full_23dof_targets(plan)
+            self.servos.mirror(self, q_target)
+            mujoco.mj_forward(self.mj_model, self.mj_data)
             active_mjcf = {cmd.mjcf_name for cmd in plan.values()}
             use_xml = bool(self.pd_tuner.use_xml_limits)
 
@@ -1374,6 +1379,7 @@ class MjlabDigitalTwinBackend:
             raise ValueError(f"未知 PACE 远程后端: {backend_key}")
 
         with self._mj_lock:
+            self.servos.release()
             if self._pace_remote_rig is not None:
                 self.pace_remote_close()
             if self.hw_mirror is not None and self.hw_mirror.pd_active:
@@ -1660,6 +1666,29 @@ class MjlabDigitalTwinBackend:
         tone, warns = self._evaluate_safety(
             q_pos, imu_read, hw_summary.max_mos_temp_c, hw_summary.fault_joints
         )
+        servo_feedback = {}
+        for sid, joint in JOINTS.items():
+            frame = self.servos.frames[sid]
+            idx = MJCF_TO_IDX[joint["mjcf_name"]]
+            j_online[idx] = frame.online
+            if frame.online:
+                j_mos[idx] = frame.value(0x3F)
+                j_err[idx] = frame.status
+            alarm = self.servos.alarms.get(sid)
+            servo_feedback[idx] = {
+                "calibrated": sid in self.servos.cal, "alarm": alarm,
+                "preview": (sid not in self.servos.cal and sid in self.servos.preview_origin
+                            and self.mode == TwinMode.SYNC_MIRROR and frame.online
+                            and not (self.hw_mirror and self.hw_mirror.pd_active)
+                            and self._pace_remote_rig is None),
+                "torque": bool(frame.value(0x28)) if frame.online else False,
+                "ticks": frame.value(0x38) if frame.online else None,
+                "speed": math.radians(frame.value(0x3A)) if frame.online else None,
+            }
+            if alarm:
+                warns.append(f"{joint['name']} · {alarm}")
+                if tone == "pass":
+                    tone = "warning"
         return RobotStateSnapshot(
             timestamp_s=now,
             mode=self.mode,
@@ -1682,4 +1711,5 @@ class MjlabDigitalTwinBackend:
             active_experiment=exp_name,
             sim_time_s=float(self.mj_data.time),
             contacts_count=int(self.mj_data.ncon),
+            servo_feedback=servo_feedback,
         )

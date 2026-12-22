@@ -211,15 +211,15 @@ class TestDigitalTwinOffline(unittest.TestCase):
             snap = backend.step()
             payload = format_hud_payload(snap, fps=60.0, pace_applied=False)
             self.assertEqual(payload["safety_tone"], "pass")
-            self.assertIn("20/20", payload["hw_meta"])
+            self.assertEqual(payload["hw_meta"], "20/23")
             self.assertIn("motors", payload)
-            self.assertEqual(len(payload["motors"]["rows"]), 20)
+            self.assertEqual(len(payload["motors"]["rows"]), NUM_DOF)
             self.assertEqual(payload["motors"]["rows"][0][0], "on")
             self.assertIn("plot", payload)
-            self.assertEqual(len(payload["plot"]["q"]), 20)
-            self.assertEqual(len(payload["plot"]["dq"]), 20)
-            self.assertEqual(len(payload["plot"]["tau"]), 20)
-            self.assertEqual(len(payload["plot"]["t_mos"]), 20)
+            self.assertEqual(len(payload["plot"]["q"]), NUM_DOF)
+            self.assertEqual(len(payload["plot"]["dq"]), NUM_DOF)
+            self.assertEqual(len(payload["plot"]["tau"]), NUM_DOF)
+            self.assertEqual(len(payload["plot"]["t_mos"]), NUM_DOF)
             self.assertEqual(len(payload["plot"]["imu"]), 3)
         finally:
             hw.stop()
@@ -286,7 +286,7 @@ class TestDigitalTwinOffline(unittest.TestCase):
             scan_rep = app.action_scan_motors()
             self.assertEqual(scan_rep["online_total"], 20)
             self.assertEqual(len(scan_rep["motors"]), 20)
-            self.assertIn("20/20", app._quick_status_md.content)
+            self.assertIn("20/23", app._quick_status_md.content)
 
             # 2) Test one-click sync button (switches to SYNC_MIRROR)
             sync_res = app.action_one_click_sync()
@@ -302,10 +302,10 @@ class TestDigitalTwinOffline(unittest.TestCase):
                 snap,
                 fps=60.0,
                 pace_applied=app.backend.pace_dynamics_applied,
-                motor_indices=app._dm_canonical_indices,
+                motor_indices=app._display_indices,
             )
-            self.assertEqual(len(hud["motors"]["rows"]), 20)
-            self.assertTrue(all(r[0] == "on" for r in hud["motors"]["rows"]))
+            self.assertEqual(len(hud["motors"]["rows"]), NUM_DOF)
+            self.assertEqual(sum(r[0] == "on" for r in hud["motors"]["rows"]), 20)
 
             # 3) Test session-scoped multi-confirmation one-click motor zero-set (0xFE)
             # 3a) Starts strictly locked: direct zero-set MUST be blocked
@@ -497,7 +497,7 @@ class TestDigitalTwinOffline(unittest.TestCase):
 
                 # 2) Enter SIM_PD_TUNE, tune left_knee (serial upstream chain = 3 hip joints)
                 # Verify all 20 joints have unique signature colors and PD focus plots ONLY the active joint
-                self.assertEqual(len({m["color"] for m in app._motors_meta}), 20)
+                self.assertEqual(len({m["color"] for m in app._motors_meta}), NUM_DOF)
                 app.action_pd_enter_mode(TwinMode.SIM_PD_TUNE)
                 self.assertEqual(app.backend.mode, TwinMode.SIM_PD_TUNE)
                 self.assertTrue(app.hanging_rig.visible)
@@ -544,14 +544,14 @@ class TestDigitalTwinOffline(unittest.TestCase):
                     snap_sim,
                     fps=60.0,
                     pace_applied=False,
-                    motor_indices=app._dm_canonical_indices,
+                    motor_indices=app._display_indices,
                     drag_mode=True,
                     drag_bodies=spheres,
                 )
                 self.assertTrue(hud_sim["plot"]["show_des"])
                 self.assertTrue(hud_sim["drag_mode"])
                 self.assertEqual(len(hud_sim["drag_bodies"]), len(spheres))
-                self.assertEqual(len(hud_sim["plot"]["q_des"]), 20)
+                self.assertEqual(len(hud_sim["plot"]["q_des"]), NUM_DOF)
 
                 # mjswan-style direct mouse-drag wire payload on left_knee child body
                 knee_mjcf = app.backend.pace_cfg.by_name["left_knee"].mjcf_name

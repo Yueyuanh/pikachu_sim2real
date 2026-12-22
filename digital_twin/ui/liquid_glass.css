@@ -26,7 +26,7 @@
 #pikachu-twin-hud * { box-sizing: border-box; }
 #pikachu-twin-hud [hidden] { display: none !important; }
 
-/* Floating Top-Left Apple Liquid Glass Telemetry + 20-Motor Status Stack */
+/* Floating Top-Left Apple Liquid Glass Telemetry + 23-Joint Status Stack */
 #pikachu-twin-hud .lg-stack {
   position: absolute;
   top: 16px;
@@ -491,7 +491,7 @@
   border-color: rgba(255, 255, 255, .14) !important;
 }
 
-/* Compact Sidebar Markdown Tables (Live 20-Motor Status Monitor) */
+/* Compact Sidebar Markdown Tables (Live 23-Joint Status Monitor) */
 [data-pikachu-panel] table {
   width: 100%;
   border-collapse: collapse;
@@ -786,7 +786,7 @@
 }
 
 /* =============================================================================
- * Left Status Panel: 20-Motor Live Telemetry Monitor Card
+ * Left Status Panel: 23-Joint Live Telemetry Monitor Card
  * ============================================================================= */
 #pikachu-twin-hud .lg-motor-card {
   padding: 11px 13px 12px;
@@ -849,7 +849,7 @@
 }
 #pikachu-twin-hud .lg-seg-tabs {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(7, 1fr);
   gap: 3px;
   padding: 3px;
   border-radius: 11px;

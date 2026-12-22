@@ -5,7 +5,7 @@
 若当前解释器缺少 mjlab/viser，将自动无缝切入配置的 mjlab_pikachu/.venv/bin/python！
 
 用法示例：
-    # 1) 默认悬空模式（零硬件，直接体验 3D + 滑块 + 安全 Chirp 预演）
+    # 1) 默认有舵机串口时同步镜像，无串口时悬空仿真
     python3 digital_twin/launch.py
 
     # 2) 真机 20 电机 + HiPNUC IMU 实时同步映射（全程无力矩只读，手掰核对方向与零点！）
@@ -65,10 +65,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="初始运行模式 (默认读 twin_config.yaml)",
     )
-    p.add_argument("--host", type=str, default=None, help="Viser 绑定地址 (默认 0.0.0.0)")
-    p.add_argument("--port", type=int, default=None, help="Viser 端口 (默认 8080)")
-    p.add_argument("--hw", action="store_true", help="启动时自动连接双路 USB2CANFD_D 20 电机（全程只读/失能）")
+    p.add_argument("--host", type=str, default=None, help="Viser 绑定地址 (默认 127.0.0.1)")
+    p.add_argument("--port", type=int, default=None, help="Viser 端口 (默认 8082)")
+    p.add_argument("--hw", action="store_true", help="启动时自动连接双路 USB2CANFD_D 20 电机（启动只读）")
     p.add_argument("--mock-hw", action="store_true", help="使用离线模拟 20 电机镜像")
+    p.add_argument("--servos", action="store_true", help="启动时连接 DSPower 获取反馈")
     p.add_argument("--imu", action="store_true", help="启动时自动连接实体 HiPNUC IMU 串口")
     p.add_argument("--mock-imu", action="store_true", help="使用离线模拟 IMU 姿态源")
     p.add_argument("--imu-port", type=str, default=None, help="覆盖 IMU 串口路径 (如 /dev/usb_imu 或 /dev/ttyUSB0)")
@@ -88,7 +89,16 @@ def main(argv: list[str] | None = None) -> int:
     from digital_twin.core.state_bus import TwinMode
     from digital_twin.ui.viser_app import PikachuDigitalTwinApp
 
+    from digital_twin.core.dspower import ds
+
     start_mode = TwinMode(args.mode) if args.mode else None
+    auto_servo = (
+        not (args.mock_hw or args.mock_imu or args.replay_file)
+        and start_mode in (None, TwinMode.SYNC_MIRROR)
+        and Path(ds.BUS["port"]).exists()
+    )
+    if start_mode is None and (auto_servo or args.servos):
+        start_mode = TwinMode.SYNC_MIRROR
     app = PikachuDigitalTwinApp(
         cfg,
         host=args.host,
@@ -102,6 +112,8 @@ def main(argv: list[str] | None = None) -> int:
         imu_baud=args.imu_baud,
         replay_file=args.replay_file,
     )
+    if args.servos or auto_servo:
+        app.servo_panel.connect()
     app.run_forever()
     return 0
 

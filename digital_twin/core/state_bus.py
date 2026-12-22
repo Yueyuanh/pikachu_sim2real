@@ -144,6 +144,8 @@ class RobotStateSnapshot:
     active_experiment: str = "idle"
     sim_time_s: float = 0.0
     contacts_count: int = 0
+    # Indexed by canonical MJCF slot, independent of the physical bus ID.
+    servo_feedback: dict[int, dict] = field(default_factory=dict)
 
 
 @dataclass

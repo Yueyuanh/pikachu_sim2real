@@ -1,0 +1,4 @@
+head_yaw:
+  anchor_ticks: 1290
+  id: 1
+  offset_deg: 0.0

@@ -86,6 +86,7 @@ actuators:
     count_on_robot: 3
     protocol: "dspower_v401"           # 串口 115200，支持 SYNC WRITE 0x83 同步下发
     control_mode: "position"           # 位置舵机无底层 MIT 力矩环，需在 PACE 中辨识一阶响应带宽与延迟
+    nominal_counts_per_turn: 4096     # 角度换算标称值，单点标定不测比例。实机控制前须断扭矩核实方向和角度比例
     nominal_speed_rad_s: 5.0           # TODO: 按实装舵机规格更新空载转速
     stall_torque_nm: 2.0               # TODO: 按实装舵机规格更新堵转力矩
     estimated_delay_s: 0.020           # TODO: Stage 1/2 实测舵机通信+响应总延迟

@@ -28,14 +28,16 @@
     <div class="lg-bar-track"><div class="lg-bar-fill" data-lg-tilt-bar></div></div>
 
     <div class="lg-section-title">
-      <span>双路 4 通道 CAN 在线状态</span>
-      <span data-lg-hw-meta>0/20 · 0°C</span>
+      <span>整机关节在线状态</span>
+      <span data-lg-hw-meta>0/23</span>
     </div>
     <div class="lg-grid2">
-      <div class="lg-ch-pill"><span>左腿 ch0</span><b data-lg-ch="lower/ch0" data-full="false">0/5</b></div>
-      <div class="lg-ch-pill"><span>右腿 ch1</span><b data-lg-ch="lower/ch1" data-full="false">0/5</b></div>
-      <div class="lg-ch-pill"><span>左臂 ch0</span><b data-lg-ch="upper/ch0" data-full="false">0/4</b></div>
-      <div class="lg-ch-pill"><span>右臂+头 ch1</span><b data-lg-ch="upper/ch1" data-full="false">0/6</b></div>
+      <div class="lg-ch-pill"><span>左腿</span><b data-lg-ch="leg_l" data-full="false">0/5</b></div>
+      <div class="lg-ch-pill"><span>右腿</span><b data-lg-ch="leg_r" data-full="false">0/5</b></div>
+      <div class="lg-ch-pill"><span>左臂</span><b data-lg-ch="arm_l" data-full="false">0/4</b></div>
+      <div class="lg-ch-pill"><span>右臂</span><b data-lg-ch="arm_r" data-full="false">0/4</b></div>
+      <div class="lg-ch-pill"><span>头部</span><b data-lg-ch="head" data-full="false">0/3</b></div>
+      <div class="lg-ch-pill"><span>尾部</span><b data-lg-ch="tail" data-full="false">0/2</b></div>
     </div>
 
     <div class="lg-safety" data-lg-safety data-tone="pass">
@@ -50,17 +52,17 @@
     </div>
   </section>
 
-  <!-- Left Status Panel: Live 20-Motor Telemetry Monitor -->
-  <section class="lg-card lg-motor-card" aria-label="20-Motor Live Status Monitor">
+  <!-- Left Status Panel: Live 23-Joint Telemetry Monitor -->
+  <section class="lg-card lg-motor-card" aria-label="23-Joint Live Status Monitor">
     <div class="lg-motor-hdr">
       <div class="lg-motor-hdr-left">
-        <span class="lg-title-sm">20 电机实时状态</span>
+        <span class="lg-title-sm">23 关节实时状态</span>
         <span class="lg-motor-summary" data-lg-motor-summary>仿真遥测</span>
       </div>
       <div class="lg-motor-hdr-right">
         <span class="lg-sel-count" data-lg-sel-count>曲线 3</span>
         <button class="lg-mini-link" data-lg-sel-clear title="清空曲线勾选">清空</button>
-        <button class="lg-icon-btn" data-lg-motor-min title="折叠/展开电机状态列表">−</button>
+        <button class="lg-icon-btn" data-lg-motor-min title="折叠/展开关节状态列表">−</button>
       </div>
     </div>
 
@@ -70,13 +72,15 @@
         <button class="lg-seg-btn" data-mfilter="leg_l">左腿</button>
         <button class="lg-seg-btn" data-mfilter="leg_r">右腿</button>
         <button class="lg-seg-btn" data-mfilter="arm_l">左臂</button>
-        <button class="lg-seg-btn" data-mfilter="upper_r">右臂+头</button>
+        <button class="lg-seg-btn" data-mfilter="arm_r">右臂</button>
+        <button class="lg-seg-btn" data-mfilter="head">头部</button>
+        <button class="lg-seg-btn" data-mfilter="tail">尾部</button>
       </div>
       <div class="lg-motor-table-wrap">
         <table class="lg-motor-table">
           <thead>
             <tr>
-              <th class="lg-col-chk"><input type="checkbox" data-lg-select-all title="全选/取消当前分组电机曲线" /></th>
+              <th class="lg-col-chk"><input type="checkbox" data-lg-select-all title="全选/取消当前分组关节曲线" /></th>
               <th>ID</th>
               <th>关节</th>
               <th>角度</th>

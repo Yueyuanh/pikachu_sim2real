@@ -1,40 +1,118 @@
-# `digital_twin/` — Pikachu V038 统一数字孪生 & 软硬件标准中枢
+# Pikachu V038 数字孪生
 
-> **工程定位**：不仅是实时 3D 可视化映射工具，更是整个 `pikachu_sim2real` 仓库贯穿 Stage 01 ~ Stage 05 的**软硬件统一标准平台**——所有硬件映射（20 颗达妙电机 4 路 CAN + 3 舵机 + HiPNUC IMU）、零点与方向验证、悬空 PACE 扫频预演、地面物理落地仿真及后续 ONNX 策略实验，均统一基于同一套 `mjlab` V038 骨架与状态契约，**先在数字孪生验证通过，再上真机！**
+## 1. 统一启动
 
-## 核心特性
+在仓库根目录执行以下命令，打开数字孪生。默认检测 `/dev/ds_ttl`。找到串口时自动连接舵机并进入同步镜像，未找到时进入悬空仿真。只想跑仿真时加 `--mode in_air`。
 
-1. **后端基于 `mjlab` (Pikachu V038 MJCF)**：
-   - 严格沿用 `mjlab_pikachu` 的 `POLICY_ACTION_JOINT_NAMES`（23-DoF 唯一顺序）、`BIPED_JOINT_POS`、`CRAWL_JOINT_POS` 与 `MjlabViserScene` 3D 渲染；
-   - 自动检测 `configs/actuators/identified_pace.yaml`：一旦 Stage 02 PACE 辨识完成（`status: IDENTIFIED`），地面物理模式自动注入实测电枢惯量、粘滞阻尼与库伦摩擦！
-2. **六大模式实时热切换（无需重启 Viser）**：
-   - **`sync_mirror`（同步映射 · Real Mirror）**：接入两台 `USB2CANFD_D` 4 通道（**全程 `0xCC`/`0xFD` 无力矩只读，绝不使能电机**）+ HiPNUC HI13 串口 IMU，实时 1:1 驱动 3D 模型，支持「热重载标定」。
-   - **`in_air`（悬空固定 · In-Air）**：固定 `base_link` 在 `z = 0.65 m`，提供 23 关节 STL 安全滑块、姿态切换与 `L2/L4/L5` 无干涉 PACE Chirp 扫频预演。
-   - **`on_ground`（地面站立 · On-Ground）**：纯运动学稳定地面站立（脚底自动精确贴合 `z=0` 不打滑不倾倒；后续 Stage 04 接入平衡策略后可开启 `enable_ground_physics`）。
-   - **`replay`（轨迹回放 · Replay）**：一键载入 `02-real2sim-pace/datasets/` 下的 `raw_hardware_log.npz` 或 `chirp_data.pt` 回放。
-   - **`sim_pd_tune`（仿真 PD 调试 · Sim PD）**：吊机固定 `base_link` + 含真实电机转子反射惯量（`armature`）与 `2 ms implicitfast` 的稳定 MuJoCo 动力学（非受控关节静默保持零抖动），支持逐关节阶跃/正弦追踪、**`mjswan` 风格鼠标左键直接点拖肢体任意处施力干扰**与脉冲干扰、虚线设定/实线实测曲线对比、一键「记录测试范围」至 [`configs/pd_tuning_profile.yaml`](configs/pd_tuning_profile.yaml)。
-   - **`real_pd_tune`（实机 PD 调试 · Real PD）**：逐关节实机 PD 调试（全部 20/20 关节调完后才解锁「整机归 0 位 / 整机直立姿态」，禁用四足），自动锁定串联上游关节保持固定目标位，内置 `DM4310/P` 与 `DM3507` 分型号增益上限、1.5 s 斜坡接入、8 重实时硬件护栏（堵转/卡限位/超速/过温/通信超时）及**仿真实时干涉拦截**。
-3. **HiPNUC IMU 零依赖原生接入**：
-   - 直接复用 `sensors/hipnuc-imu/products/python/src/hipnuc/decoder.py` 官方解码器（支持 `HI91 / HI83 / NMEA`），搭配 Linux 标准库 `termios` 非阻塞读取，在 `mjlab_pikachu/.venv` 下无需安装 `pyserial` 即插即用；
-   - 支持界面实时微调 IMU 安装偏置 `Roll / Pitch / Yaw (°)` 与一键「Yaw 归零」。
-4. **1:1 复用 `mjlab/sim2sim` 场景配置 + 悬空移位机工装 + Apple Liquid Glass UI**：
-   - **完整复用 `mjlab/sim2sim` 场景规范**：采用 `mjlab/scene/scene.xml` 与 `TerrainEntityCfg` 同源配置——无限延伸深蓝棋盘格地面（`size="0 0 0.05"`、`texrepeat="4 4"`、`rgb1=(0.2,0.3,0.4)` / `rgb2=(0.1,0.2,0.3)`）、`sun` 平行主光实时阴影、`headlight` 随动头灯、多色部位高亮 V038 机器人，并集成 `mjlab` 官方 **`SkyboxControls`**（支持 `纯黑` + 本地 7 套 360° 摄影天空盒及地面投影）；
-   - **贴地移位机 + 手臂后方横轴 + 2 条竖直吊绳 + 后方双硬支撑杆**（[`ui/hanging_rig.py`](ui/hanging_rig.py) & [`assets/lifting_machine/`](assets/lifting_machine/)）：
-     - 移位机四轮严格贴地（`z = 0`），机器人在悬空模式下离地（`base_link z = 0.65 m`）；
-     - 手臂后方横轴（`local x=-0.005, z=+0.166`）两侧拉出 **2 条基本竖直的吊绳**（`|y|=0.178 m`，在头部宽边界 `±0.161 m` 之外，无任何头部干涉），`base_link` 后背通过 **2 根硬质支撑杆**直连移位机立柱横梁；纯视觉无碰撞，切至 **`ON_GROUND`** 时自动隐藏；
-   - **左侧 Apple Liquid Glass 状态栏**：
-     - 上方卡片为模式/FPS/IMU 姿态/4 通道 CAN 计数与安全状态；
-     - 下方卡片为 **「20 电机实时状态」** 监看表（支持 `全部 / 左腿 / 右腿 / 左臂 / 右臂+头` 分栏筛选与折叠，纯 CSS 状态圆点，零 emoji，18 Hz 平滑更新）；
-   - **右侧液态玻璃控制栏**：
-     - 顶部常驻「快捷联调与紧急急停」：`紧急急停 (连发 3×0xFD 失能)` 红键、`电机在线检测`、`一键同步状态`、`同步断连`；
-     - 「电机一键设零 (0xFE · 支持偏置零位)」：启动默认锁定，完成 3 步确认后本会话其余电机均可一键设零，重启自动重锁；支持 **直接 0 位设零（URDF 0°）** 与 **偏置零位设零（卡机械限位填偏置角如 `-45°`，自动持久化至 `real2twin_mapping.yaml` 与 `joint_calibration.yaml`，仿真/下发/部署自动叠加偏置）**；
-   - **底部实时多参数叠加曲线（默认折叠）**：左下角点击「展开底部实时曲线」即可展开，支持多选勾选叠加 `q / dq / τ / 温度 / IMU` 与任意多颗电机，按 **`Z`** 一键显隐全部 UI。
+```bash
+python3 digital_twin/launch.py
+```
 
----
+浏览器打开 **[http://127.0.0.1:8082](http://127.0.0.1:8082)**。端口被占用时，以终端打印的地址为准。启动器会自动选择配置中的 mjlab Python 环境。
+
+**整机同步**（20 颗达妙电机、3 颗德晟舵机和 IMU，启动时只读）
+
+```bash
+python3 digital_twin/launch.py --mode sync_mirror --hw --servos --imu
+```
+
+本机默认开放控制面板，启动不会使能电机或发送运动指令。`--hw` 连接达妙 CAN，`--servos` 连接舵机串口，`--imu` 连接姿态传感器。未接 IMU 时请省略 `--imu`。使用非本机监听地址时，舵机面板仅监看。
+
+**按任务查阅**　[运行模式](#2-运行模式) · [界面与曲线](#3-界面与曲线) · [硬件联调与标定](#4-硬件联调与标定) · [PD 调试与整机姿态](#5-pd-调试与整机姿态) · [PACE 与回放](#6-pace-与回放) · [配置与开发](#7-配置与开发)
+
+## 2. 运行模式
+
+右侧「运行模式与姿态总控」可以切换模式。也可以在统一启动命令后加 `--mode` 指定初始模式。
+
+| 模式 | 用途 |
+|---|---|
+| `in_air` | 固定机身，预览 23 关节姿态、步进和扫频轨迹 |
+| `on_ground` | 查看脚底贴地的站立姿态。默认使用运动学定位 |
+| `sync_mirror` | 将已连接硬件的实时反馈映射到 3D 模型 |
+| `sim_pd_tune` | 在 MuJoCo 中测试阶跃、正弦跟踪和外力扰动 |
+| `real_pd_tune` | 在吊装条件下调试达妙电机的实机 PD 参数 |
+| `replay` | 回放已保存的采集数据 |
+
+没有硬件时，可模拟达妙电机和 IMU，体验同步界面。
+
+```bash
+python3 digital_twin/launch.py --mode sync_mirror --mock-hw --mock-imu
+```
+
+可用 `--port` 更改网页端口，用 `--imu-port` 指定已确认的 IMU 串口。查看全部参数用 `python3 digital_twin/launch.py --help`。
+
+## 3. 界面与曲线
+
+| 位置 | 可以查看或操作的内容 |
+|---|---|
+| 左上状态栏 | 当前模式、帧率、IMU 姿态、整机及各部位在线数和安全告警 |
+| 左侧「23 关节实时状态」 | 按左腿、右腿、左臂、右臂、头部、尾部筛选。头部 3 轴、尾部 2 轴都可勾选 |
+| 中央 3D 视图 | 观察关节方向、模型姿态和干涉。按 **Z** 隐藏或显示界面 |
+| 右侧控制栏 | 急停、硬件连接、运行模式、姿态、关节调试与标定 |
+| 底部实时曲线 | 点击左下角展开，叠加所选关节的角度、速度、温度和 IMU 数据。舵机未标定时用 ≈ 标记相对角度，悬停可看原始计数，无力矩反馈的关节显示「—」 |
+| 右侧「达妙电机 · PD 控制」与「德晟舵机 · TTL」 | 两个面板并列，分别用于 PD 调试和舵机标定、寄存器查看及控制 |
+
+## 4. 硬件联调与标定
+
+先看在线状态，再核对方向和零点。实机运动前请支撑好机构、清空运动路径，并准备现场断电。
+
+### 达妙电机 · CAN
+
+两台 `USB2CANFD_D` 提供 4 路 CAN。右侧「快捷联调与紧急急停」统一连接、同步和断开 CAN、舵机与 IMU。关节在线检测按身体部位汇总 CAN 扫描结果和舵机最近反馈。
+
+- **检查反馈**　进入 `sync_mirror`，按肢体核对在线数量、角度和温度。原有「23 关节交互调试」滑块显示当前角度，达妙实机步进使用 ±5° 按钮。
+- **设置零位**　在「电机一键设零」完成安全确认。关节位于模型零点时选择直接设零，位于已知偏置角时选择偏置设零并填写带符号角度。重启后设零功能重新锁定。
+- **保存标定**　检查 [映射表](configs/real2twin_mapping.yaml) 和 [实机标定文件](../02-real2sim-pace/configs/joint_calibration.yaml)。可在界面热重载标定。
+
+### HiPNUC IMU · 机身姿态
+
+默认串口为 `/dev/usb_imu`。在界面核对 Roll、Pitch、Yaw，按实际安装方向调整三个轴的偏置，再执行「Yaw 归零」。同步模式可将 IMU 姿态映射到模型躯干。
+
+### 德晟舵机 · 头部与尾部
+
+原装板用 TTL 档，设备别名为 `/dev/ds_ttl`。数字孪生运行环境需安装 `pyserial`。串口由单独线程独占，启动前先关闭占用它的扫描脚本。改 ID 请先断开面板，再使用 [DSPower 工具](../01-motors/dspower/README.md)。
+
+```bash
+# 显式指定舵机同步。整机同步见顶部命令
+python3 digital_twin/launch.py --mode sync_mirror --servos
+```
+
+打开终端显示的本地地址，展开右侧 **德晟舵机 · TTL**。启动后才插上设备时，点击「连接舵机」即可从悬空仿真进入同步镜像。也可以通过顶部「连接整机」一起连接。
+
+| ID | 关节 | MJCF |
+|---|---|---|
+| 1 | 头部左右转 | head_yaw_joint |
+| 2 | 尾巴上下摆 | tail_pitch_joint |
+| 3 | 尾巴左右摆 | tail_yaw_joint |
+
+- **回传** 使用 v4.01 轮询，每轮读取位置、目标、速度、电流、电压、温度和扭矩开关，并轮读其余字段。完整表显示 28 项可读寄存器和原始字节。实测刷新率与距上次回传的时间见每颗舵机的面板。电压沿用旧驱动除以 10 的估算。速度寄存器显示协议原值，模型的带符号角速度由位置差分得到。
+- **曲线** 可选位置与目标、速度、电流、电压、温度、堵转保护。时间轴以最新样本为 0 秒。冻结只暂停图表，后台仍收反馈。
+- **堵转** 直接使用应答状态位 `0x10`，保护时间来自 `0x06`。同时识别过流、过温、过压、欠压。告警保留最近 12 条记录。在线后失联、保护触发或达到设备温度阈值会锁住该关节的控制，并对软件已接管的关节尝试关闭扭矩。先排除故障，反馈正常后点击「确认告警已排除」。不要人为卡住舵机做测试。通信中断时软件无法保证失能，请在现场支撑机构并准备物理断电。
+- **3D 镜像** 未标定时，模型以进入同步镜像后的首个位置为参考，按拓扑方向和每圈 4096 计数估算相对角度，显示范围限定在关节软限位内。临时参考不会写入标定或用于控制。断线重连后重新取参考。完成零点或偏置标定后，模型按标定角度跟随。悬空模式可用滑块预览仿真。
+
+#### 舵机标定与手动控制
+
+使用顶部统一命令启动即可，控制面板默认在本机开放。发送实机目标前先完成标定。先核实每颗实物的 ID 唯一、关节对应正确。支撑好头尾机构，确认活动范围内无障碍。每项写操作都要重新勾选该关节的单次确认。
+
+1. 在对应关节下关闭扭矩，等回传显示「扭矩关」。展开「关节标定」，任选一种方式，**只采一次**。
+   - **0 点标定**　把关节摆到模型 0°，角度框自动锁定为 0°。
+   - **偏置标定**　把关节摆到已知姿态，填入当前带符号的模型角度。例如当前为 −30°，就填 `-30`。
+2. 保持关节静止，点「采集当前位置并保存」。立即按当前读数和填写角度更新镜像，保存到 `digital_twin/configs/dspower_calibration.yaml`。不修改舵机 EEPROM 或达妙标定。更换舵机或重装舵盘后重新标定。
+3. 方向来自 [机器人拓扑](../configs/robot_topology.yaml)，比例使用 [执行器配置](../configs/actuators/nominal_actuators.yaml) 的标称值 4096 计数/圈。单次采样只确定零点。保持扭矩关闭，缓慢移动核对方向和角度比例，有偏差时请勿使能。检查全部机构的实际位置，离线关节的位置无法由模型确认。准备好后点「当前位置开启扭矩」并看回传。
+4. 滑到目标角度，再点「发送当前滑块目标」。也可勾选对应舵机的单次安全确认后，在「23 关节交互调试」的头部或尾部使用 ±5° 步进。每次发送一条 1 秒位置指令，单次跨度受配置的整机慢速上限约束（当前 8°）。检查拓扑软限位、舵机自身限位及模型路径干涉。实机 PD、PACE、暂停和急停期间拦截发送。
+5. 结束时支撑机构，关闭扭矩并核对回传。退出程序、断开舵机、切换模式或急停时只向本次接管的舵机尝试发失能。单纯监看不会改动原有扭矩状态。
+
+## 5. PD 调试与整机姿态
+
+### 单关节调试
+
+1. 在 `sim_pd_tune` 中选择关节，观察阶跃或正弦跟踪曲线。虚线表示目标，实线表示反馈。可用鼠标拖动肢体或施加脉冲扰动。
+2. 将通过验证的范围记录到 [PD 调试档案](configs/pd_tuning_profile.yaml)。
+3. 完成现场吊装安全确认后进入 `real_pd_tune`。控制器保持串联上游关节的位置，按电机型号限制增益，并检查堵转、限位、速度、温度、通信和模型干涉。
 
 ### 整机慢速归零与直立姿态
 
-当前用户已确认整机参数整定完成，PD 档案的 `real_tuned` 为 20/20，解锁「整机归 0 位 / 整机直立姿态」。在 PD 模式下，右侧整机按钮与顶部标准姿态的对应按钮统一走慢速流程，控制范围为 20 颗达妙电机；三颗串口舵机尚无本模块运动下发。
+当 PD 档案的 `real_tuned` 达到 20/20 时，解锁「整机归 0 位 / 整机直立姿态」。在 PD 模式下，右侧整机按钮与顶部标准姿态的对应按钮统一走慢速流程，控制范围为 20 颗达妙电机；三颗串口舵机使用独立的「德晟舵机 · TTL」面板，整机 PD 姿态按钮不会向它们写位置。
 
 - 从本次实测角度出发，五次平滑曲线缓慢起步、缓慢收尾；实机先用 1.5 s 柔和接入当前角度，再进行至少 6 s 的姿态过渡。目标速度上限 8°/s，跨度大时自动延长；参数在 `twin_config.yaml` 的 `pd_tuning` 中可继续调慢。
 - 实机按钮沿用吊装安全确认，要求 20 电机在线，并按当前限位设置检查起点及约 1° 间隔的 FK 路径点；不安全时拒绝启动。进入后实时保护继续生效，到位后 20 电机保持姿态。此处直立姿态用于吊装调试，落地平衡仍等待 Stage 04 策略验收。
@@ -43,55 +121,41 @@
 - 两个姿态按钮显示当前操作：首次点击「启动…」，当前姿态按钮变为红色「停止并失能…」，另一按钮显示「切换至…（保持使能）」。归零与直立之间切换只更新慢速轨迹，20 电机全程保持使能，切换起点沿用上一帧指令以保留支撑力矩；路径被拒绝时继续原姿态控制。
 - 用户指定整机慢速姿态的肩部侧摆范围：左 `[-85°,27°]`、右 `[-27°,85°]`，写入 `configs/robot_topology.yaml` 的 `pd_pose_limit_rad`（已含余量）。该范围统一供整机起点/目标/路径/运行保护使用；PACE 扫频的原安全框保留。
 
-## 快速启动命令
+## 6. PACE 与回放
 
-> `launch.py` 会自动检测并无缝切入 `mjlab_pikachu/.venv/bin/python`，直接用系统 `python3` 运行即可！
+### 采集与辨识
+
+默认启动时，3D 界面使用 `8082`，PACE 接口桥使用 `8083`。外部 PACE 会话可接管仿真或硬件，界面随之切换。以下命令在孪生环境演练四肢采集和轨迹检查，默认不拟合。
 
 ```bash
-# 1) 真机整机 20 电机 + HiPNUC IMU 实时同步映射（全程无力矩，上电后手掰核对方向与零点）
-python3 digital_twin/launch.py --mode sync_mirror --hw --imu
-
-# 2) 纯离线体验：模拟 20 电机 + 模拟 IMU 演示同步映射与液态玻璃 HUD
-python3 digital_twin/launch.py --mode sync_mirror --mock-hw --mock-imu
-
-# 3) 悬空固定基座模式（手动 23 关节滑块 / 姿态切换 / L2~L5 安全 Chirp 预演）
-python3 digital_twin/launch.py --mode in_air
-
-# 4) 地面物理仿真模式（落地双足站立、前/侧推扰动抗干扰测试）
-python3 digital_twin/launch.py --mode on_ground
-
-# 5) 指定端口或 IMU 串口启动
-python3 digital_twin/launch.py --mode sync_mirror --hw --imu --imu-port /dev/ttyUSB0 --port 8088
+python3 digital_twin/pace.py smoke --geometry
 ```
 
-启动后在浏览器打开 **`http://127.0.0.1:8080`**（按键盘 **`Z`** 一键隐藏/显示全部液态玻璃界面，专注观看 3D 模型）。
+当前采集范围为四肢，头部和舵机保持独立。完整流程见 [孪生优先操作手册](../02-real2sim-pace/docs/TWIN_FIRST_WORKFLOW.md)。
 
----
+### 数据回放
 
-## 目录结构与实验插件扩展规范
+切换到 `replay`，在回放面板刷新列表，选择 `02-real2sim-pace/datasets/` 下的 `raw_hardware_log.npz` 或 `chirp_data.pt`，点击「载入并回放」。也可以在启动时用 `--mode replay --replay-file` 指定文件路径。
 
-```text
-digital_twin/
-├── launch.py                        # 一键启动入口（自动路由至 mjlab venv）
-├── configs/
-│   ├── twin_config.yaml             # Viser 端口、IMU 串口/安装偏置、PD 增益与安全阈值配置
-│   └── real2twin_mapping.yaml       # 真实机器人 <-> 数字孪生 23-DoF 方向/零偏映射参数表（支持热重载）
-├── core/
-│   ├── state_bus.py           # 软硬件统一标准契约 (RobotStateSnapshot / RobotCommand / TwinMode)
-│   ├── imu_driver.py          # HiPNUC HI13/HI91/HI83 实时串口驱动 + MockImuDriver
-│   ├── hardware_bridge.py     # 双路 USB2CANFD_D 4 通道只读镜像 + 标定热重载 + MockHardwareMirror
-│   ├── mjlab_backend.py       # mjlab / MuJoCo 4 态统一引擎（自动注入 PACE 参数）
-│   └── experiment_hooks.py    # 统一实验插件接口 (TwinExperiment) 与内置 Chirp/Sine/Replay 插件
-├── ui/
-│   ├── liquid_glass.{css,html,js}  # Apple Liquid Glass 液态玻璃主题与悬浮 Telemetry HUD
-│   └── viser_app.py           # Viser 服务端主应用
-└── tests/
-    └── test_digital_twin.py   # 全模块离线自动化单元测试
-```
+## 7. 配置与开发
+
+### 配置文件与代码入口
+
+| 文件 | 负责内容 |
+|---|---|
+| [launch.py](launch.py) · [twin_config.yaml](configs/twin_config.yaml) | 启动参数、端口、运行环境、IMU 偏置和安全阈值 |
+| [robot_topology.yaml](../configs/robot_topology.yaml) · [nominal_actuators.yaml](../configs/actuators/nominal_actuators.yaml) | 关节、总线、硬件 ID、执行器型号和限位 |
+| [state_bus.py](core/state_bus.py) | 23 关节顺序、状态快照、目标命令和运行模式 |
+| [mjlab_backend.py](core/mjlab_backend.py) | V038 模型、MuJoCo 仿真、实机镜像、干涉检查和 PACE 参数加载 |
+| [hardware_bridge.py](core/hardware_bridge.py) · [imu_driver.py](core/imu_driver.py) · [dspower.py](core/dspower.py) | CAN、IMU 与舵机的独立硬件接口 |
+| [viser_app.py](ui/viser_app.py) · [servo_panel.py](ui/servo_panel.py) · [liquid_glass.js](ui/liquid_glass.js) | 3D 界面、舵机面板、状态栏和曲线 |
+| [hanging_rig.py](ui/hanging_rig.py) · [移位机模型](assets/lifting_machine/) | 悬空吊装示意。吊绳和支撑杆仅用于显示，地面模式下隐藏 |
+| [experiment_hooks.py](core/experiment_hooks.py) · [pace_rig.py](core/pace_rig.py) | 实验插件、回放和 PACE 采集接口 |
+| [tests/](tests/) | 离线测试、姿态切换和舵机回归验证 |
 
 ### 接入自定义实验 / ONNX 策略示例
 
-任何新算法只需继承 `digital_twin.core.experiment_hooks.TwinExperiment` 并实现 `compute_command(state: RobotStateSnapshot, dt: float) -> RobotCommand`，即可在 `IN_AIR` 和 `ON_GROUND` 两种模式下零改动完成可视化与物理验收：
+继承 `TwinExperiment`，在 `compute_command` 中按模型的 23 关节顺序返回目标角度。下面是接口示例，实际使用时将 `...` 替换为策略输出。
 
 ```python
 from digital_twin.core.experiment_hooks import TwinExperiment
@@ -104,7 +168,3 @@ class MyOnnxPolicyExperiment(TwinExperiment):
         q_des = ...
         return RobotCommand(q_des=q_des)
 ```
-
-## PACE 采集与辨识
-
-新增与实机 `BaseRigInterface` 同接口的 `core/pace_rig.py`，使用真实 V038 MuJoCo 动力学。运行 `python3 digital_twin/pace.py smoke --geometry` 演练四肢采集与轨迹检查，默认不拟合。完整流程见 [孪生优先操作手册](../02-real2sim-pace/docs/TWIN_FIRST_WORKFLOW.md)。头部增益保持原值，当前不采头部或舵机。
