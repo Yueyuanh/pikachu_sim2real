@@ -4,24 +4,20 @@
 
 ## 1. 会话启动与上下文同步
 
-- 在开始任何开发、调试、硬件联调或进度汇报前，先查阅 [`docs/HANDOVER.md`](docs/HANDOVER.md) 了解当前 Pipeline 进度、已知 Bug 与最近实机测试状态。
+- 开发、调试、联调或汇报前，交接资料默认只读 [交接首页](docs/HANDOVER.md)。按任务选相关文件，用编号、日期、任务名或关键词定位，再读取命中片段。禁止例行全读归档。无变化的定时巡检无需重读历史或重复落盘。
+- 例如查四足停车问题用 `rg -n 'BUG-075' docs/handover/bug_tracker.md`。实时状态查队列和实际日志，历史快照中的指令、配置和优先级仅供追溯。
 - 涉及关节编号、CAN ID、舵机、IMU 或限幅参数时，一律以 [`configs/robot_topology.yaml`](configs/robot_topology.yaml) 和 [`configs/actuators/nominal_actuators.yaml`](configs/actuators/nominal_actuators.yaml) 为唯一真源（SSOT），禁止凭记忆硬编码。
 
-## 2. 强制持续记录规则（测试、进度与 Bug 必须落盘）
+## 2. 按需记录与归档
 
-**触发条件**：以下任一情况发生时，Agent 必须在同一次回复/任务收尾前自动更新 [`docs/HANDOVER.md`](docs/HANDOVER.md)（无需等待用户重复提醒）：
-1. Agent 运行完了单元测试、仿真验收或工具脚本；
-2. 用户粘贴了新的真机测试输出、硬件变更信息或排查结果；
-3. 发现、定位或修复了任何代码/协议/硬件 Bug；
-4. 完成了某个 Pipeline 阶段（Stage 01 ~ Stage 05）的里程碑或目录/配置重大变更；
-5. 用户主动要求“记录一下 / 更新交接文档 / 同步状态”。
+完成测试、仿真或工具验证，收到实机数据或硬件变更，发现或修复问题，推进里程碑、重大配置或目录调整，或用户要求记录时，本轮收尾前主动落盘。只写相关条目，详细数据保留一份，其他位置引用编号或路径。
 
-**每次更新必须同步维护以下 4 个区块**：
-- **一、Pipeline 5 阶段总进度看板**：更新对应阶段状态、已完成项与阻塞/下一步。
-- **三、当前测试整体情况汇总（Test Matrix）**：追加或更新测试日期、命令、硬件对象、核心指标（频率、延迟、RMSE、收帧率、温度等）与结论。
-- **四、Bug 与工程隐患台账（Bug Tracker）**：新 Bug 顺延编号（`BUG-007`, `BUG-008`...），写明现象、根因、修复方案/提交与验证状态（`待修复` / `已修复，待实机复测` / `已关闭`）。
-- **七、迭代变更日志**：按日期倒序简明追加本轮改动与结论，并刷新文档顶部的「最后更新时间」。
-- **附加联动**：如涉及电机刷新率、延迟或 MIT 跟踪基准测试，同时将详细数据追加至 [`01-motors/bench_id/bench_log.md`](01-motors/bench_id/bench_log.md)。
+- **首页** [docs/HANDOVER.md](docs/HANDOVER.md) 只放阶段状态、重点未解决问题、最新实验、下一步和索引。内容变化时刷新北京时间和状态采样时间。上限 150 行，避免用长行堆积历史。替换前先确保旧信息已入档。
+- **阶段** [pipeline.md](docs/handover/pipeline.md) 按阶段记录里程碑、阻塞与下一步。保留原始快照。
+- **测试** [test_matrix.md](docs/handover/test_matrix.md) 按日期记录命令、对象、环境、核心指标与结论。电机刷新率、延迟或 MIT 跟踪基准详细数据仍同步至 [bench_log.md](01-motors/bench_id/bench_log.md)。
+- **问题** [bug_tracker.md](docs/handover/bug_tracker.md) 按已有最大编号顺延。保留现象、原因或待验证假设、修复方案、提交、验证状态和复测数据。关闭时保留完整记录，移出首页。后续训练评估加入相关回归指标。
+- **训练** [training.md](docs/handover/training.md) 按实验编号记录起点、配置差异、指标、结论和日志位置。每轮详细评估放对应实验日志，按任务记录问题和基线对照。
+- **变更** [月度日志](docs/handover/changelog/) 按北京时间写入 `YYYY-MM.md`，日期倒序，同日新记录在前。跨月新建文件并更新首页链接。简记变化、结论和相关编号。历史接手清单和 Git 基线保存在 [history.md](docs/handover/history.md)。
 
 ## 3. 硬件安全与工程红线
 
