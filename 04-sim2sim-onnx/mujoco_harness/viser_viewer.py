@@ -25,6 +25,17 @@ from policy_core.gamepad import (
 )
 from policy_core.safety import SafetyPolicy
 
+from .disturbances import (
+    DIRECTION_NAMES,
+    PUSH_LEVELS,
+    PUSH_LEVELS_BY_NAME,
+    ActiveDrag,
+    ActivePush,
+    DragTuning,
+    compute_drag_wrench,
+    link_wrench_from_direction,
+    link_xy_vector_to_world_horizontal,
+)
 from .sim_env import StandaloneMuJoCoEnv
 
 WEB_ASSETS_DIR = Path(__file__).resolve().parent / "web_assets"
@@ -361,6 +372,17 @@ class StandaloneViserViewer:
         self._csv_path: Path | None = None
 
         self._geom_handles: dict[int, viser.SceneNodeHandle] = {}
+        self._geom_body_ids: dict[int, int] = {}
+        self._mouse_drag_enabled: bool = True
+        self._drag_tuning = DragTuning()
+        self._active_drag: ActiveDrag | None = None
+        self._pending_drag_update: dict[str, Any] | None = None
+        self._drag_vis: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+        self._active_push: ActivePush | None = None
+        self._push_vis: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+        self._push_direction: str = "+X"
+        self._push_duration_s: float = 0.1
+        self._push_use_custom: bool = False
         body_id = int(mujoco.mj_name2id(self.env.model, mujoco.mjtObj.mjOBJ_BODY, "base_link"))
         self._tracked_body_id: int = body_id if body_id > 0 else (1 if self.env.model.nbody > 1 else 0)
         self._camera_tracking_enabled: bool = True
@@ -438,7 +460,93 @@ class StandaloneViserViewer:
             else:
                 continue
             self._geom_handles[gid] = handle
+            self._geom_body_ids[gid] = int(m.geom_bodyid[gid])
+        dummy_pts = np.array([[[0.0, 0.0, 0.0], [0.0, 0.0, 0.01]]], dtype=np.float32)
+        self._drag_grab_dot = s.scene.add_icosphere(
+            "/disturbance/drag_grab", radius=0.016, color=(255, 200, 30), visible=False
+        )
+        self._drag_target_dot = s.scene.add_icosphere(
+            "/disturbance/drag_target", radius=0.014, color=(40, 210, 255), visible=False
+        )
+        self._drag_arrow = s.scene.add_arrows(
+            "/disturbance/drag_arrow",
+            points=dummy_pts,
+            colors=np.array([[255, 90, 45]], dtype=np.uint8),
+            shaft_radius=0.008,
+            head_radius=0.018,
+            head_length=0.032,
+            visible=False,
+        )
+        self._push_anchor_dot = s.scene.add_icosphere(
+            "/disturbance/push_anchor", radius=0.018, color=(255, 217, 25), visible=False
+        )
+        self._push_force_arrow = s.scene.add_arrows(
+            "/disturbance/push_force",
+            points=dummy_pts,
+            colors=np.array([[255, 31, 31]], dtype=np.uint8),
+            shaft_radius=0.009,
+            head_radius=0.020,
+            head_length=0.036,
+            visible=False,
+        )
+        self._push_torque_arrow = s.scene.add_arrows(
+            "/disturbance/push_torque",
+            points=dummy_pts,
+            colors=np.array([[38, 140, 255]], dtype=np.uint8),
+            shaft_radius=0.007,
+            head_radius=0.016,
+            head_length=0.030,
+            visible=False,
+        )
+        self._set_mouse_drag_enabled(self._mouse_drag_enabled)
         self._sync_scene()
+
+    def _set_mouse_drag_enabled(self, enabled: bool) -> None:
+        for handle in self._geom_handles.values():
+            handle.remove_drag_start_callback()
+            handle.remove_drag_update_callback()
+            handle.remove_drag_end_callback()
+        self._mouse_drag_enabled = bool(enabled)
+        if not self._mouse_drag_enabled:
+            self._active_drag = None
+            self._drag_vis = None
+            with self._lock:
+                self._pending_drag_update = None
+            if hasattr(self, "_drag_status_html"):
+                self._drag_status_html.content = "<small>已禁用鼠标拖拽施力</small>"
+            return
+        for gid, handle in self._geom_handles.items():
+            bid = self._geom_body_ids.get(gid, 0)
+            if bid <= 0:
+                continue
+
+            @handle.on_drag_start("left", modifier=None)
+            async def _on_drag_start(ev, _bid: int = bid) -> None:
+                self._enqueue(
+                    {
+                        "type": "drag_start",
+                        "client": ev.client_id,
+                        "body_id": _bid,
+                        "start_pos": ev.start_position,
+                        "end_pos": ev.end_position,
+                    }
+                )
+
+            @handle.on_drag_update("left", modifier=None)
+            async def _on_drag_update(ev, _bid: int = bid) -> None:
+                with self._lock:
+                    self._pending_drag_update = {
+                        "client": ev.client_id,
+                        "body_id": _bid,
+                        "end_pos": ev.end_position,
+                    }
+
+            @handle.on_drag_end("left", modifier=None)
+            async def _on_drag_end(ev, _bid: int = bid) -> None:
+                self._enqueue({"type": "drag_end", "client": ev.client_id, "body_id": _bid})
+
+        if hasattr(self, "_drag_status_html"):
+            self._drag_status_html.content = "<small>就绪 · 左键按住机器人部位拖动施力，空白处旋转视角</small>"
 
     def _sync_scene(self) -> None:
         d = self.env.data
@@ -469,6 +577,46 @@ class StandaloneViserViewer:
             for gid, handle in self._geom_handles.items():
                 handle.position = (d.geom_xpos[gid] + offset).astype(np.float32)
                 handle.wxyz = _mat_to_wxyz(d.geom_xmat[gid]).astype(np.float32)
+            if self._drag_vis is not None:
+                grab_w, target_w, force_w = self._drag_vis
+                g_s = (grab_w + offset).astype(np.float32)
+                t_s = (target_w + offset).astype(np.float32)
+                self._drag_grab_dot.position = g_s
+                self._drag_grab_dot.visible = True
+                self._drag_target_dot.position = t_s
+                self._drag_target_dot.visible = True
+                if float(np.linalg.norm(t_s - g_s)) > 1e-3 and float(np.linalg.norm(force_w)) > 1e-3:
+                    self._drag_arrow.points = np.array([[g_s, t_s]], dtype=np.float32)
+                    self._drag_arrow.visible = True
+                else:
+                    self._drag_arrow.visible = False
+            else:
+                self._drag_grab_dot.visible = False
+                self._drag_target_dot.visible = False
+                self._drag_arrow.visible = False
+            if self._push_vis is not None:
+                com_w, force_w, torque_w = self._push_vis
+                p_s = (com_w + offset).astype(np.float32)
+                self._push_anchor_dot.position = p_s
+                self._push_anchor_dot.visible = True
+                f_norm = float(np.linalg.norm(force_w))
+                if f_norm > 1e-6:
+                    f_end = p_s + (force_w / f_norm * (0.04 + 0.005 * f_norm)).astype(np.float32)
+                    self._push_force_arrow.points = np.array([[p_s, f_end]], dtype=np.float32)
+                    self._push_force_arrow.visible = True
+                else:
+                    self._push_force_arrow.visible = False
+                t_norm = float(np.linalg.norm(torque_w))
+                if t_norm > 1e-6:
+                    t_end = p_s + (torque_w / t_norm * (0.06 + 0.01 * t_norm)).astype(np.float32)
+                    self._push_torque_arrow.points = np.array([[p_s, t_end]], dtype=np.float32)
+                    self._push_torque_arrow.visible = True
+                else:
+                    self._push_torque_arrow.visible = False
+            else:
+                self._push_anchor_dot.visible = False
+                self._push_force_arrow.visible = False
+                self._push_torque_arrow.visible = False
 
     def _apply_default_camera(self, client: viser.ClientHandle) -> None:
         try:
@@ -544,6 +692,122 @@ class StandaloneViserViewer:
                 "地面摩擦系数 μ", min=0.0, max=2.0, step=0.01, initial_value=self.env.ground_friction
             )
             fric.on_update(lambda e: self._enqueue({"type": "ground_friction", "value": float(e.target.value)}))
+
+        with s.gui.add_folder("干扰力", expand_by_default=True):
+            with s.gui.add_folder("鼠标拖拽施力", expand_by_default=True):
+                self._drag_enabled_cb = s.gui.add_checkbox("启用鼠标拖拽施力", initial_value=True)
+                self._drag_enabled_cb.on_update(
+                    lambda e: self._enqueue({"type": "drag_enable", "enabled": bool(e.target.value)})
+                )
+                self._drag_k_sl = s.gui.add_slider(
+                    "弹簧刚度 k (N/m)", min=10.0, max=300.0, step=5.0, initial_value=self._drag_tuning.stiffness
+                )
+                self._drag_k_sl.on_update(
+                    lambda e: self._enqueue({"type": "drag_tuning", "stiffness": float(e.target.value)})
+                )
+                self._drag_fmax_sl = s.gui.add_slider(
+                    "最大拉力 Fmax (N)", min=5.0, max=100.0, step=1.0, initial_value=self._drag_tuning.max_force
+                )
+                self._drag_fmax_sl.on_update(
+                    lambda e: self._enqueue({"type": "drag_tuning", "max_force": float(e.target.value)})
+                )
+                self._drag_c_sl = s.gui.add_slider(
+                    "阻尼系数 c (N·s/m)", min=0.0, max=20.0, step=0.5, initial_value=self._drag_tuning.damping
+                )
+                self._drag_c_sl.on_update(
+                    lambda e: self._enqueue({"type": "drag_tuning", "damping": float(e.target.value)})
+                )
+                self._drag_status_html = s.gui.add_html(
+                    "<small>就绪 · 左键按住机器人部位拖动施力，空白处旋转视角</small>"
+                )
+            with s.gui.add_folder("定向脉冲推力 (Controlled Push)", expand_by_default=True):
+                s.gui.add_html(
+                    "<small>±X/±Y 按 Viser 画面轴显示（投影至对应水平轴，保持设定力值）；±wZ 固定绕世界 Z 轴。</small>"
+                )
+                body_names = self.env.body_names()
+                default_body = "base_link" if "base_link" in body_names else (body_names[0] if body_names else "")
+                initial_level = PUSH_LEVELS[0]
+                self._push_level_dd = s.gui.add_dropdown(
+                    "Level", options=[lv.name for lv in PUSH_LEVELS], initial_value=initial_level.name
+                )
+                self._push_level_info = s.gui.add_html("")
+                self._push_link_dd = s.gui.add_dropdown(
+                    "Link", options=body_names, initial_value=default_body
+                )
+                push_dir = s.gui.add_button_group("Direction", options=DIRECTION_NAMES)
+                self._push_force_sl = s.gui.add_slider(
+                    "Force magnitude (N)",
+                    min=PUSH_LEVELS[0].force_range_n[0],
+                    max=PUSH_LEVELS[-1].force_range_n[1],
+                    step=0.5,
+                    initial_value=initial_level.default_force_n,
+                )
+                self._push_torque_sl = s.gui.add_slider(
+                    "Yaw torque magnitude (N·m)",
+                    min=0.0,
+                    max=0.25 * PUSH_LEVELS[-1].force_range_n[1],
+                    step=0.25,
+                    initial_value=0.25 * initial_level.default_force_n,
+                )
+                push_dur = s.gui.add_button_group(
+                    "Duration", options=["0.1 s", "0.2 s", "0.3 s", "Custom"]
+                )
+                self._push_custom_dur = s.gui.add_number(
+                    "Custom duration (s)", initial_value=0.1, min=0.02, max=10.0, step=0.02
+                )
+                push_btn = s.gui.add_button("PUSH", icon=Icon.ARROW_RIGHT)
+                self._push_status_html = s.gui.add_html("<small>Ready · default 0.1 s</small>")
+
+                def _show_level(lv) -> None:
+                    lo, hi = lv.force_range_n
+                    self._push_force_sl.min = lo
+                    self._push_force_sl.max = hi
+                    self._push_torque_sl.max = 0.25 * hi
+                    self._push_level_info.content = (
+                        f"<small>{lv.name} · {lv.behavior} · 允许 {lo:g}–{hi:g} N</small>"
+                    )
+
+                _show_level(initial_level)
+
+                @self._push_level_dd.on_update
+                def _on_push_level(_) -> None:
+                    lv = PUSH_LEVELS_BY_NAME[str(self._push_level_dd.value)]
+                    _show_level(lv)
+                    self._push_force_sl.value = lv.default_force_n
+                    self._push_torque_sl.value = 0.25 * lv.default_force_n
+
+                @push_dir.on_click
+                def _on_push_dir(ev) -> None:
+                    self._push_direction = str(ev.target.value)
+
+                @push_dur.on_click
+                def _on_push_dur(ev) -> None:
+                    text = str(ev.target.value)
+                    self._push_use_custom = text == "Custom"
+                    self._push_duration_s = (
+                        float(self._push_custom_dur.value)
+                        if self._push_use_custom
+                        else float(text.removesuffix(" s"))
+                    )
+                    self._push_status_html.content = (
+                        f"<small>Duration selected: {self._push_duration_s:g} s</small>"
+                    )
+
+                @push_btn.on_click
+                def _on_push_click(_) -> None:
+                    self._enqueue(
+                        {
+                            "type": "push",
+                            "level": str(self._push_level_dd.value),
+                            "body_name": str(self._push_link_dd.value),
+                            "direction": self._push_direction,
+                            "force_n": float(self._push_force_sl.value),
+                            "yaw_torque_nm": float(self._push_torque_sl.value),
+                            "duration_s": float(self._push_custom_dur.value)
+                            if self._push_use_custom
+                            else float(self._push_duration_s),
+                        }
+                    )
 
         with s.gui.add_folder("头部齿隙与遥测录制", expand_by_default=False):
             bl_en = s.gui.add_checkbox("启用头部俯仰齿隙", initial_value=self.env.head_backlash.enabled)
@@ -688,8 +952,69 @@ class StandaloneViserViewer:
         self._write_cmd((0.0, 0.0, 0.0))
         self._generation += 1
 
+    def _clear_disturbances(self) -> None:
+        self._active_drag = None
+        self._drag_vis = None
+        self._active_push = None
+        self._push_vis = None
+        with self._lock:
+            self._pending_drag_update = None
+        self.env.clear_external_wrench()
+        if hasattr(self, "_push_status_html"):
+            self._push_status_html.content = "<small>Ready</small>"
+        if hasattr(self, "_drag_status_html"):
+            self._drag_status_html.content = (
+                "<small>就绪 · 左键按住机器人部位拖动施力，空白处旋转视角</small>"
+                if self._mouse_drag_enabled
+                else "<small>已禁用鼠标拖拽施力</small>"
+            )
+
+    def _apply_disturbances(self) -> None:
+        self.env.clear_external_wrench()
+        self._push_vis = None
+        self._drag_vis = None
+        d = self.env.data
+        if self._active_push is not None:
+            push = self._active_push
+            if push.steps_left <= 0:
+                self._active_push = None
+            else:
+                force_w = link_xy_vector_to_world_horizontal(
+                    np.asarray(push.force_link, dtype=np.float64), d.xmat[push.body_id]
+                )
+                torque_w = np.asarray(push.torque_w, dtype=np.float64)
+                self.env.add_external_wrench(push.body_id, force_w, torque_w)
+                self._push_vis = (d.xipos[push.body_id].copy(), force_w, torque_w)
+                push.steps_left -= 1
+                if push.steps_left <= 0:
+                    self._active_push = None
+                    if hasattr(self, "_push_status_html"):
+                        self._push_status_html.content = "<small>Complete</small>"
+        if self._mouse_drag_enabled and self._active_drag is not None:
+            drag = self._active_drag
+            lin_v, ang_v = self.env.body_velocity_world(drag.body_id)
+            force_w, torque_w, grab_w, target_w = compute_drag_wrench(
+                drag.grab_local,
+                drag.target_scene,
+                self._scene_offset,
+                d.xpos[drag.body_id],
+                d.xmat[drag.body_id],
+                d.xipos[drag.body_id],
+                lin_v,
+                ang_v,
+                self._drag_tuning,
+            )
+            self.env.add_external_wrench(drag.body_id, force_w, torque_w)
+            self._drag_vis = (grab_w, target_w, force_w)
+            if hasattr(self, "_drag_status_html"):
+                self._drag_status_html.content = (
+                    f"<small><strong>拖拽中</strong> · {html.escape(drag.body_name)} · "
+                    f"|F|={float(np.linalg.norm(force_w)):.1f} N</small>"
+                )
+
     def _do_reset(self) -> None:
         self._zero_cmd()
+        self._clear_disturbances()
         self._state = self.env.reset()
         self._target = self.env.last_target_q.copy()
         self.safety.restart()
@@ -700,6 +1025,11 @@ class StandaloneViserViewer:
         with self._lock:
             pending = self._actions
             self._actions = []
+            drag_upd = self._pending_drag_update
+            self._pending_drag_update = None
+        if drag_upd is not None and self._mouse_drag_enabled and self._active_drag is not None:
+            if self._active_drag.client_id == drag_upd["client"]:
+                self._active_drag.target_scene = np.asarray(drag_upd["end_pos"], dtype=np.float64)
         for p in pending:
             t = p["type"]
             if t == "zero":
@@ -748,6 +1078,67 @@ class StandaloneViserViewer:
             elif t == "reset_camera":
                 for client in self.server.get_clients().values():
                     self._apply_default_camera(client)
+            elif t == "drag_enable":
+                self._set_mouse_drag_enabled(bool(p["enabled"]))
+            elif t == "drag_tuning":
+                if "stiffness" in p:
+                    self._drag_tuning.stiffness = max(0.0, min(500.0, float(p["stiffness"])))
+                if "damping" in p:
+                    self._drag_tuning.damping = max(0.0, min(50.0, float(p["damping"])))
+                if "max_force" in p:
+                    self._drag_tuning.max_force = max(0.0, min(200.0, float(p["max_force"])))
+            elif t == "drag_start" and self._mouse_drag_enabled:
+                bid = int(p["body_id"])
+                if 0 < bid < self.env.model.nbody:
+                    d = self.env.data
+                    start_scene = np.asarray(p["start_pos"], dtype=np.float64)
+                    start_world = start_scene - self._scene_offset
+                    rot = d.xmat[bid].reshape(3, 3)
+                    grab_local = rot.T @ (start_world - d.xpos[bid])
+                    bname = mujoco.mj_id2name(self.env.model, mujoco.mjtObj.mjOBJ_BODY, bid) or f"body_{bid}"
+                    self._active_drag = ActiveDrag(
+                        client_id=int(p["client"]),
+                        body_id=bid,
+                        body_name=bname,
+                        grab_local=grab_local,
+                        target_scene=np.asarray(p["end_pos"], dtype=np.float64),
+                    )
+            elif t == "drag_end":
+                if self._active_drag is not None and self._active_drag.client_id == int(p["client"]):
+                    self._active_drag = None
+                    self._drag_vis = None
+                    with self._lock:
+                        self._pending_drag_update = None
+                    if hasattr(self, "_drag_status_html"):
+                        self._drag_status_html.content = (
+                            "<small>就绪 · 左键按住机器人部位拖动施力，空白处旋转视角</small>"
+                        )
+            elif t == "push":
+                lv = PUSH_LEVELS_BY_NAME[str(p["level"])]
+                lo, hi = lv.force_range_n
+                force_n = min(max(float(p["force_n"]), lo), hi)
+                self._push_force_sl.value = force_n
+                duration_s = max(0.02, float(p["duration_s"]))
+                force_link, torque_w = link_wrench_from_direction(
+                    str(p["direction"]), force_n, float(p["yaw_torque_nm"])
+                )
+                body_name = str(p["body_name"])
+                bid = self.env.body_id_by_name(body_name)
+                total_steps = max(1, round(duration_s / float(self.bundle.step_dt)))
+                self._active_push = ActivePush(
+                    level=lv.name,
+                    body_id=bid,
+                    body_name=body_name,
+                    force_link=force_link,
+                    torque_w=torque_w,
+                    duration_s=duration_s,
+                    total_steps=total_steps,
+                    steps_left=total_steps,
+                )
+                self._push_status_html.content = (
+                    f"<small><strong>Active {lv.name}</strong> · {html.escape(body_name)} · "
+                    f"F={force_link} N · τ={torque_w} N·m · {duration_s:g} s</small>"
+                )
             elif t == "gamepad_tuning":
                 m = self._gamepad_backend.update_tuning(
                     deadzone=p.get("deadzone"), filter_alpha=p.get("filter_alpha")
@@ -797,6 +1188,11 @@ class StandaloneViserViewer:
             elif t == "disconnect":
                 if self._kb.owner == p["client"]:
                     self._zero_cmd()
+                if self._active_drag is not None and self._active_drag.client_id == int(p["client"]):
+                    self._active_drag = None
+                    self._drag_vis = None
+                    with self._lock:
+                        self._pending_drag_update = None
             elif t == "keys":
                 if time.monotonic() - p["received"] <= 0.5 and not self._blocked():
                     ok = self._kb.accept(p["keys"], p["client"], p["received"], p.get("stop", False))
@@ -1026,6 +1422,7 @@ class StandaloneViserViewer:
                     if zero_tw:
                         self._cmd[:] = 0.0
                     self._target = target
+                    self._apply_disturbances()
                     self._state = self.env.step(target, kp_scale=kp_s, kd_scale=kd_s)
                     ms = (time.perf_counter() - t_step) * 1000.0
                     self._step_ms = ms if self._step_ms <= 0.0 else 0.85 * self._step_ms + 0.15 * ms

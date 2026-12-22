@@ -222,13 +222,42 @@ class StandaloneMuJoCoEnv:
         self.model.actuator_biasprm[ids, 1] = self.orig_biasprm[ids, 1] * float(kp_scale)
         self.model.actuator_biasprm[ids, 2] = self.orig_biasprm[ids, 2] * float(kd_scale)
 
+    def body_names(self) -> list[str]:
+        names: list[str] = []
+        for i in range(1, self.model.nbody):
+            name = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_BODY, i)
+            if name:
+                names.append(name)
+        return names
+
+    def body_id_by_name(self, name: str) -> int:
+        bid = int(mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, name))
+        if bid <= 0:
+            raise ValueError(f"Unknown body {name!r}")
+        return bid
+
     def clear_external_wrench(self) -> None:
         self.data.xfrc_applied[:] = 0.0
 
+    def add_external_wrench(
+        self,
+        body_id: int,
+        force_w: np.ndarray,
+        torque_w: np.ndarray | None = None,
+    ) -> None:
+        self.data.xfrc_applied[body_id, :3] += np.asarray(force_w, dtype=np.float64)
+        if torque_w is not None:
+            self.data.xfrc_applied[body_id, 3:] += np.asarray(torque_w, dtype=np.float64)
+
+    def body_velocity_world(self, body_id: int) -> tuple[np.ndarray, np.ndarray]:
+        vel6 = np.zeros(6, dtype=np.float64)
+        mujoco.mj_objectVelocity(
+            self.model, self.data, mujoco.mjtObj.mjOBJ_BODY, body_id, vel6, 0
+        )
+        return vel6[3:6].copy(), vel6[0:3].copy()
+
     def apply_external_force(self, body_name: str, force_w: np.ndarray) -> None:
-        bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, body_name)
-        if bid < 0:
-            raise ValueError(f"Unknown body {body_name!r}")
+        bid = self.body_id_by_name(body_name)
         self.data.xfrc_applied[bid, :3] = np.asarray(force_w, dtype=np.float64)
         self.data.xfrc_applied[bid, 3:] = 0.0
 
@@ -237,6 +266,7 @@ class StandaloneMuJoCoEnv:
         key = "crawl" if p == "quad" else p
         init = self.bundle.init_states[key]
         mujoco.mj_resetData(self.model, self.data)
+        self.clear_external_wrench()
         self.set_gains_scale(1.0, 1.0)
         self.data.qpos[0:3] = np.asarray(init["pos"], dtype=np.float64)
         self.data.qpos[3:7] = np.asarray(init["rot_wxyz"], dtype=np.float64)
