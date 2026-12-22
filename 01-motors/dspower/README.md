@@ -1,13 +1,36 @@
-# DSPower v4.01 串口诊断
+# DSPower 舵机：通信、辨识与资料
 
 从仓库根目录进入 `cd 01-motors/dspower`。依赖 Python 3、pyserial 和 PyYAML。
 端口、波特率和默认 ID 取自 [拓扑](../../configs/robot_topology.yaml)，协议与[执行器配置](../../configs/actuators/nominal_actuators.yaml)核对。当前配置为 head_yaw 1、tail_pitch 2、tail_yaw 3，实装待确认。可加 `--port /dev/ttyUSB0 --baud 115200` 指定已确认的舵机串口。
+
+## 目录与阅读顺序
+
+| 位置 | 内容 |
+|---|---|
+| [docs/dspower_identification_bam_review.md](docs/dspower_identification_bam_review.md) | 先看：现有 PACE 与 BAM 的区别、舵机辨识路线 |
+| [docs/dspower_ds_r003e_model.md](docs/dspower_ds_r003e_model.md) | 再看：DS-R003E 规格换算、候选控制模型与待测参数 |
+| `records/` | 实机记录；[2026-12-21 ID 1 收发记录](records/20261221_id1.txt) |
+| `examples/` | 模拟样本；[离线诊断输出](examples/example_output.txt) |
+| `DSpower/` | 本地厂商原始说明书与示例，已由 Git 忽略；保留原目录结构 |
+| 根目录 `*.py` | 本仓维护的命令行工具、通信模块与离线测试 |
+
+厂商资料在本地可阅读：[产品规格书](<DSpower/doc/DS-R003E_STD_35kg TTL半铝框双轴舵机_20210609.pdf>)、[v4.01 通信协议](DSpower/doc/第四版协议.pdf)。新环境需另行准备这些原始资料。
+
+DS-R003E 的实装型号及角度比例待确认（BUG-077）。候选模型仅供离线分析，当前配置与硬件控制参数保持原状。
+
+| 脚本 | 用途 |
+|---|---|
+| `scan.py` / `dump.py` / `watch.py` | 查询在线地址、读取寄存器、连续观察反馈 |
+| `set_id.py` | 单颗舵机修改 ID，默认离线预览 |
+| `move_once.py` | 单颗空载运动测试，默认离线预览 |
+| `ds_bus.py` / `registers.py` | 通信协议与寄存器解码，共用仓库真源配置 |
+| `test_offline.py` | 使用虚拟串口验证诊断工具 |
 
 ## 连接与排查
 
 **原装调试板使用 TTL 档。** 本次电脑通过 USB 直连调试板，舵机信号线接板上 TX。开关误拨到 485 档时，电脑仍能打开串口，扫描却收不到任何字节。断电核对档位、供电、共地和信号线。重新插拔后 ttyUSB 编号可能变化，优先使用默认别名 `/dev/ds_ttl`。
 
-[2026-12-21 实机完整收发记录](20261221_id1.txt)中，ID 1 的 28 项全部读取成功。配置名仅表示预定安装位置，实际安装部位需现场确认。
+[2026-12-21 实机完整收发记录](records/20261221_id1.txt)中，ID 1 的 28 项全部读取成功。配置名仅表示预定安装位置，实际安装部位需现场确认。
 
 ## 固定串口别名
 
@@ -35,7 +58,7 @@ python3 watch.py --ids 1 --count 20 --interval 0.5
 
 以上脚本只发送 PING 和 READ。watch 每轮依次读扭矩开关、目标位置、电流、位置、速度、电压、温度，汇总保护状态。时间为启动后的秒数，各字段采样有先后。遇到超时请检查端口、波特率和 ID，多个同 ID 的舵机请分开检查。
 
-[完整模拟输出](example_output.txt)可用 `python3 test_offline.py -v` 在 Linux 虚拟串口复现。协议第 9~12 页共 28 个可读字段，含保留项 0x13、0x30。个别固件可能无应答。0x3C 只写，会触发运动，已跳过。位置保留 0~4095 计数。0x3E 电压按旧驱动除以 10 并保留原值，实测 74 暂按 7.4 V 显示，待与实际供电比对。样例中的电压和保护值仅供解码演示，请勿据此设置电源。
+[完整模拟输出](examples/example_output.txt)可用 `python3 test_offline.py -v` 在 Linux 虚拟串口复现。协议第 9~12 页共 28 个可读字段，含保留项 0x13、0x30。个别固件可能无应答。0x3C 只写，会触发运动，已跳过。位置保留 0~4095 计数。0x3E 电压按旧驱动除以 10 并保留原值，实测 74 暂按 7.4 V 显示，待与实际供电比对。样例中的电压和保护值仅供解码演示，请勿据此设置电源。
 
 ## 单颗改 ID
 

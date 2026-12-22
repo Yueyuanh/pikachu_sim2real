@@ -24,7 +24,7 @@ class CapturedBus:
         self.writes = []
         self.status = {}
         self.values = {}
-        for line in (ROOT / "01-motors/dspower/20261221_id1.txt").read_text().splitlines():
+        for line in (ROOT / "01-motors/dspower/records/20261221_id1.txt").read_text().splitlines():
             if line.startswith("TX "):
                 request = bytes.fromhex(line[3:])
             if line.startswith("RX ") and request[4] == 2:

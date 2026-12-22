@@ -12,6 +12,7 @@
 
 | 子目录 | Git 追踪方式 | 说明 |
 | :--- | :--- | :--- |
+| `dspower/` | **追踪维护代码、文档与小型记录，厂商资料本地忽略** | [DSPower 舵机入口](dspower/README.md)：串口诊断、辨识方案、DS-R003E 候选模型与实机记录 |
 | `dm_control_python_v1/` | **直接追踪（已修复维护）** | 基于 `cmjang/DM_Control_Python` 深度修复后的达妙普通 USB2CAN 串口驱动（见下方已修复列表） |
 | `test/` | **直接追踪** | 4 步渐进式 MIT 联调与帧率压测脚本，详细用法见 [`test/README.md`](test/README.md) |
 | `sysid_free/` | **直接追踪代码与文档，忽略本地录包** | [网页空载辨识台](sysid_free/README.md) · 查串口、预览完整实验计划、单次采集、急停与拟合报告 |
