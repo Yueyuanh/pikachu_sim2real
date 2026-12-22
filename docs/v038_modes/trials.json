@@ -1,0 +1,21 @@
+{
+  "head_kg": 2.06706,
+  "01": {
+    "foot_peak_mm": 2.7138011398062916,
+    "knee_peak_deg": 0.29827036058294926
+  },
+  "02": {
+    "foot_peak_mm": 10.267665437624087,
+    "knee_peak_deg": 1.5577703067308017
+  },
+  "03": {
+    "Hz": 10.67683931317739,
+    "visual_scale": 35,
+    "main": "left_shin_bend"
+  },
+  "04": {
+    "Hz": 28.310790238692608,
+    "visual_scale": 35,
+    "main": "right_shin_bend"
+  }
+}
