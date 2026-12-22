@@ -1,5 +1,13 @@
 # 训练实验与评估
 
+- 2026-12-22 19:45 · E10-R06 2250 后仰 7.64→4.25°，0.20 m/s 起步峰速 0.378→0.266 m/s，报告见 velocity/V2/biped/R06-level-travel/diagnostics/E10-R06-final/report.md。R07-stride-drift（2a623d9，stride）从原始 999 独立更新 2000 次，针对低速首步和持续侧滑，保留全向练习。
+
+- 2026-12-22 18:53 · E11-R04-26-12-22（dad6c64，phase-stop）原始 Pilot 2250→4250，推荐 R04 3250。高速错时停车名义 17→20，随机 19→20。正式名义直行横移 1.02→0.28 cm，随机 1.25→1.72 cm。见 `velocity/V2/crawl/R04-phase-stop/diagnostics/E11-R04-final/report.md`。
+
+- 2026-12-22 18:28 · E10-R06-26-12-22，0f6d6a2，level，原始 999 独立训练 2000 次，输出 velocity/V2/biped/R06-level-travel。保留 R05 全向练习，直行增加俯仰和角速度代价，首秒限制速度冲高。等四足 R04 成功结束，验收标准不变。
+
+- 2026-12-22 18:22 · R05 2999 十方向各 20/20，0.20 m/s 起步峰速 0.378 超 0.370，独立名义/随机为 0.388/0.386。后仰见 `velocity/V2/biped/R05-precision-step/diagnostics/E10-R05-final/report.md`。四足 R04 在训。
+
 [返回交接首页](../HANDOVER.md) · 新增实验按编号、起点、配置、指标、结论和报告位置登记。
 
 ## 2026-12-22 17:42 · 四足 R03 已回传
