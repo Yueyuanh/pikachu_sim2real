@@ -42,6 +42,7 @@ docs/references/*.pdf
 03-model-bridge/imported/**/*.onnx
 03-model-bridge/imported/**/*.pt
 03-model-bridge/imported/**/*.pth
+03-model-bridge/imported/**/meshes/
 
 # --- 5. Python / C++ / IDE / OS 临时文件 ---
 __pycache__/
@@ -76,6 +77,10 @@ digital_twin/logs/
 
 02-real2sim-pace/configs/*.local.yaml
 *.local.bak
+
+# Stage 04 runtime reports and local gamepad tuning
+04-sim2sim-onnx/reports/
+04-sim2sim-onnx/config/gamepad.yaml
 
 # DSPower vendor reference (manual PDFs and original examples stay local)
 01-motors/dspower/DSpower/

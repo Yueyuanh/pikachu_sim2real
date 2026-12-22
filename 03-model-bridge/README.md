@@ -1,21 +1,37 @@
 # Stage 03 · `03-model-bridge`（上游策略接入与 ONNX 契约校验）
 
-本目录是上游训练仓 `pikachu_playground/mjlab_pikachu` 与本仓 Sim2Real 流程的**唯一标准化交付口**。
+本目录是上游训练仓 `pikachu_playground/mjlab_pikachu` 与本仓 Sim2Real 流程（Stage 04 独立验收 & Stage 05 真机部署）的**唯一标准化交付口**。
 
-## 目录结构与交付契约
-
-每次从 `mjlab_pikachu` 导出新策略时，在 `imported/<version>/` 下放置以下三个文件（其中 `.onnx` 默认由 `.gitignore` 忽略，轻量基准版本可按需 `git add -f` 或通过 GitHub Release 管理）：
+## 当前交付包结构（`imported/v038_pace_v2/`，仅含 4 个 PACE V2 模型）
 
 ```text
-03-model-bridge/imported/v0.1_baseline/
-├── policy.onnx          # 23-DoF 全身策略 ONNX 模型
-├── policy_meta.yaml     # 观测字段与维度、23 关节名称顺序、default_pos、action_scale、Kp/Kd、控制频率
-└── scene.xml            # 与该策略严格对应的 MJCF 快照（供 Stage 02 与 Stage 04 使用）
+03-model-bridge/imported/v038_pace_v2/
+├── policy_meta.yaml             # 23 关节顺序、obs/action 维度、default_pos、action_scale、PD、SHA-256、init_states
+├── scene.xml                    # 独立可编译 PACE V2 Body01 MJCF（12.13978 kg、20 辨识电机、地面与自碰撞排除）
+├── pace_v2.json                 # 冻结的 20 达妙 + 3 舵机辨识快照（溯源）
+├── v038_pace_transitions.yaml   # 4 模型连续门控与刹停热更新参数
+├── v038_pace_safety_guard.yaml  # 安全围栏热更新参数
+├── models/
+│   ├── biped.onnx               # E10-R03 model_2999.pt (obs=87, act=23)
+│   ├── crawl.onnx               # E11-R02 model_2750.pt (obs=83, act=23)
+│   ├── transition_down.onnx     # E12-R02 model_1250.pt (obs=130, act=23)
+│   └── transition_up.onnx       # E13-R02 model_1750.pt (obs=130, act=23)
+├── motions/
+│   ├── Pikachu-V038-Transition-Stand225-Down.npz
+│   └── Pikachu-V038-Transition-Stand225-Up.npz
+└── meshes/                      # 本地 STL 网格副本（默认 .gitignore，保证 scene.xml 零外部依赖）
 ```
 
-## 准入校验
+## 一键同步与契约校验
 
-在进入 Stage 04 与 Stage 05 之前，必须运行 `verify_contract.py`（待实现于 `feat/03-contract-check` 分支），自动校验：
-1. ONNX 输入/输出张量 shape 与 `policy_meta.yaml` 定义一致；
-2. `policy_meta.yaml` 的 23 个关节名称与 [`configs/robot_topology.yaml`](../configs/robot_topology.yaml) 完全匹配并可生成无歧义置换索引；
-3. 四元数约定（`wxyz`）、控制频率（50 Hz）与 PD 参数无冲突。
+```bash
+python3 03-model-bridge/import_bundle.py
+python3 03-model-bridge/verify_contract.py --bundle 03-model-bridge/imported/v038_pace_v2
+```
+
+`verify_contract.py` 自动校验：
+1. `policy_meta.yaml` 契约（`50 Hz`、`sim_dt=0.005`、`decimation=4`、`wxyz`、`external_gear_ratio=1.0`、`zero_bias=true`）；
+2. 23 关节名称与 [`configs/robot_topology.yaml`](../configs/robot_topology.yaml) 完全一致并生成唯一 `real ↔ policy` 置换；
+3. 严格仅含 4 个 PACE V2 底座 ONNX（无非 PACE 扩展模型），校验 SHA-256、输入/输出 shape 与有限值推理；
+4. `scene.xml` 原生 MuJoCo 独立编译、Body01 总质量（`12.13978 kg`）、`tail_yaw_policy_stub` 以及全部 20 颗达妙电机的 `armature / damping / frictionloss / forcerange` 与 [`configs/actuators/identified_pace.yaml`](../configs/actuators/identified_pace.yaml) & [`nominal_actuators.yaml`](../configs/actuators/nominal_actuators.yaml) 一致；
+5. 过渡参考动作 `.npz` 文件存在、SHA-256 与维度匹配。

@@ -1,0 +1,653 @@
+{
+  "robot_model": "pikachu_v038",
+  "exported_at": "2026-12-22 12:48:30 +0800",
+  "source_runs": [
+    "20261222_122503_349097_mujoco",
+    "20261221_115641_026799_mujoco",
+    "20261221_113745_194474_mujoco",
+    "20261221_112047_275489_mujoco",
+    "20261221_110454_130815_mujoco"
+  ],
+  "timing": {
+    "can_lower_delay_s": 0.0,
+    "can_upper_delay_s": 0.0,
+    "servo_bus_delay_s": 0.02
+  },
+  "joints": {
+    "head_pitch_joint": {
+      "armature_kgm2": 7e-05,
+      "damping_nms": 0.02395,
+      "friction_nm": 0.48997,
+      "bias_rad": 0.07989,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "head_roll_joint": {
+      "armature_kgm2": 0.0068,
+      "damping_nms": 0.1823,
+      "friction_nm": 0.15073,
+      "bias_rad": 0.03746,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "left_hip_pitch_joint": {
+      "armature_kgm2": 0.014434,
+      "damping_nms": 0.09182,
+      "friction_nm": 0.13057,
+      "bias_rad": -0.00611,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "left_hip_roll_joint": {
+      "armature_kgm2": 0.024439,
+      "damping_nms": 0.29392,
+      "friction_nm": 0.20552,
+      "bias_rad": -0.04334,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "left_hip_yaw_joint": {
+      "armature_kgm2": 0.04158,
+      "damping_nms": 0.36419,
+      "friction_nm": 0.45082,
+      "bias_rad": -0.05466,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "left_knee_joint": {
+      "armature_kgm2": 0.009759,
+      "damping_nms": 0.10843,
+      "friction_nm": 0.10504,
+      "bias_rad": -0.01739,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "left_ankle_joint": {
+      "armature_kgm2": 0.005024,
+      "damping_nms": 0.187,
+      "friction_nm": 0.03733,
+      "bias_rad": 0.03536,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "right_hip_pitch_joint": {
+      "armature_kgm2": 0.010832,
+      "damping_nms": 0.11116,
+      "friction_nm": 0.15177,
+      "bias_rad": 0.00736,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "right_hip_roll_joint": {
+      "armature_kgm2": 0.012774,
+      "damping_nms": 0.45754,
+      "friction_nm": 0.12609,
+      "bias_rad": -0.05016,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "right_hip_yaw_joint": {
+      "armature_kgm2": 0.027072,
+      "damping_nms": 0.35032,
+      "friction_nm": 0.37201,
+      "bias_rad": 0.01399,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "right_knee_joint": {
+      "armature_kgm2": 0.011488,
+      "damping_nms": 0.33322,
+      "friction_nm": 0.13007,
+      "bias_rad": 0.05214,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "right_ankle_joint": {
+      "armature_kgm2": 0.007608,
+      "damping_nms": 0.16228,
+      "friction_nm": 0.5081,
+      "bias_rad": -0.04759,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "left_arm_pitch_joint": {
+      "armature_kgm2": 0.000908,
+      "damping_nms": 0.2168,
+      "friction_nm": 0.68011,
+      "bias_rad": -0.05781,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "left_arm_roll_joint": {
+      "armature_kgm2": 0.020663,
+      "damping_nms": 0.08388,
+      "friction_nm": 0.17772,
+      "bias_rad": 0.07944,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "left_arm_yaw_joint": {
+      "armature_kgm2": 0.0015,
+      "damping_nms": 0.0365,
+      "friction_nm": 0.03809,
+      "bias_rad": 0.02591,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "left_elbow_joint": {
+      "armature_kgm2": 0.004189,
+      "damping_nms": 0.5176,
+      "friction_nm": 0.05596,
+      "bias_rad": 0.05278,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "right_arm_pitch_joint": {
+      "armature_kgm2": 0.005379,
+      "damping_nms": 0.18129,
+      "friction_nm": 0.58587,
+      "bias_rad": 0.03126,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "right_arm_roll_joint": {
+      "armature_kgm2": 0.012942,
+      "damping_nms": 0.05264,
+      "friction_nm": 0.14809,
+      "bias_rad": 0.04851,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "right_arm_yaw_joint": {
+      "armature_kgm2": 0.001036,
+      "damping_nms": 0.10513,
+      "friction_nm": 0.15914,
+      "bias_rad": -0.00683,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    },
+    "right_elbow_joint": {
+      "armature_kgm2": 0.001518,
+      "damping_nms": 0.25257,
+      "friction_nm": 0.07214,
+      "bias_rad": 0.02289,
+      "delay_steps": 0,
+      "delay_s": 0.0
+    }
+  },
+  "external_gear_ratio": 1.0,
+  "hardware": {
+    "left_hip_pitch_joint": {
+      "model": "DM4310P",
+      "internal_gear_ratio": 10.0,
+      "mit_torque_limit_nm": 10.0,
+      "nominal_armature_kgm2": 0.00222776
+    },
+    "left_hip_roll_joint": {
+      "model": "DM4310",
+      "internal_gear_ratio": 10.0,
+      "mit_torque_limit_nm": 10.0,
+      "nominal_armature_kgm2": 0.0023620100000000003
+    },
+    "left_hip_yaw_joint": {
+      "model": "DM4310",
+      "internal_gear_ratio": 10.0,
+      "mit_torque_limit_nm": 10.0,
+      "nominal_armature_kgm2": 0.0023620100000000003
+    },
+    "left_knee_joint": {
+      "model": "DM4310",
+      "internal_gear_ratio": 10.0,
+      "mit_torque_limit_nm": 10.0,
+      "nominal_armature_kgm2": 0.0023620100000000003
+    },
+    "left_ankle_joint": {
+      "model": "DM4310",
+      "internal_gear_ratio": 10.0,
+      "mit_torque_limit_nm": 10.0,
+      "nominal_armature_kgm2": 0.0023620100000000003
+    },
+    "right_hip_pitch_joint": {
+      "model": "DM4310P",
+      "internal_gear_ratio": 10.0,
+      "mit_torque_limit_nm": 10.0,
+      "nominal_armature_kgm2": 0.00222776
+    },
+    "right_hip_roll_joint": {
+      "model": "DM4310",
+      "internal_gear_ratio": 10.0,
+      "mit_torque_limit_nm": 10.0,
+      "nominal_armature_kgm2": 0.0023620100000000003
+    },
+    "right_hip_yaw_joint": {
+      "model": "DM4310",
+      "internal_gear_ratio": 10.0,
+      "mit_torque_limit_nm": 10.0,
+      "nominal_armature_kgm2": 0.0023620100000000003
+    },
+    "right_knee_joint": {
+      "model": "DM4310",
+      "internal_gear_ratio": 10.0,
+      "mit_torque_limit_nm": 10.0,
+      "nominal_armature_kgm2": 0.0023620100000000003
+    },
+    "right_ankle_joint": {
+      "model": "DM4310",
+      "internal_gear_ratio": 10.0,
+      "mit_torque_limit_nm": 10.0,
+      "nominal_armature_kgm2": 0.0023620100000000003
+    },
+    "left_arm_pitch_joint": {
+      "model": "DM4310P",
+      "internal_gear_ratio": 10.0,
+      "mit_torque_limit_nm": 10.0,
+      "nominal_armature_kgm2": 0.00222776
+    },
+    "left_arm_roll_joint": {
+      "model": "DM4310",
+      "internal_gear_ratio": 10.0,
+      "mit_torque_limit_nm": 10.0,
+      "nominal_armature_kgm2": 0.0023620100000000003
+    },
+    "left_arm_yaw_joint": {
+      "model": "DM3507",
+      "internal_gear_ratio": 7.0,
+      "mit_torque_limit_nm": 5.0,
+      "nominal_armature_kgm2": 0.00031489703
+    },
+    "left_elbow_joint": {
+      "model": "DM4310",
+      "internal_gear_ratio": 10.0,
+      "mit_torque_limit_nm": 10.0,
+      "nominal_armature_kgm2": 0.0023620100000000003
+    },
+    "right_arm_pitch_joint": {
+      "model": "DM4310P",
+      "internal_gear_ratio": 10.0,
+      "mit_torque_limit_nm": 10.0,
+      "nominal_armature_kgm2": 0.00222776
+    },
+    "right_arm_roll_joint": {
+      "model": "DM4310",
+      "internal_gear_ratio": 10.0,
+      "mit_torque_limit_nm": 10.0,
+      "nominal_armature_kgm2": 0.0023620100000000003
+    },
+    "right_arm_yaw_joint": {
+      "model": "DM3507",
+      "internal_gear_ratio": 7.0,
+      "mit_torque_limit_nm": 5.0,
+      "nominal_armature_kgm2": 0.00031489703
+    },
+    "right_elbow_joint": {
+      "model": "DM4310",
+      "internal_gear_ratio": 10.0,
+      "mit_torque_limit_nm": 10.0,
+      "nominal_armature_kgm2": 0.0023620100000000003
+    },
+    "head_pitch_joint": {
+      "model": "DM4310",
+      "internal_gear_ratio": 10.0,
+      "mit_torque_limit_nm": 10.0,
+      "nominal_armature_kgm2": 0.0023620100000000003
+    },
+    "head_roll_joint": {
+      "model": "DM4310",
+      "internal_gear_ratio": 10.0,
+      "mit_torque_limit_nm": 10.0,
+      "nominal_armature_kgm2": 0.0023620100000000003
+    },
+    "head_yaw_joint": {
+      "model": "DSPOWER_SERVO"
+    },
+    "tail_pitch_joint": {
+      "model": "DSPOWER_SERVO"
+    },
+    "tail_yaw_joint": {
+      "model": "DSPOWER_SERVO"
+    }
+  },
+  "assembly": {
+    "version": "v038-body01-head-on-tail-tip-off",
+    "action_order": [
+      "left_arm_pitch_joint",
+      "left_arm_roll_joint",
+      "left_arm_yaw_joint",
+      "left_elbow_joint",
+      "right_arm_pitch_joint",
+      "right_arm_roll_joint",
+      "right_arm_yaw_joint",
+      "right_elbow_joint",
+      "left_hip_pitch_joint",
+      "left_hip_roll_joint",
+      "left_hip_yaw_joint",
+      "left_knee_joint",
+      "left_ankle_joint",
+      "right_hip_pitch_joint",
+      "right_hip_roll_joint",
+      "right_hip_yaw_joint",
+      "right_knee_joint",
+      "right_ankle_joint",
+      "head_pitch_joint",
+      "head_roll_joint",
+      "head_yaw_joint",
+      "tail_pitch_joint",
+      "tail_yaw_joint"
+    ],
+    "bodies": {
+      "base_link": {
+        "mass_kg": 2.17449,
+        "com_m": [
+          -0.000727209,
+          -0.00522785,
+          0.102948
+        ],
+        "inertia_kgm2": [
+          0.0209387,
+          0.0197758,
+          0.00649551
+        ]
+      },
+      "left_arm_pitch_link": {
+        "mass_kg": 0.42352,
+        "com_m": [
+          0.00265295,
+          -0.00734392,
+          0.00100691
+        ],
+        "inertia_kgm2": [
+          0.000172361,
+          0.000127639,
+          0.00012
+        ]
+      },
+      "left_arm_roll_link": {
+        "mass_kg": 0.34457,
+        "com_m": [
+          -0.00212532,
+          0.0339296,
+          -3.62703e-07
+        ],
+        "inertia_kgm2": [
+          0.00037,
+          0.000288284,
+          0.000231716
+        ]
+      },
+      "left_arm_yaw_link": {
+        "mass_kg": 0.39313,
+        "com_m": [
+          0.00308182,
+          -0.0051475,
+          0.000797431
+        ],
+        "inertia_kgm2": [
+          0.00013,
+          0.0001,
+          0.0001
+        ]
+      },
+      "left_elbow_link": {
+        "mass_kg": 0.25137,
+        "com_m": [
+          -0.000326972,
+          0.0487053,
+          -4.56016e-09
+        ],
+        "inertia_kgm2": [
+          0.00039,
+          0.00028,
+          0.00017
+        ]
+      },
+      "right_arm_pitch_link": {
+        "mass_kg": 0.42352,
+        "com_m": [
+          0.00265296,
+          0.00734391,
+          0.00100689
+        ],
+        "inertia_kgm2": [
+          0.000243028,
+          0.000206972,
+          0.00019
+        ]
+      },
+      "right_arm_roll_link": {
+        "mass_kg": 0.34457,
+        "com_m": [
+          -0.000674179,
+          -0.0369342,
+          -3.21322e-07
+        ],
+        "inertia_kgm2": [
+          0.00037,
+          0.000288284,
+          0.000231716
+        ]
+      },
+      "right_arm_yaw_link": {
+        "mass_kg": 0.39313,
+        "com_m": [
+          0.00308181,
+          0.00514751,
+          0.000797429
+        ],
+        "inertia_kgm2": [
+          0.0002,
+          0.00018,
+          0.00017
+        ]
+      },
+      "right_elbow_link": {
+        "mass_kg": 0.25137,
+        "com_m": [
+          -0.00033,
+          -0.04871,
+          0.0
+        ],
+        "inertia_kgm2": [
+          0.00039,
+          0.00028,
+          0.00017
+        ]
+      },
+      "left_hip_pitch_link": {
+        "mass_kg": 0.40248,
+        "com_m": [
+          -0.00294009,
+          -0.00673603,
+          -0.000739021
+        ],
+        "inertia_kgm2": [
+          0.00015,
+          0.00011,
+          0.00011
+        ]
+      },
+      "left_hip_roll_link": {
+        "mass_kg": 0.4901,
+        "com_m": [
+          0.00189431,
+          7.29688e-06,
+          -0.0375494
+        ],
+        "inertia_kgm2": [
+          0.00044,
+          0.000335311,
+          0.000254689
+        ]
+      },
+      "left_hip_yaw_link": {
+        "mass_kg": 0.39369,
+        "com_m": [
+          0.000713705,
+          -0.00278831,
+          0.00610319
+        ],
+        "inertia_kgm2": [
+          0.00013,
+          0.0001,
+          0.0001
+        ]
+      },
+      "left_knee_link": {
+        "mass_kg": 0.54255,
+        "com_m": [
+          -6.11982e-06,
+          0.00208581,
+          -0.0495566
+        ],
+        "inertia_kgm2": [
+          0.0008,
+          0.000663866,
+          0.000246134
+        ]
+      },
+      "left_ankle_link": {
+        "mass_kg": 0.12184,
+        "com_m": [
+          -6.78018e-06,
+          0.00174952,
+          -0.0119216
+        ],
+        "inertia_kgm2": [
+          0.00017,
+          0.00016,
+          7e-05
+        ]
+      },
+      "right_hip_pitch_link": {
+        "mass_kg": 0.40248,
+        "com_m": [
+          -0.0029401,
+          0.00673601,
+          -0.000739
+        ],
+        "inertia_kgm2": [
+          0.00022,
+          0.0002,
+          0.00018
+        ]
+      },
+      "right_hip_roll_link": {
+        "mass_kg": 0.4901,
+        "com_m": [
+          0.00189431,
+          7.29573e-06,
+          -0.0375494
+        ],
+        "inertia_kgm2": [
+          0.00044,
+          0.000335311,
+          0.000254689
+        ]
+      },
+      "right_hip_yaw_link": {
+        "mass_kg": 0.39369,
+        "com_m": [
+          0.000713698,
+          0.00278832,
+          0.00610319
+        ],
+        "inertia_kgm2": [
+          0.0002,
+          0.00019,
+          0.00017
+        ]
+      },
+      "right_knee_link": {
+        "mass_kg": 0.54255,
+        "com_m": [
+          6.11982e-06,
+          -0.00208581,
+          -0.0495566
+        ],
+        "inertia_kgm2": [
+          0.0008,
+          0.000663866,
+          0.000246134
+        ]
+      },
+      "right_ankle_link": {
+        "mass_kg": 0.12184,
+        "com_m": [
+          -6.99131e-06,
+          -0.00174961,
+          -0.011922
+        ],
+        "inertia_kgm2": [
+          0.00017,
+          0.00016,
+          7e-05
+        ]
+      },
+      "head_pitch_link": {
+        "mass_kg": 0.49946,
+        "com_m": [
+          0.0016589,
+          0.00897416,
+          -0.001772
+        ],
+        "inertia_kgm2": [
+          0.00032,
+          0.0003,
+          0.0002
+        ]
+      },
+      "head_roll_link": {
+        "mass_kg": 0.52838,
+        "com_m": [
+          0.000592157,
+          -0.00800601,
+          0.056219
+        ],
+        "inertia_kgm2": [
+          0.0012385,
+          0.000930192,
+          0.000441303
+        ]
+      },
+      "head_yaw_link": {
+        "mass_kg": 2.06706,
+        "com_m": [
+          -3.00959e-12,
+          0.0107355,
+          0.117464
+        ],
+        "inertia_kgm2": [
+          0.0344341,
+          0.02778,
+          0.0256959
+        ]
+      },
+      "tail_pitch_link": {
+        "mass_kg": 0.14388,
+        "com_m": [
+          0.0099921,
+          -0.00867921,
+          -0.0101541
+        ],
+        "inertia_kgm2": [
+          5e-05,
+          4e-05,
+          3e-05
+        ]
+      },
+      "tail_yaw_policy_stub": {
+        "mass_kg": 1e-05,
+        "com_m": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "inertia_kgm2": [
+          1e-08,
+          1e-08,
+          1e-08
+        ]
+      }
+    }
+  },
+  "version": "pace-v2-20261222-124830"
+}
