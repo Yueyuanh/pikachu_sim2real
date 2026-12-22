@@ -2,6 +2,11 @@
 
 [返回交接首页](../HANDOVER.md) · 新增实验按编号、起点、配置、指标、结论和报告位置登记。
 
+## 2026-12-22 17:42 · 四足 R03 已回传
+
+- E11-R03 4000 经固定与独立复核通过，末轮 5250 横移 4.04 cm 超标。独立名义 0.15 m/s 停车关节 RMS 从 3250 的 6.79° 降至 1.16°，2750 为 7.24°。复测报告见 `velocity/V2/crawl/R03-return-pose/diagnostics/E11-R03-final/report.md`。本轮未更新部署包。
+- BUG-075 在 0.20 m/s 错时停车仍有残差。E11-R04-26-12-22（dad6c64，phase-stop）已排队等 E10-R05 完成。原始 Pilot 2250 独立更新 2000 次，输出 R04-phase-stop。保留 4000 并沿用相同错时复测。
+
 ## 2026-12-22 16:47 · 双足复核与四足回姿
 
 - E10-R04-26-12-22（efa9696，balanced）已回传。原始 Stand-Hold 999 独立更新 2000 次，候选 2750。见 mjlab 日志 `velocity/V2/biped/R04-balanced-omni/diagnostics/E10-R04-final/report.md`。直行与转向改善，低速首步慢、侧移过快、倒退持续 10 s 偏航 12.29°，未通过。
