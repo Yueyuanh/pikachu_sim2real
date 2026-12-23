@@ -1,7 +1,7 @@
 # DSPower 舵机：通信、辨识与资料
 
 从仓库根目录进入 `cd 01-motors/dspower`。依赖 Python 3、pyserial 和 PyYAML。
-端口、波特率和默认 ID 取自 [拓扑](../../configs/robot_topology.yaml)，协议与[执行器配置](../../configs/actuators/nominal_actuators.yaml)核对。当前配置为 head_yaw 1、tail_pitch 2、tail_yaw 3，实装待确认。可加 `--port /dev/ttyUSB0 --baud 115200` 指定已确认的舵机串口。
+端口、波特率和默认 ID 取自 [拓扑](../../configs/robot_topology.yaml)，协议与[执行器配置](../../configs/actuators/nominal_actuators.yaml)核对。当前配置为 head_yaw 1、tail_pitch 2、tail_yaw 3，用户已确认对应关系。1 号带头，2、3 号未装尾巴，见 [BAM 仿真入口](../../02-real2sim-pace/README.md)。可加 `--port /dev/ttyUSB0 --baud 115200` 指定已确认的舵机串口。
 
 ## 目录与阅读顺序
 
@@ -30,7 +30,7 @@ DS-R003E 的实装型号及角度比例待确认（BUG-077）。候选模型仅�
 
 **原装调试板使用 TTL 档。** 本次电脑通过 USB 直连调试板，舵机信号线接板上 TX。开关误拨到 485 档时，电脑仍能打开串口，扫描却收不到任何字节。断电核对档位、供电、共地和信号线。重新插拔后 ttyUSB 编号可能变化，优先使用默认别名 `/dev/ds_ttl`。
 
-[2026-12-21 实机完整收发记录](records/20261221_id1.txt)中，ID 1 的 28 项全部读取成功。配置名仅表示预定安装位置，实际安装部位需现场确认。
+[2026-12-21 实机完整收发记录](records/20261221_id1.txt)中，ID 1 的 28 项全部读取成功。编号对应关系已于 12 月 22 日确认。
 
 ## 固定串口别名
 

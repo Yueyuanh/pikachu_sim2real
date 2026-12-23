@@ -4,7 +4,7 @@
 
 ## 已确认的工程事实
 
-- 拓扑真源 `configs/robot_topology.yaml` 将三颗 DSPower 分配给 `head_yaw`、`tail_pitch`、`tail_yaw`，配置 ID 分别为 1、2、3；实际安装对应关系仍须现场确认。串口配置 115200 baud，目标刷新率 50 Hz，实际读写周期尚待测量。
+- 拓扑真源 `configs/robot_topology.yaml` 将三颗 DSPower 分配给 `head_yaw`、`tail_pitch`、`tail_yaw`，配置 ID 分别为 1、2、3；用户后续确认编号对应关系，头已装、尾巴未装。串口配置 115200 baud，目标刷新率 50 Hz，实际读写周期尚待测量。
 - `configs/actuators/nominal_actuators.yaml` 的速度 5 rad/s、堵转力矩 2 Nm、延迟 20 ms 均有 TODO，属于待更新的估计值。具体产品型号尚未在该配置中落实。
 - `02-real2sim-pace/common/experiment_contract.py` 明确排除 DSPower。现有 `pace_fit/mujoco_fit.py` 用已知 MIT PD 计算力矩，拟合惯量、阻尼、库仑摩擦、偏置和指令延迟，无法原样用于位置舵机。
 - `01-motors/dspower/registers.py` 列出目标位置、运行时间、电流、位置、速度、电压、温度等寄存器；现有表中没有可调 PID 项。电压倍率参见 BUG-056。电流符号、倍率、刷新率与输出力矩关系仍须验证。

@@ -1,5 +1,9 @@
 # 训练实验与评估
 
+- 2026-12-22 20:59 · E10-R08-26-12-22（34c5502，pivot）从原始 Pilot 999 独立训练 2000 次，2048 环境，每 250 保存。沿用 R07 Body01 与随机化，增加高速起步首秒超速代价及双向转速跟踪，原地转向槽位 2/20→3/20。服务端 velocity/V2/biped/R08-pivot-start，待评估。
+
+- 2026-12-22 20:54 · E10-R07 2a623d9 由原始 999 更新 2000 次，候选 2500。见 velocity/V2/biped/R07-stride-drift/diagnostics/E10-R07-final/report.md。
+
 - 2026-12-22 19:45 · E10-R06 2250 后仰 7.64→4.25°，0.20 m/s 起步峰速 0.378→0.266 m/s，报告见 velocity/V2/biped/R06-level-travel/diagnostics/E10-R06-final/report.md。R07-stride-drift（2a623d9，stride）从原始 999 独立更新 2000 次，针对低速首步和持续侧滑，保留全向练习。
 
 - 2026-12-22 18:53 · E11-R04-26-12-22（dad6c64，phase-stop）原始 Pilot 2250→4250，推荐 R04 3250。高速错时停车名义 17→20，随机 19→20。正式名义直行横移 1.02→0.28 cm，随机 1.25→1.72 cm。见 `velocity/V2/crawl/R04-phase-stop/diagnostics/E11-R04-final/report.md`。
