@@ -110,7 +110,15 @@ class PaceWebServer:
                 path = urlparse(self.path).path
                 try:
                     data = self._read_json()
-                    if path == "/api/mode":
+                    if path == "/api/bam":
+                        if data.get("action") in ("drive", "export", "head_lock", "clear_alarm"):
+                            port = self.server.server_address[1]
+                            allowed = (f"127.0.0.1:{port}", f"localhost:{port}")
+                            if (self.client_address[0] != "127.0.0.1" or self.headers.get("Host") not in allowed
+                                    or self.headers.get("Origin") != "http://" + self.headers["Host"]):
+                                raise ValueError("实机启动、头部锁定与回灌请从本机工作台操作")
+                        res = wb.bam_preview(data)
+                    elif path == "/api/mode":
                         res = wb.set_mode(str(data.get("mode", "twin_remote")), data.get("twin_target"))
                     elif path == "/api/connect":
                         res = wb.check_connection()

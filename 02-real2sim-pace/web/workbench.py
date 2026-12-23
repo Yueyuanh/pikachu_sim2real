@@ -184,6 +184,21 @@ class PaceWebWorkbench:
         self._log(f"已切换运行模式 -> {mode_zh}")
         return self.check_connection()
 
+    def bam_preview(self, data):
+        from . import bam_pipeline
+        action = data["action"]
+        if action in ("history", "load", "fit", "validate", "export", "delete"):
+            return bam_pipeline.process(data)
+        if action not in ("info", "status", "drive", "start", "stop", "head_lock", "clear_alarm"):
+            raise ValueError("未知 BAM 操作")
+        if action in ("start", "drive", "head_lock", "clear_alarm"):
+            if self._is_busy():
+                raise ValueError("请先结束当前 PACE 任务后再执行 BAM 操作")
+        res = post_twin_bridge("/api/pace/bam", data, twin_target=self.twin_target)
+        if action == "status":
+            bam_pipeline.save(res)
+        return res
+
     def check_connection(self) -> dict[str, Any]:
         if self.mode == "twin_remote":
             st = query_twin_bridge_status(self.twin_target)

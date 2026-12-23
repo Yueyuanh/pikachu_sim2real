@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pikachu V038 · Real2Sim BAM 舵机辨识工作台</title>
+  <link rel="stylesheet" href="/style.css" />
+  <style>
+    .bam-curve-tag { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; cursor: pointer; }
+    .bam-details { margin-top: 8px; }
+    .bam-details details {
+      border: 1px solid var(--border); border-radius: 9px; background: #fff;
+      margin-bottom: 6px; padding: 6px 10px;
+    }
+    .bam-details summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--ink-2); user-select: none; }
+    .bam-details pre {
+      margin: 6px 0 2px; padding: 8px 10px; background: var(--subcard); border-radius: 7px;
+      white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.65;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink-2);
+    }
+    .bam-head-lock {
+      margin-top: 12px; padding: 11px 12px; border-radius: 10px;
+      border: 1px solid var(--border); background: #fff;
+    }
+    .bam-head-lock.locked { border-color: #86efac; background: var(--green-soft); }
+    .bam-head-lock-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+    .bam-head-lock-head h4 { margin: 0; font-size: 13px; color: var(--ink-2); }
+    .bam-inline-select { padding: 4px 8px; font-size: 12px; border-radius: 7px; }
+    .bam-num { font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .bam-model-sub { display: block; font-size: 11px; color: var(--muted); font-weight: 500; }
+    .bam-legend { display: inline-flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--muted); align-items: center; }
+    .bam-legend b { font-weight: 700; }
+    .bam-row-rec { background: var(--green-soft) !important; }
+    .bam-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+    .bam-note { font-size: 12px; color: var(--muted); margin: 6px 0 0; line-height: 1.5; }
+    .bar-cell .bar-limit-bam { position: absolute; top: -3px; height: 14px; width: 2px; background: #475569; left: 66.6%; }
+  </style>
+</head>
+<body data-mode="twin_remote">
+  <!-- ============ TOP BAR ============ -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-dot"></div>
+      <div>
+        <div class="brand-title">Real2Sim BAM 辨识工作台</div>
+        <div class="brand-sub">Pikachu V038 · DSPower 位置舵机 M1–M6 自动选型</div>
+      </div>
+    </div>
+
+    <div class="mode-switch" role="tablist" aria-label="运行模式">
+      <button id="btn-mode-twin" class="mode-btn active" onclick="switchMode(false)">
+        <span class="mode-ico">◆</span> 数字孪生
+      </button>
+      <button id="btn-mode-hw" class="mode-btn" onclick="switchMode(true)">
+        <span class="mode-ico">◈</span> 实机硬件
+      </button>
+    </div>
+
+    <div class="top-actions">
+      <a class="btn btn-ghost btn-sm" href="/">← 返回 PACE</a>
+      <span id="conn-badge" class="badge badge-muted"><span class="dot"></span><span id="conn-badge-text">检测中…</span></span>
+      <a id="link-viser" class="btn btn-ghost btn-sm" href="http://127.0.0.1:8082" target="_blank" rel="noopener" title="打开数字孪生 3D 视图">3D 视图 ↗</a>
+      <button id="btn-toggle-guide" class="btn btn-ghost btn-sm" onclick="toggleGuide()" title="显示/隐藏本步操作说明">说明</button>
+      <button id="btn-stop" class="btn btn-estop" onclick="triggerStop()" title="立即中止当前采集并释放舵机扭矩">■ 急停 / 中止</button>
+    </div>
+  </header>
+
+  <!-- ============ JOB BAR ============ -->
+  <div id="job-bar-wrap" class="jobbar idle">
+    <div class="jobbar-inner">
+      <span id="job-state-ico" class="job-ico">●</span>
+      <span id="job-title" class="job-title">就绪</span>
+      <span id="job-msg" class="job-msg">按左侧步骤 1 → 6 依次操作。</span>
+      <span id="job-pct" class="job-pct"></span>
+      <button id="btn-job-stop" class="btn btn-xs btn-danger-soft hidden" onclick="triggerStop()">中止</button>
+    </div>
+    <div class="progress-track"><div id="job-progress" class="progress-bar"></div></div>
+  </div>
+
+  <div id="hw-mode-ribbon" class="hw-ribbon hidden">实机硬件模式 · 启动后所选舵机会转动，结束或中止将尝试失能该轴。请牢固支撑机构并备妥物理急停。</div>
+
+  <div class="layout">
+    <!-- ============ LEFT STEPPER ============ -->
+    <aside class="stepper">
+      <ol id="stepper-list" class="stepper-list">
+        <li data-step="1" onclick="gotoStep(1)"><span class="st-num">1</span><div><div class="st-title">连接与标定</div><div class="st-note" id="st-note-1">核对关节和装配</div></div></li>
+        <li data-step="2" onclick="gotoStep(2)"><span class="st-num">2</span><div><div class="st-title">方案与预检</div><div class="st-note" id="st-note-2">设置轨迹和时长</div></div></li>
+        <li data-step="3" onclick="gotoStep(3)"><span class="st-num">3</span><div><div class="st-title">采集数据</div><div class="st-note" id="st-note-3">训练包与验证包</div></div></li>
+        <li data-step="4" onclick="gotoStep(4)"><span class="st-num">4</span><div><div class="st-title">BAM 拟合</div><div class="st-note" id="st-note-4">延迟搜索与摩擦</div></div></li>
+        <li data-step="5" onclick="gotoStep(5)"><span class="st-num">5</span><div><div class="st-title">独立验证</div><div class="st-note" id="st-note-5">误差相图与选型</div></div></li>
+        <li data-step="6" onclick="gotoStep(6)"><span class="st-num">6</span><div><div class="st-title">导出回灌</div><div class="st-note" id="st-note-6">写入独立配置</div></div></li>
+      </ol>
+
+      <div class="session-card">
+        <div class="session-title">当前工作上下文</div>
+        <dl class="session-dl">
+          <dt>模式</dt><dd id="ctx-mode">—</dd>
+          <dt>采集对象</dt><dd id="ctx-target">—</dd>
+          <dt id="ctx-head-dt" class="hidden">头部 0° 锁</dt><dd id="ctx-head" class="hidden">—</dd>
+          <dt>训练集</dt><dd id="ctx-train">—</dd>
+          <dt>验证集</dt><dd id="ctx-val">—</dd>
+          <dt>推荐模型</dt><dd id="ctx-fit">—</dd>
+        </dl>
+      </div>
+    </aside>
+
+    <!-- ============ MAIN PANELS ============ -->
+    <main class="panels">
+
+      <!-- STEP 1 -->
+      <section class="panel active" data-panel="1">
+        <div class="panel-head">
+          <div>
+            <div class="panel-kicker">步骤 1 / 6</div>
+            <h2>连接通道、标定与头部 0° 锁定</h2>
+            <p class="hint twin-only">复用 PACE 主工作台的数字孪生桥（3D 视图在独立窗口打开），选择单颗 DSPower 舵机及其实际装配状态。</p>
+            <p class="hint hw-only">通过本机数字孪生同步镜像连接 DSPower 舵机。实机前须确认 BUG-077 角度比例、零点与方向；辨识 <code>head_yaw</code> 时允许使能锁定 <code>head_pitch / head_roll</code> 于 0°。</p>
+          </div>
+          <button id="btn-refresh" class="btn btn-primary" onclick="refreshAll()">重新检测连接</button>
+        </div>
+
+        <div class="grid-2">
+          <div class="subcard">
+            <h3>连接状态</h3>
+            <div id="conn-detail" class="status-box">等待检测…</div>
+            <p class="bam-note">数字孪生默认位于 <code>http://127.0.0.1:8082</code>。两个模式都通过主工作台的数字孪生桥通信，无需切换 PACE 主工作台模式。</p>
+            <ul id="hw-req-list" class="req-list hw-only mt-10"></ul>
+          </div>
+
+          <div class="subcard">
+            <h3>采集对象与装配</h3>
+            <div class="grid-2">
+              <label class="field">目标舵机
+                <select id="sel-joint" onchange="onJointChanged()"></select>
+              </label>
+              <label class="field">实际装配
+                <select id="sel-load" onchange="onLoadChanged()">
+                  <option value="mounted">带机构</option>
+                  <option value="free">空载</option>
+                </select>
+              </label>
+            </div>
+            <p class="bam-note">也可在下表逐轴切换装配；更换装配会自动切换对应录包列表与推荐结果。</p>
+
+            <!-- head_yaw 上游锁定卡片 -->
+            <div id="head-lock-card" class="bam-head-lock hidden">
+              <div class="bam-head-lock-head">
+                <h4>头部上游 0° 锁定（head_pitch / head_roll）</h4>
+                <span id="head-lock-badge" class="badge badge-muted"><span class="dot"></span><span id="head-lock-badge-text">未锁定</span></span>
+              </div>
+              <div id="head-lock-detail" class="status-box">正在读取头部状态…</div>
+
+              <div class="twin-only mt-10">
+                <div class="bam-controls">
+                  <button id="btn-sim-head-lock" class="btn btn-teal btn-sm" onclick="toggleHeadLock(true)">锁定 head_pitch / head_roll 于 0°</button>
+                  <button id="btn-sim-head-unlock" class="btn btn-ghost btn-sm" onclick="toggleHeadLock(false)">释放锁定</button>
+                </div>
+                <p class="bam-note">仿真下将两颗达妙头部关节置零锁定，保证 <code>head_yaw</code> 旋转轴竖直、重力矩为零。</p>
+              </div>
+
+              <div class="hw-only mt-10">
+                <div id="head-lock-arm-box" class="warn-bar">
+                  <label class="check-inline">
+                    <input id="cb-head-lock-safe" type="checkbox" />
+                    <span><strong>头部锁定安全确认：</strong>已托稳 2 kg 头部并确认 <code>head_pitch / head_roll</code> 归零路径净空，允许以档案安全 PD 柔和使能锁定在 0°。</span>
+                  </label>
+                  <div class="form-row mt-8">
+                    <button id="btn-hw-head-lock" class="btn btn-primary btn-sm" onclick="toggleHeadLock(true)">使能锁定 0°</button>
+                  </div>
+                </div>
+                <div class="bam-controls mt-8">
+                  <button id="btn-hw-head-unlock" class="btn btn-danger-soft btn-sm" onclick="toggleHeadLock(false)">释放头部锁定（请先托住头部）</button>
+                </div>
+                <p class="bam-note">采集结束或中止时<strong>仅释放舵机扭矩，不会自动失能头部</strong>，防止未托举坠落。急停或手动点击上方释放按钮才会失能两颗头部电机。</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="subcard mt-14">
+          <div class="subcard-head">
+            <h3>三颗 DSPower 舵机 · 连接与标定总览</h3>
+            <span class="hint-sm">默认：1 号 head_yaw（带头）/ 2 号 tail_pitch（空载）/ 3 号 tail_yaw（空载）</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>关节</th>
+                  <th>装配</th>
+                  <th>软限位</th>
+                  <th>实机反馈</th>
+                  <th>零点标定</th>
+                  <th>最近推荐 · 验证 RMSE</th>
+                </tr>
+              </thead>
+              <tbody id="axes-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel-foot">
+          <span></span>
+          <button class="btn btn-primary" onclick="gotoStep(2)">下一步：方案与预检 →</button>
+        </div>
+      </section>
+
+      <!-- STEP 2 -->
+      <section class="panel" data-panel="2">
+        <div class="panel-head">
+          <div>
+            <div class="panel-kicker">步骤 2 / 6</div>
+            <h2>采集方案配置与限位预检</h2>
+            <p class="hint">训练包与验证包须采用不同轨迹（或不同幅频），确保独立验证不是“背答案”。</p>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="subcard">
+            <h3>实验方案配置</h3>
+            <div class="grid-2">
+              <label class="field sim-only">仿真真值摩擦模型
+                <select id="sel-model"></select>
+              </label>
+              <label class="field">训练轨迹
+                <select id="sel-wave"></select>
+              </label>
+              <label class="field">验证轨迹
+                <select id="sel-other"></select>
+              </label>
+              <label class="field">单侧幅度 (°)
+                <input type="number" id="in-amplitude" min="0.5" max="20" step="0.5" value="5" />
+              </label>
+            </div>
+
+            <label class="field mt-12">单包时长 <span class="muted" id="duration-hint">(仿真 2–30 s / 实机 8–30 s)</span>
+              <div class="range-row">
+                <input id="in-duration-range" type="range" min="2" max="30" step="1" value="6" oninput="syncDuration(this.value)" />
+                <input id="in-duration" type="number" min="2" max="30" step="1" value="6" class="w-90" oninput="syncDuration(this.value, true)" />
+                <span class="unit">s</span>
+              </div>
+            </label>
+
+            <details class="adv sim-only mt-12">
+              <summary>高级仿真参数（频率 / 指令延迟 / 回灌来源）</summary>
+              <div class="grid-3 mt-8">
+                <label class="field">正弦 / 扫频终点 (Hz)
+                  <input type="number" id="in-frequency" min="0.1" max="2" step="0.1" value="0.6" />
+                </label>
+                <label class="field">仿真指令延迟 (ms)
+                  <input type="number" id="in-delay" min="0" max="100" step="5" value="20" />
+                </label>
+                <label class="field">仿真参数来源
+                  <select id="sel-profile">
+                    <option value="">名义模型</option>
+                    <option value="SIMULATED">仿真回灌</option>
+                    <option value="HARDWARE">实机回灌</option>
+                  </select>
+                </label>
+              </div>
+              <p class="bam-note">选择回灌后，仿真器使用对应 YAML 中已保存的模型与延迟；辨识拟合仍独立从固定初值出发。</p>
+            </details>
+          </div>
+
+          <div class="col-stack">
+            <div class="subcard">
+              <div class="subcard-head">
+                <h3>轨迹与软限位预检</h3>
+                <button id="btn-preflight" class="btn btn-primary btn-sm" onclick="runPreflight()">运行预检</button>
+              </div>
+              <div id="preflight-box" class="status-box">尚未对当前方案运行预检。</div>
+              <p class="bam-note">预检核对连接模式、软限位与轨迹组合；实机每段下发前仍会实时复查设备限位与机构干涉。</p>
+            </div>
+
+            <div class="subcard hw-only">
+              <h3>实机电流中止阈值 <span class="tag tag-hw">实机必填</span></h3>
+              <label class="field">现场确认电流阈值 (mA)
+                <input type="number" id="in-current" min="1" placeholder="按实装规格填写，例如 1500" />
+              </label>
+              <p class="bam-note">DS-R003E 规格书勾选<strong>无过流保护</strong>，且软件按轮询电流判断、短时峰值可能漏采；现场务必有人值守并备妥物理急停。</p>
+            </div>
+
+            <div class="subcard sim-only">
+              <h3>标称执行器假设（仿真参考）</h3>
+              <div id="spec-box" class="status-box status-info">等待读取名义参数…</div>
+              <p class="bam-note">当前 <code>nominal_actuators.yaml</code> 中 DSPower 堵转力矩与空载转速含 TODO；实机确认型号并完成辨识前仅作参考。</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-foot">
+          <button class="btn btn-ghost" onclick="gotoStep(1)">← 上一步</button>
+          <button class="btn btn-primary" onclick="gotoStep(3)">下一步：采集数据 →</button>
+        </div>
+      </section>
+
+      <!-- STEP 3 -->
+      <section class="panel" data-panel="3">
+        <div class="panel-head">
+          <div>
+            <div class="panel-kicker">步骤 3 / 6</div>
+            <h2>采集训练集与独立验证集</h2>
+            <p class="hint">可单独采集训练包与验证包，也可一键连续采集并自动完成 M1–M6 拟合与验证选型。</p>
+          </div>
+        </div>
+
+        <div class="collect-top">
+          <div class="subcard">
+            <h3>采集前检查</h3>
+            <ul id="collect-readiness" class="req-list"></ul>
+            <div id="collect-summary" class="kv-line mt-8"></div>
+          </div>
+
+          <div class="subcard">
+            <h3>本次采集计划</h3>
+            <div id="pair-status" class="pair-status"></div>
+
+            <div class="warn-bar hw-only mt-10">
+              <label class="check-inline">
+                <input id="cb-scale" type="checkbox" />
+                <span>已核实现场角度比例（BUG-077）、零点和正方向</span>
+              </label>
+              <label class="check-inline mt-8">
+                <input id="cb-safe" type="checkbox" />
+                <span>已确认装配、支撑负载、运动净空、电流阈值及物理急停；<strong>启动后将自动在当前位置开启本轴保持扭矩，结束或中止自动释放该轴扭矩</strong>（每次采集后自动复位）</span>
+              </label>
+            </div>
+
+            <div class="action-bar mt-12">
+              <button id="btn-train" class="btn btn-primary btn-lg" onclick="startCollect('train')">采集训练集</button>
+              <button id="btn-val" class="btn btn-teal btn-lg" onclick="startCollect('validation')">采集验证集</button>
+            </div>
+            <button id="btn-both" class="btn btn-outline w-full mt-8" onclick="runCollectAndSelect()">◆ 一次采集并自动选型</button>
+          </div>
+        </div>
+
+        <div class="grid-2 mt-14">
+          <div class="subcard">
+            <div class="subcard-head">
+              <h3>跟踪波形 <span class="muted">(目标虚线 · 采集实线)</span></h3>
+              <span id="trace-meta" class="badge badge-muted">等待采样</span>
+            </div>
+            <div class="chart-box"><canvas id="chart-trace"></canvas></div>
+          </div>
+
+          <div class="subcard">
+            <div class="subcard-head">
+              <h3>历史录包</h3>
+              <div class="seg-mini" id="ds-filter">
+                <button data-f="scope" class="active" onclick="setDsFilter('scope')">当前对象</button>
+                <button data-f="all" onclick="setDsFilter('all')">全部</button>
+              </div>
+            </div>
+            <div class="table-wrap max-h-300">
+              <table>
+                <thead><tr><th>时间</th><th>对象 / 装配</th><th>模型 / 轨迹</th><th>帧数</th><th class="ta-r">操作</th></tr></thead>
+                <tbody id="history-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-foot">
+          <button class="btn btn-ghost" onclick="gotoStep(2)">← 上一步</button>
+          <button class="btn btn-primary" onclick="gotoStep(4)">下一步：BAM 拟合 →</button>
+        </div>
+      </section>
+
+      <!-- STEP 4 -->
+      <section class="panel" data-panel="4">
+        <div class="panel-head">
+          <div>
+            <div class="panel-kicker">步骤 4 / 6</div>
+            <h2>BAM 六模型拟合（M1–M6）</h2>
+            <p class="hint">两阶段联合延迟搜索（0–100 ms，粗搜 10 ms + 细搜 5 ms）结合嵌套子模型热启动（M1 → M2/M3 → M4 → M5 → M6），所有初始 RMSE 均以固定独立初值计算。</p>
+          </div>
+        </div>
+
+        <div class="subcard">
+          <div class="grid-fit">
+            <label class="field">训练集录包
+              <select id="sel-train" onchange="onTrainSelectChanged()"></select>
+            </label>
+            <div class="field-btn">
+              <button id="btn-fit" class="btn btn-primary btn-lg" onclick="fitAll()">拟合 M1–M6</button>
+            </div>
+          </div>
+          <div id="fit-meta" class="status-box mt-10">请选择一份训练包并点击「拟合 M1–M6」。</div>
+        </div>
+
+        <div class="subcard mt-14">
+          <div class="subcard-head">
+            <h3>M1–M6 训练拟合对比 <span class="muted">(角度误差 °)</span></h3>
+            <span class="bam-legend"><b style="color:#2563eb">目标</b><b style="color:#0d9488">采集</b><span id="fit-delays-note"></span></span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>曲线 / 模型</th>
+                  <th>延迟</th>
+                  <th>残差次数</th>
+                  <th>初始 RMSE</th>
+                  <th>训练 RMSE</th>
+                  <th>MAE</th>
+                  <th>峰值</th>
+                  <th>状态</th>
+                </tr>
+              </thead>
+              <tbody id="fit-scores-tbody"></tbody>
+            </table>
+          </div>
+          <p class="bam-note">勾选左侧复选框在下方曲线图中叠加对比各模型回放；展开下方折叠项可查看每个参数的 <code>独立初值 → 拟合值</code> 及不可区分原因。</p>
+        </div>
+
+        <div class="grid-2 mt-14">
+          <div class="subcard">
+            <div class="subcard-head">
+              <h3>训练回放曲线 <span class="muted">(°)</span></h3>
+              <span id="fit-chart-meta" class="badge badge-muted">待拟合</span>
+            </div>
+            <div class="chart-box"><canvas id="chart-fit"></canvas></div>
+          </div>
+
+          <div class="subcard">
+            <h3>参数明细（独立初值 → 终值）</h3>
+            <div id="fit-params-details" class="bam-details">
+              <p class="hint-sm">完成拟合后在此展开查看 M1–M6 参数。</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-foot">
+          <button class="btn btn-ghost" onclick="gotoStep(3)">← 上一步</button>
+          <button class="btn btn-primary" onclick="gotoStep(5)">下一步：独立验证 →</button>
+        </div>
+      </section>
+
+      <!-- STEP 5 -->
+      <section class="panel" data-panel="5">
+        <div class="panel-head">
+          <div>
+            <div class="panel-kicker">步骤 5 / 6</div>
+            <h2>独立验证、误差相图与自动选型</h2>
+            <p class="hint">六个模型共用同一份未参与训练的验证包。仅已收敛、训练灵敏度满列秩且训练/验证 RMSE 均 ≤ 2.0° 的候选参与推荐；验证误差在最优值 1.01× 以内优先参数少的模型。</p>
+          </div>
+        </div>
+
+        <div class="subcard">
+          <div class="grid-fit">
+            <label class="field">独立验证包（同来源、同轴、同装配、不同轨迹或幅频）
+              <select id="sel-validation" onchange="onValSelectChanged()"></select>
+            </label>
+            <div class="field-btn">
+              <button id="btn-validate" class="btn btn-primary btn-lg" onclick="validateAll()">对比六个模型并推荐</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="val-verdict" class="verdict hidden mt-14"></div>
+
+        <div class="grid-2 mt-14">
+          <div class="subcard">
+            <div class="subcard-head">
+              <h3>验证回放曲线 <span class="muted">(目标虚线 · 实测实线)</span></h3>
+              <span id="val-chart-meta" class="badge badge-muted">待验证</span>
+            </div>
+            <div class="chart-box"><canvas id="chart-val"></canvas></div>
+          </div>
+
+          <div class="subcard">
+            <div class="subcard-head">
+              <h3>误差相图 <span class="muted">(Δq vs Δq̇ · 初始 → 推荐)</span></h3>
+              <span id="phase-improvement" class="badge badge-muted">待验证</span>
+            </div>
+            <div class="chart-box"><canvas id="chart-phase"></canvas></div>
+            <p class="bam-note">越聚拢在原点 (0, 0) 越好：橙点为独立初值回放误差，蓝点为推荐模型回放误差；左右展开 = 延迟/增益失配，零速裂瓣 = 静摩擦/Stribeck 失配。</p>
+          </div>
+        </div>
+
+        <div class="subcard mt-14">
+          <h3>M1–M6 独立验证门禁（门限 2.0°）</h3>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>曲线 / 模型</th>
+                  <th>延迟</th>
+                  <th>训练 RMSE</th>
+                  <th>验证 RMSE</th>
+                  <th class="w-40p">相对门限 2.0°</th>
+                  <th>峰值</th>
+                  <th>状态</th>
+                </tr>
+              </thead>
+              <tbody id="val-scores-tbody"></tbody>
+            </table>
+          </div>
+          <p class="bam-note sim-only">提示：仿真采用无噪声同公式模型，误差可低至 <code>e-11°</code>（即 ×10⁻¹¹）；实机精度须由真实硬件验证包评估。</p>
+          <p class="bam-note" id="zero-g-note" hidden>提示：当前关节在当前姿态下重力矩接近零（例如 <code>head_yaw</code> 竖直位），M3–M6 中的外载摩擦项缺少有效激励，被判定为「参数不可区分」属正常物理现象。</p>
+        </div>
+
+        <div class="panel-foot">
+          <button class="btn btn-ghost" onclick="gotoStep(4)">← 上一步</button>
+          <button class="btn btn-primary" onclick="gotoStep(6)">下一步：导出回灌 →</button>
+        </div>
+      </section>
+
+      <!-- STEP 6 -->
+      <section class="panel" data-panel="6">
+        <div class="panel-head">
+          <div>
+            <div class="panel-kicker">步骤 6 / 6</div>
+            <h2>参数回灌与独立配置总览</h2>
+            <p class="hint">按数据来源隔离保存：仿真仅写入 <code>configs/actuators/bam_simulated.yaml</code>，实机仅写入 <code>configs/actuators/identified_bam.yaml</code>，绝不覆盖达妙 PACE 参数或设备寄存器。</p>
+          </div>
+        </div>
+
+        <div class="subcard">
+          <div class="subcard-head">
+            <h3>回灌预览</h3>
+            <label class="form-row">
+              <span class="small muted">导出模型</span>
+              <select id="sel-export-model" class="bam-inline-select" onchange="renderExportPanel()"></select>
+            </label>
+          </div>
+          <div id="export-meta" class="status-box mb-8">请先完成拟合与独立验证。</div>
+          <div class="table-wrap max-h-240">
+            <table>
+              <thead><tr><th>参数</th><th>独立初值</th><th>拟合终值</th><th>说明</th></tr></thead>
+              <tbody id="export-params-tbody"></tbody>
+            </table>
+          </div>
+
+          <label class="check-inline mt-12">
+            <input id="cb-approve" type="checkbox" onchange="render()" />
+            <span id="approve-label">确认仅更新当前关节与装配组合（其他条目保留）</span>
+          </label>
+          <div class="action-bar mt-12">
+            <button id="btn-export" class="btn btn-secondary btn-lg" onclick="doExport()">写入独立 BAM 配置</button>
+          </div>
+          <div id="export-box" class="status-box hidden mt-10"></div>
+        </div>
+
+        <div class="subcard mt-14">
+          <div class="subcard-head">
+            <h3>当前已保存 BAM 配置总览</h3>
+            <span id="profiles-file-label" class="badge badge-muted">—</span>
+          </div>
+          <div class="table-wrap max-h-300">
+            <table>
+              <thead><tr><th>关节</th><th>装配</th><th>模型</th><th>延迟</th><th>惯量 (kg·m²)</th><th>验证 RMSE</th><th>ID</th></tr></thead>
+              <tbody id="profiles-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel-foot">
+          <button class="btn btn-ghost" onclick="gotoStep(5)">← 上一步</button>
+          <span></span>
+        </div>
+      </section>
+    </main>
+
+    <!-- ============ RIGHT CONTEXT GUIDE ============ -->
+    <aside id="guide" class="guide">
+      <div class="guide-head">
+        <div>
+          <div class="guide-title" id="guide-title">操作说明</div>
+          <div class="guide-sub">干什么 · 点哪里 · 怎么看正常</div>
+        </div>
+        <button class="btn btn-xs btn-ghost" onclick="toggleGuide()">✕</button>
+      </div>
+      <div class="guide-body" id="guide-body"></div>
+      <div class="guide-foot">
+        <strong>总思路：</strong>先在「数字孪生」验证 M1–M6 选型流程，再切「实机硬件」核实角度比例与安全条件后现场操作。中止/急停随时可用。
+      </div>
+    </aside>
+  </div>
+
+  <!-- ============ LOG DOCK ============ -->
+  <div id="log-dock" class="log-dock">
+    <div class="log-dock-head" onclick="toggleLogDock()">
+      <span class="log-dock-title">运行日志</span>
+      <span id="log-last" class="log-last"></span>
+      <span id="log-toggle-ico" class="log-toggle">▲</span>
+    </div>
+    <div id="log-box" class="log-box"></div>
+  </div>
+
+  <div id="toasts" class="toasts"></div>
+
+  <script src="/bam.js"></script>
+</body>
+</html>
