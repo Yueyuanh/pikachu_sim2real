@@ -394,11 +394,13 @@ actuators:
 controllers:
   biped:
     onnx_path: models/biped.onnx
-    onnx_sha256: d625c84b8c976e31b6d344c1d75ef6e6ae03f69f9e07ef460410b510552d659e
-    task_id: Mjlab-Velocity-Flat-Pikachu-V038-Biped-PaceV2-Body01-ZeroBias-MassComFrictionDR-Path
-    experiment: E10-R03-26-12-22
-    checkpoint_rel: logs/pace/pikachu_v038/velocity/V2/biped/R03-straight-travel/checkpoints/model_2999.pt
-    checkpoint_sha256: abeb766a55b958e0472a4c434c827db84cc8a57bfb037582ca5eff92c6d05587
+    onnx_sha256: 448452dcb7292bf6600652b23e2c38af1fc12575d6a14b559d0ae63e872405da
+    task_id: Mjlab-Velocity-Flat-Pikachu-V038-Biped-PaceV2-Body01-ZeroBias-MassComFrictionDR-Pivot
+    experiment: E10-R08-26-12-22
+    behavior: V2 Body01 biped R08 pivot-start model_2750 (default, independent 927/928
+      & 10-dir omni 20/20)
+    checkpoint_rel: logs/pace/pikachu_v038/velocity/V2/biped/R08-pivot-start/checkpoints/model_2750.pt
+    checkpoint_sha256: 59a04f71ca53576ba250eda4cf5f0199d933369e9512ae81ec67c8915d55003a
     obs_dim: 87
     action_dim: 23
     parity_max_diff: 2.146e-05
@@ -469,14 +471,16 @@ controllers:
     - 0.0
   crawl:
     onnx_path: models/crawl.onnx
-    onnx_sha256: 6f0aa7da9c082baa45996de3b2c97a2bd5c52cb5242472327de68446a88ed163
-    task_id: Mjlab-Velocity-Flat-Pikachu-V038-Crawl-PaceV2-Body01-ZeroBias-MassComFrictionDR
-    experiment: E11-R02-26-12-22
-    checkpoint_rel: logs/pace/pikachu_v038/velocity/V2/crawl/R02-mass-com-friction-dr/checkpoints/model_2750.pt
-    checkpoint_sha256: 8baaaca5a5a0d82a4d9b9dc7d677290018dfca403a6609f4e07adf0566a9951c
+    onnx_sha256: e85b349ffb19aa818e105c9db1b667911385ddc6b9f69195950f6c131b435131
+    task_id: Mjlab-Velocity-Flat-Pikachu-V038-Crawl-PaceV2-Body01-ZeroBias-MassComFrictionDR-PhaseStop
+    experiment: E11-R04-26-12-22
+    behavior: V2 Body01 crawl R04 phase-stop model_3250 (fixed & phase-offset stop
+      20/20)
+    checkpoint_rel: logs/pace/pikachu_v038/velocity/V2/crawl/R04-phase-stop/checkpoints/model_3250.pt
+    checkpoint_sha256: 7ef60d604860208ec03bbd71aad9180e1d17e789c963ae2581da3b034f779154
     obs_dim: 83
     action_dim: 23
-    parity_max_diff: 1.526e-05
+    parity_max_diff: 1.907e-05
     obs_terms:
     - name: base_lin_vel
       func: heading_lin_vel
@@ -547,6 +551,7 @@ controllers:
     onnx_sha256: e6024d4b4df7999d624f1ce79f494bd3b2f2c72174b25a8ef77a2376d9cb6280
     task_id: Mjlab-Tracking-Flat-Pikachu-V038-Down-PaceV2-Body01-ZeroBias-MassComFrictionDR
     experiment: E12-R02-26-12-22
+    behavior: V2 Body01 transition-down R02 model_1250 (20/20 nominal & DR)
     checkpoint_rel: logs/pace/pikachu_v038/tracking/V2/transition-down/R02-mass-com-friction-dr/checkpoints/model_1250.pt
     checkpoint_sha256: cc54527f3ddd9889e39d35a1aeec965bc98024592f3d7b8848921f4cc48b5d9b
     obs_dim: 130
@@ -622,6 +627,8 @@ controllers:
     onnx_sha256: 9c39834856efc909eabbbcc59f4e75d75af95ecfcacbc25e4f79535abe5d8f8a
     task_id: Mjlab-Tracking-Flat-Pikachu-V038-Up-PaceV2-Body01-ZeroBias-MassComFrictionDR
     experiment: E13-R02-26-12-22
+    behavior: V2 Body01 transition-up R02 recommended model_1750 (20/20 nominal &
+      DR)
     checkpoint_rel: logs/pace/pikachu_v038/tracking/V2/transition-up/R02-mass-com-friction-dr/checkpoints/model_1750.pt
     checkpoint_sha256: d02325cb621fd17d858a7bfe6d39b3537176f74d3a7d416dc99776a6e4b6090e
     obs_dim: 130

@@ -12,8 +12,8 @@
 ├── v038_pace_transitions.yaml   # 4 模型连续门控与刹停热更新参数
 ├── v038_pace_safety_guard.yaml  # 安全围栏热更新参数
 ├── models/
-│   ├── biped.onnx               # E10-R03 model_2999.pt (obs=87, act=23)
-│   ├── crawl.onnx               # E11-R02 model_2750.pt (obs=83, act=23)
+│   ├── biped.onnx               # E10-R08 model_2750.pt (obs=87, act=23)
+│   ├── crawl.onnx               # E11-R04 model_3250.pt (obs=83, act=23)
 │   ├── transition_down.onnx     # E12-R02 model_1250.pt (obs=130, act=23)
 │   └── transition_up.onnx       # E13-R02 model_1750.pt (obs=130, act=23)
 ├── motions/
