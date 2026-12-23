@@ -35,6 +35,7 @@ class StandaloneRunConfig:
     settle_steps: int = 0
     head_backlash: bool = True
     head_backlash_deg: float = 1.0
+    head_yaw_lock: bool = False
     transitions_yaml: str | None = None
     safety_yaml: str | None = None
 
@@ -51,10 +52,11 @@ def build_standalone_runtime(cfg: StandaloneRunConfig):
     backlash_status = (
         f"ON ({cfg.head_backlash_deg:.1f}°)" if cfg.head_backlash else "OFF"
     )
+    yaw_lock_status = "ON (0°)" if cfg.head_yaw_lock else "OFF"
     print(
         f"[04-sim2sim-onnx] Loaded {bundle.bundle_id} | {info['pace_version']} | "
         f"mass={info['total_mass_kg']:.5f} kg | dm_motors={info['verified_dm_motors']} | "
-        f"head_backlash={backlash_status}"
+        f"head_backlash={backlash_status} | head_yaw_lock={yaw_lock_status}"
     )
     transitions_yaml = (
         Path(cfg.transitions_yaml) if cfg.transitions_yaml else bundle.default_transitions_yaml
@@ -94,7 +96,7 @@ def build_standalone_runtime(cfg: StandaloneRunConfig):
 
     print("[04-sim2sim-onnx] strictly 4 PACE V2 models (continuous gating)")
     for name, cm in bundle.controllers.items():
-        print(f"  {name:16s} obs={cm.obs_dim:4d} act={cm.action_dim:3d} onnx={cm.onnx_path}")
+        print(f"  {name:16s} [{cm.version_label()}] obs={cm.obs_dim:4d} act={cm.action_dim:3d} onnx={cm.onnx_path}")
 
     safety = SafetyPolicy(
         gated,
@@ -102,6 +104,7 @@ def build_standalone_runtime(cfg: StandaloneRunConfig):
         effort_limits=env.effort_limits,
         dt=bundle.step_dt,
         safety_yaml=safety_yaml,
+        head_yaw_lock=cfg.head_yaw_lock,
     )
     return env, safety
 

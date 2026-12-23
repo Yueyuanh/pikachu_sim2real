@@ -1,6 +1,7 @@
 """Pure-NumPy disturbance forces for standalone 04-sim2sim-onnx.
 
-Ports sim2sim_gate / ViserPlayViewer's Controlled Push module 1:1 and adds
+Ports sim2sim_gate / ViserPlayViewer's Controlled Push module (using standard
+``base_link`` horizontal XY axes: ``+X`` forward, ``+Y`` left) and adds
 mjswan-style damped spring mouse-drag forces. Zero dependency on mjlab or torch.
 """
 
@@ -37,12 +38,12 @@ DIRECTION_NAMES = ("+X", "-X", "+Y", "-Y", "+wZ", "-wZ")
 def link_wrench_from_direction(
     direction: str, force_n: float, yaw_torque_nm: float
 ) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
-    """Map UI direction to robot link-frame force & world yaw torque."""
+    """Map UI direction to ``base_link``-frame XY force (+X fwd, +Y left) & world yaw torque."""
     force_by_direction = {
-        "+X": (0.0, force_n, 0.0),
-        "-X": (0.0, -force_n, 0.0),
-        "+Y": (force_n, 0.0, 0.0),
-        "-Y": (-force_n, 0.0, 0.0),
+        "+X": (force_n, 0.0, 0.0),
+        "-X": (-force_n, 0.0, 0.0),
+        "+Y": (0.0, force_n, 0.0),
+        "-Y": (0.0, -force_n, 0.0),
     }
     torque_by_direction = {
         "+wZ": (0.0, 0.0, yaw_torque_nm),
@@ -59,22 +60,35 @@ def link_xy_vector_to_world_horizontal(
     body_xmat: np.ndarray,
     eps: float = 1e-6,
 ) -> np.ndarray:
-    """Rotate a link-XY vector into the world horizontal plane preserving norm."""
+    """Rotate a ``base_link`` XY vector into the world horizontal plane preserving norm.
+
+    Builds an orthonormal horizontal basis ``(fwd_xy, left_xy)`` from the link's
+    ``+Y`` axis first (``fwd_xy = left_xy × world_z``), so heading remains continuous
+    without collapsing or flipping sign when ``base_link`` pitches to/past 90° in crawl.
+    Falls back to projecting ``+X`` onto world XY if the robot is rolled ±90° onto its side.
+    """
     vec = np.asarray(vector_link, dtype=np.float64).reshape(3)
-    magnitude = float(np.linalg.norm(vec))
+    xy = vec[:2]
+    magnitude = float(np.linalg.norm(xy))
     if magnitude <= eps:
         return np.zeros(3, dtype=np.float64)
     rot = np.asarray(body_xmat, dtype=np.float64).reshape(3, 3)
-    rotated = rot @ vec
-    horizontal = np.array([rotated[0], rotated[1], 0.0], dtype=np.float64)
-    h_norm = float(np.linalg.norm(horizontal))
-    if h_norm > eps:
-        return (horizontal / h_norm) * magnitude
-    fallback = np.array([vec[0], vec[1], 0.0], dtype=np.float64)
-    f_norm = float(np.linalg.norm(fallback))
-    if f_norm <= eps:
-        return np.zeros(3, dtype=np.float64)
-    return (fallback / f_norm) * magnitude
+    y_horiz = rot[:2, 1]
+    y_norm = float(np.linalg.norm(y_horiz))
+    if y_norm > eps:
+        left_xy = y_horiz / y_norm
+        fwd_xy = np.array([left_xy[1], -left_xy[0]], dtype=np.float64)
+    else:
+        x_horiz = rot[:2, 0]
+        x_norm = float(np.linalg.norm(x_horiz))
+        if x_norm > eps:
+            fwd_xy = x_horiz / x_norm
+            left_xy = np.array([-fwd_xy[1], fwd_xy[0]], dtype=np.float64)
+        else:
+            fwd_xy = np.array([1.0, 0.0], dtype=np.float64)
+            left_xy = np.array([0.0, 1.0], dtype=np.float64)
+    horiz_xy = xy[0] * fwd_xy + xy[1] * left_xy
+    return np.array([horiz_xy[0], horiz_xy[1], 0.0], dtype=np.float64)
 
 
 @dataclass

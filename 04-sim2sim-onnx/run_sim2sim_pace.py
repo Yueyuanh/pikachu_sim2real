@@ -74,6 +74,12 @@ def main() -> int:
         help="Enable head_pitch backlash model (default: True; pass --no-head-backlash to disable)",
     )
     parser.add_argument("--head-backlash-deg", type=float, default=1.0)
+    parser.add_argument(
+        "--head-yaw-lock",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Lock head_yaw_joint target to 0 rad (default: False)",
+    )
     parser.add_argument("--transitions-yaml", default=None)
     parser.add_argument("--safety-yaml", default=None)
     args = parser.parse_args()
@@ -94,6 +100,7 @@ def main() -> int:
         settle_steps=args.settle_steps,
         head_backlash=args.head_backlash,
         head_backlash_deg=args.head_backlash_deg,
+        head_yaw_lock=args.head_yaw_lock,
         transitions_yaml=args.transitions_yaml,
         safety_yaml=args.safety_yaml,
     )

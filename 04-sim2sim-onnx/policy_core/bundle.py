@@ -22,6 +22,16 @@ class ControllerMeta:
     action_dim: int
     default_joint_pos: np.ndarray  # (23,) float32
     action_scale: np.ndarray       # (23,) float32
+    experiment: str = ""
+    checkpoint_rel: str = ""
+
+    def version_label(self) -> str:
+        parts = self.experiment.split("-")
+        exp_short = "-".join(parts[:2]) if len(parts) >= 2 else self.experiment
+        ckpt_stem = Path(self.checkpoint_rel).stem if self.checkpoint_rel else ""
+        if exp_short and ckpt_stem:
+            return f"{exp_short} · {ckpt_stem}"
+        return exp_short or ckpt_stem or self.onnx_path.name
 
 
 @dataclass(frozen=True)
@@ -70,6 +80,8 @@ def load_bundle(bundle_dir: Path | str = DEFAULT_BUNDLE_DIR) -> BundleMeta:
             action_dim=int(info["action_dim"]),
             default_joint_pos=np.array(info["default_joint_pos"], dtype=np.float32),
             action_scale=np.array(info["action_scale"], dtype=np.float32),
+            experiment=str(info.get("experiment", "")),
+            checkpoint_rel=str(info.get("checkpoint_rel", "")),
         )
 
     motions = {}

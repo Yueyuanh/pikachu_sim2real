@@ -463,43 +463,51 @@ class StandaloneViserViewer:
             self._geom_body_ids[gid] = int(m.geom_bodyid[gid])
         dummy_pts = np.array([[[0.0, 0.0, 0.0], [0.0, 0.0, 0.01]]], dtype=np.float32)
         self._drag_grab_dot = s.scene.add_icosphere(
-            "/disturbance/drag_grab", radius=0.016, color=(255, 200, 30), visible=False
+            "/disturbance/drag_grab", radius=0.022, color=(255, 200, 30), visible=False
         )
         self._drag_target_dot = s.scene.add_icosphere(
-            "/disturbance/drag_target", radius=0.014, color=(40, 210, 255), visible=False
+            "/disturbance/drag_target", radius=0.018, color=(40, 210, 255), visible=False
         )
         self._drag_arrow = s.scene.add_arrows(
             "/disturbance/drag_arrow",
             points=dummy_pts,
             colors=np.array([[255, 90, 45]], dtype=np.uint8),
-            shaft_radius=0.008,
-            head_radius=0.018,
-            head_length=0.032,
+            shaft_radius=0.014,
+            head_radius=0.032,
+            head_length=0.065,
             visible=False,
         )
         self._push_anchor_dot = s.scene.add_icosphere(
-            "/disturbance/push_anchor", radius=0.018, color=(255, 217, 25), visible=False
+            "/disturbance/push_anchor", radius=0.024, color=(255, 217, 25), visible=False
         )
         self._push_force_arrow = s.scene.add_arrows(
             "/disturbance/push_force",
             points=dummy_pts,
             colors=np.array([[255, 31, 31]], dtype=np.uint8),
-            shaft_radius=0.009,
-            head_radius=0.020,
-            head_length=0.036,
+            shaft_radius=0.014,
+            head_radius=0.032,
+            head_length=0.065,
             visible=False,
         )
         self._push_torque_arrow = s.scene.add_arrows(
             "/disturbance/push_torque",
             points=dummy_pts,
             colors=np.array([[38, 140, 255]], dtype=np.uint8),
-            shaft_radius=0.007,
-            head_radius=0.016,
-            head_length=0.030,
+            shaft_radius=0.012,
+            head_radius=0.026,
+            head_length=0.055,
             visible=False,
         )
         self._set_mouse_drag_enabled(self._mouse_drag_enabled)
         self._sync_scene()
+
+    @staticmethod
+    def _format_disturbance_status(body_html: str) -> str:
+        return (
+            '<div style="font-size:12px;line-height:1.35;height:2.7em;overflow:hidden;'
+            'word-break:break-word;opacity:0.86;font-variant-numeric:tabular-nums">'
+            f"{body_html}</div>"
+        )
 
     def _set_mouse_drag_enabled(self, enabled: bool) -> None:
         for handle in self._geom_handles.values():
@@ -513,7 +521,7 @@ class StandaloneViserViewer:
             with self._lock:
                 self._pending_drag_update = None
             if hasattr(self, "_drag_status_html"):
-                self._drag_status_html.content = "<small>已禁用鼠标拖拽施力</small>"
+                self._drag_status_html.content = self._format_disturbance_status("已禁用鼠标拖拽施力")
             return
         for gid, handle in self._geom_handles.items():
             bid = self._geom_body_ids.get(gid, 0)
@@ -546,7 +554,9 @@ class StandaloneViserViewer:
                 self._enqueue({"type": "drag_end", "client": ev.client_id, "body_id": _bid})
 
         if hasattr(self, "_drag_status_html"):
-            self._drag_status_html.content = "<small>就绪 · 左键按住机器人部位拖动施力，空白处旋转视角</small>"
+            self._drag_status_html.content = self._format_disturbance_status(
+                "就绪 · 左键按住机器人部位拖动施力，空白处旋转视角"
+            )
 
     def _sync_scene(self) -> None:
         d = self.env.data
@@ -585,8 +595,11 @@ class StandaloneViserViewer:
                 self._drag_grab_dot.visible = True
                 self._drag_target_dot.position = t_s
                 self._drag_target_dot.visible = True
-                if float(np.linalg.norm(t_s - g_s)) > 1e-3 and float(np.linalg.norm(force_w)) > 1e-3:
-                    self._drag_arrow.points = np.array([[g_s, t_s]], dtype=np.float32)
+                f_norm = float(np.linalg.norm(force_w))
+                if f_norm > 1e-3:
+                    drag_len = max(float(np.linalg.norm(t_s - g_s)), 0.20 + 0.025 * f_norm)
+                    d_end = g_s + (force_w / f_norm * drag_len).astype(np.float32)
+                    self._drag_arrow.points = np.array([[g_s, d_end]], dtype=np.float32)
                     self._drag_arrow.visible = True
                 else:
                     self._drag_arrow.visible = False
@@ -601,14 +614,14 @@ class StandaloneViserViewer:
                 self._push_anchor_dot.visible = True
                 f_norm = float(np.linalg.norm(force_w))
                 if f_norm > 1e-6:
-                    f_end = p_s + (force_w / f_norm * (0.04 + 0.005 * f_norm)).astype(np.float32)
+                    f_end = p_s + (force_w / f_norm * (0.20 + 0.025 * f_norm)).astype(np.float32)
                     self._push_force_arrow.points = np.array([[p_s, f_end]], dtype=np.float32)
                     self._push_force_arrow.visible = True
                 else:
                     self._push_force_arrow.visible = False
                 t_norm = float(np.linalg.norm(torque_w))
                 if t_norm > 1e-6:
-                    t_end = p_s + (torque_w / t_norm * (0.06 + 0.01 * t_norm)).astype(np.float32)
+                    t_end = p_s + (torque_w / t_norm * (0.30 + 0.05 * t_norm)).astype(np.float32)
                     self._push_torque_arrow.points = np.array([[p_s, t_end]], dtype=np.float32)
                     self._push_torque_arrow.visible = True
                 else:
@@ -718,11 +731,13 @@ class StandaloneViserViewer:
                     lambda e: self._enqueue({"type": "drag_tuning", "damping": float(e.target.value)})
                 )
                 self._drag_status_html = s.gui.add_html(
-                    "<small>就绪 · 左键按住机器人部位拖动施力，空白处旋转视角</small>"
+                    self._format_disturbance_status(
+                        "就绪 · 左键按住机器人部位拖动施力，空白处旋转视角"
+                    )
                 )
             with s.gui.add_folder("定向脉冲推力 (Controlled Push)", expand_by_default=True):
                 s.gui.add_html(
-                    "<small>±X/±Y 按 Viser 画面轴显示（投影至对应水平轴，保持设定力值）；±wZ 固定绕世界 Z 轴。</small>"
+                    "<small>±X（前后）/±Y（左右）按 base_link 水平坐标系施加（保持设定力值）；±wZ 固定绕世界 Z 轴。</small>"
                 )
                 body_names = self.env.body_names()
                 default_body = "base_link" if "base_link" in body_names else (body_names[0] if body_names else "")
@@ -756,7 +771,9 @@ class StandaloneViserViewer:
                     "Custom duration (s)", initial_value=0.1, min=0.02, max=10.0, step=0.02
                 )
                 push_btn = s.gui.add_button("PUSH", icon=Icon.ARROW_RIGHT)
-                self._push_status_html = s.gui.add_html("<small>Ready · default 0.1 s</small>")
+                self._push_status_html = s.gui.add_html(
+                    self._format_disturbance_status("Ready · default 0.1 s")
+                )
 
                 def _show_level(lv) -> None:
                     lo, hi = lv.force_range_n
@@ -789,8 +806,8 @@ class StandaloneViserViewer:
                         if self._push_use_custom
                         else float(text.removesuffix(" s"))
                     )
-                    self._push_status_html.content = (
-                        f"<small>Duration selected: {self._push_duration_s:g} s</small>"
+                    self._push_status_html.content = self._format_disturbance_status(
+                        f"Duration selected: {self._push_duration_s:g} s"
                     )
 
                 @push_btn.on_click
@@ -809,7 +826,15 @@ class StandaloneViserViewer:
                         }
                     )
 
-        with s.gui.add_folder("头部齿隙与遥测录制", expand_by_default=False):
+        with s.gui.add_folder("头部控制与遥测录制", expand_by_default=True):
+            yaw_lock_cb = s.gui.add_checkbox(
+                "锁定头部 Yaw 轴 (设为 0)", initial_value=self.safety.head_yaw_lock
+            )
+            yaw_lock_cb.on_update(
+                lambda e: self._enqueue(
+                    {"type": "head_yaw_lock", "enabled": bool(e.target.value)}
+                )
+            )
             bl_en = s.gui.add_checkbox("启用头部俯仰齿隙", initial_value=self.env.head_backlash.enabled)
             bl_en.on_update(lambda e: self._enqueue({"type": "head_backlash", "enabled": bool(e.target.value)}))
             bl_deg = s.gui.add_slider("齿隙空行程 (°)", min=0.0, max=5.0, step=0.1, initial_value=self.env.head_backlash.gap_deg)
@@ -961,12 +986,12 @@ class StandaloneViserViewer:
             self._pending_drag_update = None
         self.env.clear_external_wrench()
         if hasattr(self, "_push_status_html"):
-            self._push_status_html.content = "<small>Ready</small>"
+            self._push_status_html.content = self._format_disturbance_status("Ready")
         if hasattr(self, "_drag_status_html"):
-            self._drag_status_html.content = (
-                "<small>就绪 · 左键按住机器人部位拖动施力，空白处旋转视角</small>"
+            self._drag_status_html.content = self._format_disturbance_status(
+                "就绪 · 左键按住机器人部位拖动施力，空白处旋转视角"
                 if self._mouse_drag_enabled
-                else "<small>已禁用鼠标拖拽施力</small>"
+                else "已禁用鼠标拖拽施力"
             )
 
     def _apply_disturbances(self) -> None:
@@ -980,7 +1005,7 @@ class StandaloneViserViewer:
                 self._active_push = None
             else:
                 force_w = link_xy_vector_to_world_horizontal(
-                    np.asarray(push.force_link, dtype=np.float64), d.xmat[push.body_id]
+                    np.asarray(push.force_link, dtype=np.float64), d.xmat[self.env.root_body_id]
                 )
                 torque_w = np.asarray(push.torque_w, dtype=np.float64)
                 self.env.add_external_wrench(push.body_id, force_w, torque_w)
@@ -989,7 +1014,7 @@ class StandaloneViserViewer:
                 if push.steps_left <= 0:
                     self._active_push = None
                     if hasattr(self, "_push_status_html"):
-                        self._push_status_html.content = "<small>Complete</small>"
+                        self._push_status_html.content = self._format_disturbance_status("Complete")
         if self._mouse_drag_enabled and self._active_drag is not None:
             drag = self._active_drag
             lin_v, ang_v = self.env.body_velocity_world(drag.body_id)
@@ -1007,9 +1032,9 @@ class StandaloneViserViewer:
             self.env.add_external_wrench(drag.body_id, force_w, torque_w)
             self._drag_vis = (grab_w, target_w, force_w)
             if hasattr(self, "_drag_status_html"):
-                self._drag_status_html.content = (
-                    f"<small><strong>拖拽中</strong> · {html.escape(drag.body_name)} · "
-                    f"|F|={float(np.linalg.norm(force_w)):.1f} N</small>"
+                self._drag_status_html.content = self._format_disturbance_status(
+                    f"<strong>拖拽中</strong> · {html.escape(drag.body_name)} · "
+                    f"|F|={float(np.linalg.norm(force_w)):.1f} N"
                 )
 
     def _do_reset(self) -> None:
@@ -1110,8 +1135,8 @@ class StandaloneViserViewer:
                     with self._lock:
                         self._pending_drag_update = None
                     if hasattr(self, "_drag_status_html"):
-                        self._drag_status_html.content = (
-                            "<small>就绪 · 左键按住机器人部位拖动施力，空白处旋转视角</small>"
+                        self._drag_status_html.content = self._format_disturbance_status(
+                            "就绪 · 左键按住机器人部位拖动施力，空白处旋转视角"
                         )
             elif t == "push":
                 lv = PUSH_LEVELS_BY_NAME[str(p["level"])]
@@ -1135,9 +1160,14 @@ class StandaloneViserViewer:
                     total_steps=total_steps,
                     steps_left=total_steps,
                 )
-                self._push_status_html.content = (
-                    f"<small><strong>Active {lv.name}</strong> · {html.escape(body_name)} · "
-                    f"F={force_link} N · τ={torque_w} N·m · {duration_s:g} s</small>"
+                direction_s = str(p["direction"])
+                yaw_t = float(p["yaw_torque_nm"])
+                mag_txt = (
+                    f"{yaw_t:g} N·m" if direction_s in ("+wZ", "-wZ") else f"{force_n:g} N"
+                )
+                self._push_status_html.content = self._format_disturbance_status(
+                    f"<strong>Active {lv.name}</strong> · {html.escape(body_name)} · "
+                    f"{mag_txt} ({html.escape(direction_s)}) · {duration_s:g} s"
                 )
             elif t == "gamepad_tuning":
                 m = self._gamepad_backend.update_tuning(
@@ -1166,6 +1196,8 @@ class StandaloneViserViewer:
                     self.env.head_backlash.enabled = bool(p["enabled"])
                 if "gap_deg" in p:
                     self.env.head_backlash.gap_deg = max(0.0, min(5.0, float(p["gap_deg"])))
+            elif t == "head_yaw_lock":
+                self.safety.set_head_yaw_lock(bool(p.get("enabled", False)))
             elif t == "safety_enable":
                 self.safety.set_enabled(p["enabled"])
             elif t == "damping":
@@ -1317,6 +1349,27 @@ class StandaloneViserViewer:
             if self.env.head_backlash.enabled
             else "OFF"
         )
+        model_rows = []
+        for ctrl_key, ctrl_label in (
+            ("biped", "双足 biped"),
+            ("crawl", "四足 crawl"),
+            ("transition_down", "趴下 down"),
+            ("transition_up", "起立 up"),
+        ):
+            cm = self.bundle.controllers.get(ctrl_key)
+            if cm is not None:
+                model_rows.append(
+                    f'<div style="display:flex;justify-content:space-between"><span>{html.escape(ctrl_label)}</span><b>{html.escape(cm.version_label())}</b></div>'
+                )
+        model_info_html = (
+            '<div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(128,128,128,0.28);'
+            'font-size:11px;line-height:1.55">'
+            + "".join(model_rows)
+            + "</div>"
+            if model_rows
+            else ""
+        )
+        yl_text = "ON (0°)" if self.safety.head_yaw_lock else "OFF"
         self._sim_info_html.content = (
             '<div class="pikachu-viewer-info" style="font-size:12px;line-height:1.65;font-variant-numeric:tabular-nums">'
             f'<div style="display:flex;justify-content:space-between"><span>状态</span><b>{html.escape(run_status)}{capped_tag}</b></div>'
@@ -1324,7 +1377,9 @@ class StandaloneViserViewer:
             f'<div style="display:flex;justify-content:space-between"><span>倍速 · 目标 / 实际 RTF</span><b>{self._speed:.2f}x / {self._actual_rtf:.2f}x</b></div>'
             f'<div style="display:flex;justify-content:space-between"><span>单步耗时 / 渲染帧率</span><b>{self._step_ms:.2f} ms (预算 {step_budget_ms:.0f} ms) · {self._fps:.0f} Hz</b></div>'
             f'<div style="display:flex;justify-content:space-between"><span>姿态 / 头部背隙</span><b>{html.escape(label)} · {html.escape(bl_text)}</b></div>'
+            f'<div style="display:flex;justify-content:space-between"><span>头部 Yaw 锁定</span><b>{html.escape(yl_text)}</b></div>'
             f'<div style="display:flex;justify-content:space-between"><span>模型</span><b>PACE V2 Body01 · {self.bundle.total_mass_kg:.2f} kg</b></div>'
+            f"{model_info_html}"
             "</div>"
         )
         self._posture_status_html.content = (

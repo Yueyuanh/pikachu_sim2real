@@ -98,9 +98,14 @@ class SafetyPolicy:
         effort_limits: np.ndarray,
         dt: float,
         safety_yaml: Path | None = None,
+        head_yaw_lock: bool = False,
     ) -> None:
         self.policy = orchestrator
         self.joint_names = joint_names
+        self.head_yaw_lock: bool = bool(head_yaw_lock)
+        self._head_yaw_idx: int | None = (
+            joint_names.index("head_yaw_joint") if "head_yaw_joint" in joint_names else None
+        )
         self.effort_limits = np.maximum(np.asarray(effort_limits, dtype=np.float32), 1e-3)
         self.dt = float(dt)
         self.monitor = RuleMonitor(self.dt)
@@ -123,6 +128,9 @@ class SafetyPolicy:
     def set_enabled(self, enabled: bool) -> None:
         self.enabled = bool(enabled)
         self.monitor.elapsed = dict.fromkeys(self.monitor.rules, 0.0)
+
+    def set_head_yaw_lock(self, enabled: bool) -> None:
+        self.head_yaw_lock = bool(enabled)
 
     def request_manual_stop(self) -> None:
         self._manual_stop = True
@@ -292,6 +300,14 @@ class SafetyPolicy:
             m.trip("策略输出含 NaN/Inf", "output")
             self.stages["output"] = "trip"
             return q.astype(np.float32), 0.0, float(self.protection_damping_scale), True
+
+        if self.head_yaw_lock and self._head_yaw_idx is not None:
+            target = target.copy()
+            target[self._head_yaw_idx] = 0.0
+            if hasattr(self.policy, "_last_applied"):
+                self.policy._last_applied = target.copy()
+            if hasattr(self.policy, "store_previous_raw"):
+                self.policy.store_previous_raw(target)
 
         clip_err = np.maximum(np.maximum(limits[:, 0] - target, target - limits[:, 1]), 0.0)
         m.check({"target_clip": float(np.max(clip_err))}, enabled=self.enabled and not m.latched)
