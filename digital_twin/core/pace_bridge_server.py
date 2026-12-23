@@ -113,7 +113,16 @@ class TwinPaceBridgeServer:
                 path = self.path.split("?", 1)[0]
                 try:
                     data = self._read_json()
-                    if path == "/api/pace/open":
+                    if path == "/api/pace/bam":
+                        if data.get("action") in ("drive", "head_lock", "clear_alarm") and (
+                            self.client_address[0] != "127.0.0.1" or self.headers.get("Origin")
+                            or self.headers.get("Host") != f"127.0.0.1:{bridge.port}"
+                        ):
+                            raise ValueError("实机操作仅允许本机 PACE 服务")
+                        from .bam_preview import request
+                        res = request(bridge.backend, data)
+                        self._send_json(200, dict(res, viser_port=bridge.viser_port))
+                    elif path == "/api/pace/open":
                         res = bridge.backend.pace_remote_open(
                             joint_names=list(data.get("joint_names") or []),
                             backend=str(data.get("backend", "twin_sim")),

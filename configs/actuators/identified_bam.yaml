@@ -1,0 +1,16 @@
+source: HARDWARE
+joints:
+  head_yaw:
+    mounted:
+      model: m1
+      parameters:
+        gain: 39.99999999939329
+        friction_base: 0.0363324741782615
+        friction_viscous: 9.160541055382575e-10
+        delay_ms: 0
+      inertia: 0.03691826417642271
+      train: 4f3ca62d06964dbc859e7cbc9d080053
+      validation: 5478b7b295c242579232094c85f8070c
+      rmse_deg: 0.871018473730934
+      servo_id: 1
+      comparison: 3d65d3530bd54b10936a429ce1ec689b

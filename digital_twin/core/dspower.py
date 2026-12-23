@@ -24,6 +24,99 @@ SIZES = {a: n for a, n, _, _ in registers.FIELDS}
 LIVE = (0x38, 0x2A, 0x3A, 0x2E, 0x3E, 0x3F, 0x28)
 SLOW = tuple(a for a in SIZES if a not in LIVE)
 STALE = 0.5
+HEAD_LOCK_JOINTS = ("head_pitch", "head_roll")
+HEAD_LOCK_CMD_TOL_RAD = math.radians(0.5)
+HEAD_LOCK_MEAS_TOL_RAD = math.radians(5.0)
+
+
+def head_zero_lock_status(backend) -> dict:
+    """Inspect whether head_pitch and head_roll are safely locked at 0 deg."""
+    pitch_idx = MJCF_TO_IDX["head_pitch_joint"]
+    roll_idx = MJCF_TO_IDX["head_roll_joint"]
+    pitch_deg = math.degrees(float(backend.mj_data.qpos[backend._qpos_adrs[pitch_idx]]))
+    roll_deg = math.degrees(float(backend.mj_data.qpos[backend._qpos_adrs[roll_idx]]))
+    mode = backend.mode.value
+
+    if backend.mode == TwinMode.IN_AIR:
+        sim_flag = bool(getattr(backend, "_bam_sim_head_locked", False))
+        cmd_ok = (abs(float(backend.manual_target_q[pitch_idx])) <= HEAD_LOCK_CMD_TOL_RAD
+                  and abs(float(backend.manual_target_q[roll_idx])) <= HEAD_LOCK_CMD_TOL_RAD)
+        locked = sim_flag and cmd_ok
+        within_meas = (abs(pitch_deg) <= math.degrees(HEAD_LOCK_MEAS_TOL_RAD)
+                       and abs(roll_deg) <= math.degrees(HEAD_LOCK_MEAS_TOL_RAD))
+        return {
+            "mode": mode,
+            "locked": locked,
+            "other_pd_active": False,
+            "can_connected": True,
+            "pitch_online": True,
+            "roll_online": True,
+            "pitch_deg": pitch_deg,
+            "roll_deg": roll_deg,
+            "armed_joints": list(HEAD_LOCK_JOINTS) if locked else [],
+            "within_meas_tol": within_meas,
+            "message": "仿真头部已锁定在 0°" if locked else "仿真未锁定头部 0°",
+        }
+
+    hw = backend.hw_mirror
+    if hw is None:
+        return {
+            "mode": mode,
+            "locked": False,
+            "other_pd_active": False,
+            "can_connected": False,
+            "pitch_online": False,
+            "roll_online": False,
+            "pitch_deg": pitch_deg,
+            "roll_deg": roll_deg,
+            "armed_joints": [],
+            "within_meas_tol": False,
+            "message": "未配置 CAN 硬件桥",
+        }
+
+    snap = hw.get_snapshot()
+    can_connected = bool(snap["summary"].connected)
+    pitch_online = bool(snap["joint_online"][pitch_idx])
+    roll_online = bool(snap["joint_online"][roll_idx])
+    if can_connected:
+        pitch_deg = math.degrees(float(snap["joint_pos"][pitch_idx]))
+        roll_deg = math.degrees(float(snap["joint_pos"][roll_idx]))
+    within_meas = (abs(pitch_deg) <= math.degrees(HEAD_LOCK_MEAS_TOL_RAD)
+                   and abs(roll_deg) <= math.degrees(HEAD_LOCK_MEAS_TOL_RAD))
+
+    pd_active = bool(hw.pd_active)
+    cmds = hw.get_pd_commands() if pd_active else {}
+    armed = sorted(cmds.keys())
+    is_exact_head = (pd_active and set(cmds.keys()) == set(HEAD_LOCK_JOINTS))
+    cmd_zero = is_exact_head and all(
+        abs(float(cmds[n].q_des_rad)) <= HEAD_LOCK_CMD_TOL_RAD for n in HEAD_LOCK_JOINTS
+    )
+    locked = bool(can_connected and is_exact_head and cmd_zero)
+    other_pd_active = bool(pd_active and not locked)
+    if locked:
+        msg = "head_pitch / head_roll 已使能锁定于 0°"
+    elif other_pd_active:
+        msg = f"存在其他 PD 控制 ({', '.join(armed)})，请先失能或仅锁定 head_pitch / head_roll 于 0°"
+    elif not can_connected:
+        msg = "CAN 未连接，可先在孪生同步镜像中连接 20 电机"
+    elif not (pitch_online and roll_online):
+        msg = "head_pitch 或 head_roll 离线"
+    else:
+        msg = "头部未锁定（允许使能 head_pitch / head_roll 保持在 0°）"
+
+    return {
+        "mode": mode,
+        "locked": locked,
+        "other_pd_active": other_pd_active,
+        "can_connected": can_connected,
+        "pitch_online": pitch_online,
+        "roll_online": roll_online,
+        "pitch_deg": pitch_deg,
+        "roll_deg": roll_deg,
+        "armed_joints": armed,
+        "within_meas_tol": within_meas,
+        "message": msg,
+    }
 
 
 def degrees_per_tick(sid):
@@ -81,6 +174,7 @@ class ServoBridge:
         self.path = calibration_file
         self.cal = {}
         self.preview_origin = {}
+        self.bam_record = None
         self.frames = {sid: Feedback() for sid in JOINTS}
         self.alarms = {}
         self.events = deque(maxlen=12)
@@ -201,6 +295,8 @@ class ServoBridge:
         for addr in (*LIVE, SLOW[cursor]):
             with self._lock:
                 status, data = self._bus.query(sid, addr, SIZES[addr])
+                if addr == 0x38:
+                    position_time = time.monotonic()
                 flags |= status
                 if status:
                     self._fault(sid, ds.status_text(flags))
@@ -214,6 +310,9 @@ class ServoBridge:
         frame = Feedback(raw, now, flags, rate, "", velocity)
         with self._lock:
             self.frames[sid] = frame
+            record = self.bam_record
+            if record and record.sid == sid and record.running:
+                record.observe(self, frame, position_time)
             if 0x05 in raw and frame.value(0x05) != sid:
                 self._fault(sid, "回读 ID 不匹配")
             if 0x0D in raw and frame.value(0x3F) >= frame.value(0x0D):
@@ -223,8 +322,14 @@ class ServoBridge:
 
     def require(self, sid):
         f = self.frames[sid]
-        if self._stop.is_set() or not self.connected or not f.online or f.status or sid in self.alarms:
-            raise ValueError("离线、反馈过期或有未解除的保护")
+        if self._stop.is_set() or not self.connected:
+            raise ValueError("DSPower 舵机串口未连接，请先在 3D 视图连接串口")
+        if not f.online:
+            raise ValueError(f"舵机 ID {sid} 离线或反馈超时（{f.error or '超过 0.5 s 无回包'}）")
+        if f.status:
+            raise ValueError(f"舵机 ID {sid} 存在硬件保护状态：{ds.status_text(f.status)}")
+        if sid in self.alarms:
+            raise ValueError(f"舵机 ID {sid} 有未解除的锁存保护：{self.alarms[sid]}（请在页面点击「解除保护」）")
         if not {5, 9, 11, 13, 0x1C}.issubset(f.raw):
             raise ValueError("等待读取 ID、限位、温度保护和工作模式")
         if f.value(5) != sid or f.value(0x1C) != 1:
@@ -269,17 +374,23 @@ class ServoBridge:
 
     def command(self, backend, sid, degrees):
         """One explicit slider commit. No motion queue or automatic retries."""
+        allow_head_lock = (JOINTS[sid]["name"] == "head_yaw")
         with backend._mj_lock, self._lock:
-            self._check_mode(backend)
+            self._check_mode(backend, allow_head_lock=allow_head_lock)
+            if self.bam_record:
+                raise ValueError("请先停止 BAM 实验")
             self._move(backend, sid, degrees, enable=False)
 
-    def _check_mode(self, backend):
+    def _check_mode(self, backend, *, allow_head_lock=False):
         if (not self.writable or self.unconfirmed or backend.mode != TwinMode.SYNC_MIRROR
                 or backend.estop_active or backend.sync_paused or backend.paused
-                or backend._pace_remote_rig is not None or backend.hw_mirror.pd_active):
-            raise ValueError("仅允许本地控制模式下未暂停的独立同步镜像，关闭 PD 和 PACE")
+                or backend._pace_remote_rig is not None):
+            raise ValueError("仅允许本地控制模式下未暂停的独立同步镜像，关闭 PACE")
+        if backend.hw_mirror is not None and backend.hw_mirror.pd_active:
+            if not allow_head_lock or not head_zero_lock_status(backend)["locked"]:
+                raise ValueError("存在其他 PD 控制；仅在辨识 head_yaw 时允许 head_pitch / head_roll 锁定于 0°")
 
-    def _move(self, backend, sid, degrees, *, enable):
+    def _move(self, backend, sid, degrees, *, enable, max_drift_deg=0.5):
         f = self.require(sid)
         if sid not in self.cal:
             raise ValueError("请先完成零点或偏置标定")
@@ -312,7 +423,7 @@ class ServoBridge:
         if status:
             self._fault(sid, ds.status_text(status))
             raise ValueError(ds.status_text(status))
-        if abs(cal.angle(int.from_bytes(data, "big")) - current) > 0.5:
+        if abs(cal.angle(int.from_bytes(data, "big")) - current) > max_drift_deg:
             raise ValueError("位置已变化，请待静止后重试")
         status, torque = self._bus.query(sid, 0x28, 1)
         if status or bool(torque[0]) == enable:
@@ -320,17 +431,20 @@ class ServoBridge:
             raise ValueError("请核实舵机保护和扭矩状态")
         self.claimed.add(sid)
         try:
+            sent_at = time.monotonic()
             self._write(sid, 0x2A, *raw.to_bytes(2, "big"), *(1000).to_bytes(2, "big"))
             if enable:
                 status, data = self._bus.query(sid, 0x2A, 2)
                 if status or int.from_bytes(data, "big") != raw:
                     raise OSError("保持目标回读失败")
                 self._write(sid, 0x28, 1)
+            return sent_at
         except OSError as exc:
             self._fault(sid, str(exc))
             raise
 
     def torque(self, backend, sid, enable):
+        allow_head_lock = (JOINTS[sid]["name"] == "head_yaw")
         with backend._mj_lock, self._lock:
             if not self.writable or not self.connected:
                 raise ValueError("控制未开放或未连接")
@@ -338,14 +452,54 @@ class ServoBridge:
                 self._disable(sid)
                 self.claimed.discard(sid)
                 return
-            self._check_mode(backend)
+            self._check_mode(backend, allow_head_lock=allow_head_lock)
+            if self.bam_record:
+                raise ValueError("请先停止 BAM 实验")
             f = self.require(sid)
             if sid not in self.cal or f.value(0x28):
                 raise ValueError("请先标定，并确认当前扭矩已关闭")
             # Never re-enable a stored target far from the shaft position.
             self._move(backend, sid, self.cal[sid].angle(f.value(0x38)), enable=True)
 
+    def ensure_bam_hold(self, backend, sid):
+        """Hold/claim only the target servo at its current position when starting BAM."""
+        other = self.claimed - {sid}
+        if other:
+            raise ValueError("存在其他已开启保持扭矩的舵机，请先关闭其他舵机扭矩")
+        f = self.require(sid)
+        if sid in self.claimed and f.value(0x28):
+            return
+        allow_head_lock = (JOINTS[sid]["name"] == "head_yaw")
+        self._check_mode(backend, allow_head_lock=allow_head_lock)
+        if sid not in self.cal:
+            raise ValueError("请先完成零点或偏置标定")
+        status, torque = self._bus.query(sid, 0x28, 1)
+        if status:
+            self._fault(sid, ds.status_text(status))
+            raise ValueError(ds.status_text(status))
+        is_on = bool(torque[0])
+        if bool(f.value(0x28)) != is_on:
+            raw = f.raw.copy()
+            raw[0x28] = torque
+            self.frames[sid] = Feedback(raw, f.timestamp, f.status, f.hz, f.error, f.velocity)
+            f = self.frames[sid]
+        cur_deg = self.cal[sid].angle(f.value(0x38))
+        # Align 0x2A to current position before enabling (or taking over) torque.
+        self._move(backend, sid, cur_deg, enable=not is_on)
+        status, readback = self._bus.query(sid, 0x28, 1)
+        if status or readback != b"\x01":
+            self.release(sid)
+            if status:
+                self._fault(sid, ds.status_text(status))
+            raise ValueError("自动开启单轴保持扭矩后回读未确认，请现场检查")
+        raw = self.frames[sid].raw.copy()
+        raw[0x28] = b"\x01"
+        cur_f = self.frames[sid]
+        self.frames[sid] = Feedback(raw, cur_f.timestamp, cur_f.status, cur_f.hz, cur_f.error, cur_f.velocity)
+
     def mirror(self, backend, targets):
+        pd_on = bool(backend.hw_mirror and backend.hw_mirror.pd_active)
+        head_locked = pd_on and head_zero_lock_status(backend)["locked"]
         for sid, j in JOINTS.items():
             idx = MJCF_TO_IDX[j["mjcf_name"]]
             f, cal = self.frames[sid], self.cal.get(sid)
@@ -354,7 +508,7 @@ class ServoBridge:
                 targets[idx] = backend.mj_data.qpos[backend._qpos_adrs[idx]]
                 if not f.online:
                     self.preview_origin.pop(sid, None)
-                elif backend.mode == TwinMode.SYNC_MIRROR and not (backend.hw_mirror and backend.hw_mirror.pd_active):
+                elif backend.mode == TwinMode.SYNC_MIRROR and (not pd_on or (head_locked and j["name"] == "head_yaw")):
                     # Relative visual feedback only. Never add this reference to self.cal.
                     ticks = f.value(0x38)
                     origin = self.preview_origin.setdefault(sid, ticks)

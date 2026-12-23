@@ -297,6 +297,7 @@ class MjlabDigitalTwinBackend:
         self.twin_cfg = twin_cfg
         self.pace_cfg = pace_cfg or load_pace_config()
         self.hw_mirror = hw_mirror
+        self.bam = None
         self.servos = ServoBridge()
         self.imu_source = imu_source
 
@@ -929,6 +930,12 @@ class MjlabDigitalTwinBackend:
 
         q_target = self.manual_target_q.copy()
         exp_name = self.active_experiment.name
+        preview = self.bam
+        if preview and preview.source == "SIMULATED" and preview.running and (
+            self.mode != TwinMode.IN_AIR or self.estop_active or self.paused
+            or not isinstance(self.active_experiment, HoldPoseExperiment)
+        ):
+            preview.state = "stopped"
 
         if self.mode == TwinMode.SYNC_MIRROR:
             if self._pace_remote_rig is not None and self._pace_remote_backend == "hardware":
@@ -1018,6 +1025,13 @@ class MjlabDigitalTwinBackend:
                     q_next = q_now + alpha * (q_des - q_now)
                     self.mj_data.qvel[self._qvel_adrs] = (q_next - q_now) / self.dt
                     self.mj_data.qpos[self._qpos_adrs] = q_next
+                    if preview and preview.source == "SIMULATED" and preview.running:
+                        preview.advance(self.dt)
+                        i = preview.idx
+                        exp_name = "BAM " + preview.model.__class__.__name__ + " " + preview.settings["model"]
+                        q_target[i] = preview.goal(preview.t)
+                        self.mj_data.qpos[self._qpos_adrs[i]] = preview.q
+                        self.mj_data.qvel[self._qvel_adrs[i]] = preview.v
                     self.mj_data.time += self.dt
             mujoco.mj_forward(self.mj_model, self.mj_data)
 
@@ -1379,6 +1393,8 @@ class MjlabDigitalTwinBackend:
             raise ValueError(f"未知 PACE 远程后端: {backend_key}")
 
         with self._mj_lock:
+            if self.bam and self.bam.running:
+                raise ValueError("请先停止 BAM 预览")
             self.servos.release()
             if self._pace_remote_rig is not None:
                 self.pace_remote_close()

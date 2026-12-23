@@ -1,0 +1,15 @@
+source: SIMULATED
+joints:
+  head_yaw:
+    mounted:
+      model: m2
+      parameters:
+        gain: 7.999999999637843
+        friction_base: 0.04999999999092939
+        friction_viscous: 0.09999999991233965
+        delay_ms: 20
+      inertia: 0.036918264176422674
+      train: abe6199e29a34e668d23ffc47cd2bec2
+      validation: b5d51041fc88455e8d48955852c3971e
+      rmse_deg: 7.95590037865815e-11
+      servo_id: 1
