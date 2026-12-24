@@ -416,9 +416,9 @@ def draw_fig1():
         C["rose_bg"],
         [
             "Python 50Hz ONNX + 双路 USB2CAN",
-            "同步驱动 20 电机 + 3 颗德晟舵机",
-            "HiPNUC HI13 + 6 态安全 FSM",
-            "黑匣子录包回流复盘 Sim2Real",
+            "20 颗达妙控制 + 3 颗舵机只读",
+            "7 态 FSM + 使能全程保护",
+            "日志回流复盘 Sim2Real",
         ],
         "产物: 真机稳定行走 + 遥测日志",
     )
@@ -874,13 +874,13 @@ def draw_fig3():
 
 
 # =============================================================================
-# 图 4：部署同源 Python ONNX 实时架构与 6 态安全状态机
+# 图 4：部署同源 Python ONNX 实时架构与 7 态安全状态机
 # =============================================================================
 def draw_fig4():
     img, draw = new_canvas(
         1600,
         920,
-        "Stage 04~05 · 部署同源 Python ONNX 实时架构与 6 态安全状态机",
+        "Stage 04~05 · 部署同源 Python ONNX 实时架构与 7 态安全状态机",
         "一份 policy_core 同时驱动 MuJoCo 独立验收与真机 23-DoF 闭环 · 严格解耦策略推理、双路普通 USB2CAN 与安全看门狗",
     )
 
@@ -950,10 +950,10 @@ def draw_fig4():
     draw.text((s(614), s(551)), "05-real-deploy (23-DoF)", font=font(15, "bold"), fill=C["ink"])
 
     hw_threads = [
-        ("can_lower 线程 · 150~200 Hz", C["blue"], "普通 USB2CAN #1 (/dev/can_lower) → 腿部 10 电机 MIT"),
-        ("can_upper 线程 · 150~200 Hz", C["teal"], "普通 USB2CAN #2 (/dev/can_upper) → 臂 8 + 头 2 电机"),
-        ("servo_bus 线程 · 50 Hz", C["amber"], "德晟 DSPower (/dev/ds_ttl) → SYNC WRITE 3 颗舵机"),
-        ("HI13 IMU + Telemetry 线程", C["indigo"], "HiPNUC HI13 (/dev/usb_imu) 采样 + 黑匣子录包回流"),
+        ("下肢 · 目标 200 Hz", C["blue"], "USB2CANFD_D #1 (/dev/dmcan_lower) → 腿部 10 电机 MIT"),
+        ("上肢和头部 · 目标 200 Hz", C["teal"], "USB2CANFD_D #2 (/dev/dmcan_upper) → 臂 8 + 头 2 电机"),
+        ("servo_bus 线程 · 50 Hz", C["amber"], "德晟 DSPower (/dev/ds_ttl) → 3 颗舵机只读，扭矩关闭"),
+        ("HI13 IMU + Telemetry 线程", C["indigo"], "HiPNUC HI13 (/dev/usb_imu) 采样 + 日志回流"),
     ]
     hy = 594
     for title, col, desc in hw_threads:
@@ -969,17 +969,17 @@ def draw_fig4():
     arrow(draw, [(662, 476), (662, 532)], color=C["blue"], width=2.6)
     arrow_label(draw, 662, 504, "验收通过后切真机", bg=C["blue_bg"], bd=C["blue"], fg=C["blue"], size=10.5)
 
-    # ==================== 右侧：6 态安全状态机 FSM ====================
+    # ==================== 右侧：7 态安全状态机 FSM ====================
     rrect(draw, (966, 122, 1552, 876), radius=16, fill=C["white"], outline=C["rose_bd"], width=2.0, shadow=True)
     pill(draw, 988, 140, "真机安全守卫", bg=C["rose"], size=12)
-    draw.text((s(1108), s(141)), "6 态安全状态机 (FSM) 与看门狗", font=font(16, "bold"), fill=C["ink"])
+    draw.text((s(1108), s(141)), "部署主流程与急停保护", font=font(16, "bold"), fill=C["ink"])
 
     fsm_states = [
         ("1. IDLE（上电自检）", C["subtle"], C["slate_bg"], "20 电机无错在线 + 3 舵机应答 + IMU 正常", "电机保持失能状态，等待操作员确认"),
         ("2. ZERO_CHECK（零点复核）", C["blue"], C["blue_bg"], "手动微摆核对 23 关节零点与正方向", "确保与 mjlab MJCF 正方向 100% 一致"),
-        ("3. DAMPING（纯阻尼兜底）", C["teal"], C["teal_bg"], "下发 Kp=0, Kd>0 柔和阻尼保护态", "任意运行阶段均可一键安全退回此状态"),
-        ("4. STAND_UP（平滑起立）", C["indigo"], C["indigo_bg"], "2.5 s 余弦插值平稳过渡到默认站姿", "目标姿态: default_pos_rad (23-DoF)"),
-        ("5. RL_POLICY（全身闭环）", C["emerald"], C["emerald_bg"], "50 Hz 全身 23-DoF ONNX 闭环控制", "开启 PACE 位置软限位饱和 + 黑匣子录包"),
+        ("3. DAMPING（纯阻尼兜底）", C["teal"], C["teal_bg"], "下发 Kp=0, Kd>0 柔和阻尼保护态", "现场确认后从 IDLE 进入，先测急停"),
+        ("4. STAND_UP（平滑起立）", C["indigo"], C["indigo_bg"], "3 s 五次曲线平稳过渡到双足站姿", "保持吊装，确认双足到位后验收"),
+        ("5. RL_POLICY（双足闭环）", C["emerald"], C["emerald_bg"], "按住 RB 手动接管，原始增益 50 Hz", "开启 PACE 位置软限位饱和 + 日志"),
     ]
     fy = 186
     for i, (st, acc, bg, l1, l2) in enumerate(fsm_states):
@@ -993,23 +993,27 @@ def draw_fig4():
 
     # E_STOP 急停态卡片（右侧贯通）
     rrect(draw, (1374, 186, 1530, 700), radius=14, fill=C["rose_bg"], outline=C["rose"], width=2.4, shadow=True)
-    pill(draw, 1398, 204, "6. E_STOP", bg=C["rose"], size=13)
+    pill(draw, 1398, 204, "7. E_STOP", bg=C["rose"], size=13)
     draw.text((s(1400), s(242)), "紧急保护态", font=font(15, "bold"), fill=C["rose"])
-    draw.text((s(1388), s(272)), "20 ms 内切断力矩", font=font(11.5, "bold"), fill=C["ink"])
-    draw.text((s(1388), s(292)), "或切入安全纯阻尼", font=font(11.5, "bold"), fill=C["ink"])
+    draw.text((s(1388), s(272)), "失能反馈目标 <20 ms", font=font(11.5, "bold"), fill=C["ink"])
+    draw.text((s(1388), s(292)), "物理停机另行实测", font=font(11.5, "bold"), fill=C["ink"])
     draw.line([s(1388), s(324), s(1516), s(324)], fill=C["rose_bd"], width=s(1.2))
     draw.text((s(1388), s(338)), "触发条件（任一）：", font=font(11.5, "bold"), fill=C["rose"])
     triggers = [
         "物理 / 软件急停",
         "机身倾角 > 55°",
         "|q_des-q| > 1.2 rad",
-        "MOS 温 > 75°C",
-        "线圈温 > 85°C",
+        "MOS 温 ≥ 70°C",
+        "线圈温 ≥ 80°C",
         "CAN 丢帧 > 40ms",
-        "舵机超时 > 80ms",
+        "舵机超时 > 100ms",
         "NaN / 越界动作",
     ]
     draw_text_lines(draw, 1388, 366, triggers, size=11, fill=C["dark"], line_gap=26, bullet="!")
+
+    draw.text((s(1388), s(604)), "6. DAMPING_LATCHED", font=font(9.5, "bold"), fill=C["rose"])
+    draw.text((s(1388), s(626)), "软保护：锁存阻尼", font=font(11, "regular"), fill=C["dark"])
+    draw.text((s(1388), s(648)), "1.5 s 后请求失能", font=font(11, "regular"), fill=C["dark"])
 
     # 各状态指向 E_STOP 的紧急跳转线
     for row_idx in range(1, 5):
@@ -1018,15 +1022,15 @@ def draw_fig4():
 
     # 底部实机安全提示
     rrect(draw, (992, 730, 1530, 852), radius=12, fill=C["dark"])
-    draw.text((s(1010), s(744)), "首次真机上电三步法（详见 docs/checklists/real_deploy_safety.md）", font=font(12.5, "bold"), fill="#FDA4AF")
+    draw.text((s(1010), s(744)), "L1/L2 向导可选 · 固件与手柄现场证据须齐备", font=font(12.5, "bold"), fill="#FDA4AF")
     draw_text_lines(
         draw,
         1010,
         772,
         [
-            "① 吊空上电：initial_torque_scale = 0.5，验证 23 关节动作幅值与方向",
-            "② 轻触地测试：放绳测试原地站立 30s，核查 MOS/转子温升与舵机同步性",
-            "③ 录包回流：将 telemetry 黑匣子日志送回 Stage 02 复盘并迭代精调",
+            "① 常规 L3 吊装测试　先测急停，再逐轴微动，最后验证静态站姿 Kp ×0.5",
+            "② L4 手动接管　双足策略原始 Kp、Kd ×1.0，舵机关闭扭矩，保持防护",
+            "③ 异步增量日志　RB 与链路保护；各总线独立停机并核实失能回读",
         ],
         size=11.5,
         fill="#E2E8F0",

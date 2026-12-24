@@ -48,7 +48,7 @@ pikachu_sim2real/
 ├── 02-real2sim-pace/                 # Stage 02：PACE 悬空 Chirp 激励、CMA-ES 拟合与参数回灌
 ├── 03-model-bridge/                  # Stage 03：接入 mjlab_pikachu 策略并校验 ONNX/关节契约
 ├── 04-sim2sim-onnx/                  # Stage 04：部署同源 policy_core + 原生 MuJoCo 独立验收
-└── 05-real-deploy/                   # Stage 05：Python 23-DoF 真机实时运行、6 态 FSM 与黑匣子录包
+└── 05-real-deploy/                   # Stage 05：Python 23-DoF 真机实时运行、7 态 FSM 与日志
 ```
 
 ---
@@ -61,8 +61,8 @@ pikachu_sim2real/
 
 - **总自由度**：**23 DoF（全身统一由策略联合控制，全关节无外置减速比）** = **20 颗达妙 PMSM 电机** + **3 颗德晟 DSPower 总线舵机**。
 - **双路普通达妙 USB2CAN + 外设串口架构**（均通过 [`docs/hardware/udev.md`](docs/hardware/udev.md) 按物理 USB 口固定）：
-  - `/dev/can_lower`（普通 USB2CAN #1，`921600`）：挂载 **腿部 10 颗电机**（左腿 `0x11~0x15 / 0xA1~0xA5`、右腿 `0x21~0x25 / 0xB1~0xB5`），目标稳定 **150~200 Hz**。
-  - `/dev/can_upper`（普通 USB2CAN #2，`921600`）：挂载 **手臂 8 颗 + 头部 2 颗电机**（左臂 `0x31~0x34`、右臂 `0x41~0x44`、头部 `0x51~0x52`），目标稳定 **150~200 Hz**。
+  - `/dev/dmcan_lower`（双路 USB2CANFD_D #1）：挂载 **腿部 10 颗电机**（左腿 `0x11~0x15 / 0xA1~0xA5`、右腿 `0x21~0x25 / 0xB1~0xB5`），目标稳定 **150~200 Hz**。
+  - `/dev/dmcan_upper`（双路 USB2CANFD_D #2）：挂载 **手臂 8 颗 + 头部 2 颗电机**（左臂 `0x31~0x34`、右臂 `0x41~0x44`、头部 `0x51~0x52`），目标稳定 **150~200 Hz**。
   - `/dev/ds_ttl`（德晟 DSPower 协议 v4.01，`115200`）：挂载 **3 颗舵机**（`servo_joint_1 ~ 3`，支持 `SYNC WRITE 0x83` 同步下发，具体关节名/ID 待补入 [`configs/robot_topology.yaml`](configs/robot_topology.yaml)）。
   - `/dev/usb_imu`（HiPNUC HI13，`115200`）：后台线程高频读取机身四元数（`wxyz`）与角速度。
 - **三款达妙电机标定参数（已提取自 `01-motors/calibration/` 空载截图）**：
@@ -103,7 +103,7 @@ bash scripts/fetch_external_deps.sh --all
 
 ### Stage 01：电机底层通信、零点标定与总线摸底（`01-motors/`）
 
-1. **安装 udev 固定串口规则**：按 [`docs/hardware/udev.md`](docs/hardware/udev.md) 将 [`05-real-deploy/launch/99-pikachu-usb.rules`](05-real-deploy/launch/99-pikachu-usb.rules) 绑定到本机真实 USB 物理口，固化 `/dev/can_lower`（腿 10 电机）、`/dev/can_upper`（臂头 10 电机）、`/dev/ds_ttl`（3 舵机）、`/dev/usb_imu`（HI13 IMU），同时确认两条 10 节点 CAN 总线末端已启用 `120 Ω` 终端电阻。
+1. **安装 udev 固定串口规则**：按 [`docs/hardware/udev.md`](docs/hardware/udev.md) 将 [`05-real-deploy/launch/99-pikachu-usb.rules`](05-real-deploy/launch/99-pikachu-usb.rules) 绑定到本机真实 USB 物理口，固化 `/dev/dmcan_lower`（腿 10 电机）、`/dev/dmcan_upper`（臂头 10 电机）、`/dev/ds_ttl`（3 舵机）、`/dev/usb_imu`（HI13 IMU），同时确认四路 CAN 总线末端已启用 `120 Ω` 终端电阻。
 2. **全总线帧率与往返延迟实测**：在 `01-motors/bench_id/` 中用修复后的线程安全双总线串口驱动轮询 10+10 颗达妙电机 + 3 颗德晟舵机，记录实际可达频率（目标 CAN **150~200 Hz**、舵机 **50 Hz**）、丢包率与往返延迟分布，确认 `KT_OUT` 与 MIT 量程一致。
 3. **23-DoF 零点与正方向逐关节核验**：微幅点动全部 23 个关节，把每个关节的 `direction (+1/-1)`、`zero_offset_rad` 与 `soft_limit_rad` 实测填入 `configs/robot_topology.yaml`。
 4. **PMSM 饱和包络初算**：基于 `configs/actuators/nominal_actuators.yaml` 中的 $(R, L, \lambda, n)$ 和实机母线电压计算三款电机的转矩-转速包络曲线。
@@ -154,17 +154,12 @@ PACE 工作台 L3/L4 默认用 1.0× Kp 录制一组 20 秒训练数据，可选
 
 ### Stage 05：真机 ONNX 实时部署与遥测回流（`05-real-deploy/`）
 
-![部署同源 Python ONNX 实时架构与 6 态安全状态机](docs/images/04_onnx_deploy_and_fsm.png)
+![部署同源 Python ONNX 实时架构与安全状态机](docs/images/04_onnx_deploy_and_fsm.png)
 
-1. **先用 Python 跑通全链路**：
-   - 策略主线程（`50 Hz`）：直接复用 `04-sim2sim-onnx/policy_core/` 完成观测拼接与 ONNX Runtime 推理；
-   - 下肢总线线程（`150~200 Hz`）：通过重构后的串口 USB2CAN 驱动控制 `/dev/can_lower`（腿部 10 电机 MIT 控制，30B/16B 帧）；
-   - 上肢+头部总线线程（`150~200 Hz`）：并发控制 `/dev/can_upper`（手臂 8 + 头部 2 电机 MIT 控制）；
-   - 舵机总线线程（`50 Hz`）：通过德晟 `DSPower` v4.01（`/dev/ds_ttl`）`SYNC WRITE 0x83` 同步刷新 3 颗舵机目标位置并回读状态；
-   - IMU 与黑匣子录包线程：通过 HiPNUC HI13（`/dev/usb_imu`）高频采样姿态与角速度，全程录制 `telemetry/` 用于离线对比。
-2. **严格执行 6 态安全 FSM 与上机检查表**：
-   - 按 [`docs/checklists/real_deploy_safety.md`](docs/checklists/real_deploy_safety.md) 逐项打勾，依次经过 `IDLE → ZERO_CHECK → DAMPING → STAND_UP → RL_POLICY`，并提前验证 `E_STOP` 急停链路；
-   - 首次吊装上机将 `initial_torque_scale` 设为 `0.5`，确认动作方向与幅值无误后再逐步放开至 `1.0` 并缓慢放绳落地。
+1. **离线演练**　运行 `python3 05-real-deploy/launch_web.py`，在[本机工作台](http://127.0.0.1:8090)点「自动演练吊装与行走」。本机普通启动可选实机，纯仿真加 `--offline`。如需 3D，选择「数字孪生（实机配置）」，另开终端运行 `python3 digital_twin/launch.py --mode deploy --port 8082`。详见[操作手册](05-real-deploy/README.md)。
+2. **现场验收**　对照[实机检查表](docs/checklists/real_deploy_safety.md)操作。连接时自动读取设备状态，L1 和 L2 可交换或跳过，常规验收可从 L0 直接进入 L3。两台双路 USB2CANFD_D 控制 20 颗达妙，底层目标 200 Hz，策略 50 Hz。实机仅开放双足，三颗舵机关闭扭矩。L3 吊装静态站姿 Kp ×0.5，L4 手动接管使用模型原始 Kp、Kd 和额定力矩范围。
+**实机放行状态**：安全审查 BUG-085–095 已加入代码保护和离线回归；新增 BUG-097 被动舵机风险使实机配置演练未通过；固件断联、手柄链路及舵机标定仍待现场验收，证据未齐时程序保持拦截。参见[修复与现场清单](docs/reviews/2026-12-24-stage05-fixes.md)。
+
 3. **实机数据回流迭代**：将真机录包与 MuJoCo 仿真逐帧对比，若发现新的动态差距（如负载下摩擦变化、舵机滞后或脚底滑移），回流至 Stage 02 精调参数进入下一轮迭代。
 
 ---

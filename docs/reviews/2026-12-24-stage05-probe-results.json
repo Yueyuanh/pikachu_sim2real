@@ -1,0 +1,100 @@
+{
+  "old_can_frame": {
+    "actual_age_ms": 500.03,
+    "reported_age_ms": 0.007
+  },
+  "blocked_estop": {
+    "still_blocked": true,
+    "elapsed_ms": 100.5,
+    "upper_bus_frames": 0,
+    "servo_off_requested": false
+  },
+  "imu_invalid_inputs": [
+    {
+      "raw": "[0.0, 0.0, 0.0, 0.0]",
+      "transformed": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "norm": 1.0
+    },
+    {
+      "raw": "[nan, 0.0, 0.0, 0.0]",
+      "transformed": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "norm": 1.0
+    },
+    {
+      "raw": "[2.0, 0.0, 0.0, 0.0]",
+      "transformed": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "norm": 1.0
+    }
+  ],
+  "timeout_unbounded": {
+    "dm_ok": true,
+    "all_registers_accepted": true,
+    "timeout_reg": 4294967295
+  },
+  "measured_soft_limit": {
+    "allowed": true,
+    "reason": "",
+    "actual_deg": 17.0,
+    "soft_high_deg": 12.0,
+    "target_deg": 12.0
+  },
+  "silent_receiver": {
+    "no_input_seconds": 2,
+    "connected": true,
+    "rb_held": true,
+    "forward_axis": -1.0,
+    "watchdog_trip": null
+  },
+  "fresh_static_imu": {
+    "new_samples": 12,
+    "trip": "damping",
+    "reason": "IMU 数据冻结 (220 ms)"
+  },
+  "failed_recording": {
+    "start_accepted": true,
+    "error": "FileExistsError",
+    "remaining_frames": 0,
+    "retry_result": "None"
+  },
+  "watchdog_flush": {
+    "callback_blocked_over_ms": 100,
+    "blocked": true
+  },
+  "enable_handshake_stall": {
+    "state": "IDLE",
+    "armed": false,
+    "stale_ms": 1000,
+    "watchdog_trip": null
+  },
+  "servo_anchor": {
+    "joint": "head_yaw",
+    "anchor_ticks": 1290,
+    "configured_offset_deg": 0.0,
+    "stage05_reported_deg": -66.621
+  },
+  "short_measured_travel": {
+    "joint": "head_roll",
+    "meas_low": -7.5,
+    "meas_high": 9.5,
+    "allowed_limits": [
+      -10.0,
+      12.0
+    ],
+    "limits_passed": true
+  }
+}
