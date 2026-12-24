@@ -1,5 +1,7 @@
 # 训练实验与评估
 
+- 2026-12-24 14:00 · **PACE V3 R01-deployable-bam（4 模型全通）**：在 4090（`192.168.0.30`）基于各自 V038 Pilot 权重进行纯本体感知 Actor 精确列切片热启动 + 非对称特权 Critic + `head_yaw` 实机 BAM `m1`（`armature=0.010984`, `friction=0.03633`, `kp=80`, `kd=0.4`, `eff=2.0`）。全部 4 项 R01 一次通过 V2.3 名义与 DR 验收：`down` `model_1250`（124 维，20/20）、`up` `model_1500`（124 维，20/20；`1999` 保持高 `0.2250 m`）、`crawl` `model_1750`（80 维，20/20，10/10 全向全 20/20 命中与回姿）、`biped` `model_1500`（78 维，`stand_drift=1.69 mm`，`start_15` 偏航 `2.26°` / 侧移 `1.00 cm` / 俯仰 `-2.14°` 摆幅 `0.55°`，8/8 平移 20/20、右转 20/20、左转 5/20 `+0.136 rad/s`）。报告见 [`docs/pace_v3_training_report.md`](../pace_v3_training_report.md)，I/O 映射见 [`docs/pace_v3_model_io_contract.md`](../pace_v3_model_io_contract.md)。
+
 - 2026-12-22 20:59 · E10-R08-26-12-22（34c5502，pivot）从原始 Pilot 999 独立训练 2000 次，2048 环境，每 250 保存。沿用 R07 Body01 与随机化，增加高速起步首秒超速代价及双向转速跟踪，原地转向槽位 2/20→3/20。服务端 velocity/V2/biped/R08-pivot-start，待评估。
 
 - 2026-12-22 20:54 · E10-R07 2a623d9 由原始 999 更新 2000 次，候选 2500。见 velocity/V2/biped/R07-stride-drift/diagnostics/E10-R07-final/report.md。
