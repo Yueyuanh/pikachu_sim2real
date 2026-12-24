@@ -1,0 +1,700 @@
+/* Pikachu V038 Real-Deploy — Bright Apple Liquid Glass Frontend + MuJoCo XML 3D Renders */
+const operator = crypto.randomUUID();
+const byId = id => document.getElementById(id);
+let LAST_STATE = null;
+let refreshPending = false;
+let lastGood = 0;
+let messageUntil = 0;
+let ACTIVE_STAGE = "L0";
+let LAST_IMU_STEP = "";
+let LAST_L2_JOINT = "";
+let LIVE_IMG_TICK = 0;
+
+async function api(path, body = null) {
+  const opts = body === null
+    ? { method: "GET" }
+    : { method: "POST", headers: { "Content-Type": "application/json", "X-Operator": operator }, body: JSON.stringify(body) };
+  opts.signal = AbortSignal.timeout(body === null ? 1800 : 35000);
+  const resp = await fetch(path, opts);
+  const data = await resp.json();
+  if (!resp.ok || data.ok === false) {
+    throw new Error(data.error || `HTTP ${resp.status}`);
+  }
+  return data;
+}
+
+function toast(msg, isErr = false) {
+  messageUntil = Date.now() + 3000;
+  const el = document.getElementById("msg-text");
+  el.textContent = msg;
+  el.style.color = isErr ? "#be123c" : "#152238";
+}
+
+async function connectTarget() {
+  const target = document.getElementById("sel-target").value;
+  const twin_port = +document.getElementById("inp-twin-port").value || 8082;
+  if (target === "real" && !confirm("即将连接实体机器人并发送失能指令。请确认吊架承重、物理急停就绪、无其他控制程序。")) return;
+  const deploy_mode = target === "real" ? "biped-only" : byId("l4-mode").value;
+  const servo_mode = target === "real" ? "hold_zero" : byId("l0-servo").value;
+  toast("连接中，请等待设备反馈…");
+  byId("btn-connect").disabled = true;
+  try {
+    await api("/api/connect", { target, twin_port, deploy_mode, servo_mode });
+    toast(`已连接 target=${target}（默认 IDLE 只读安全态）`);
+    refresh();
+  } catch (e) {
+    toast("连接失败: " + e.message, true);
+  } finally { byId("btn-connect").disabled = false; }
+}
+
+async function quickConnectL0(target) {
+  document.getElementById("sel-target").value = target;
+  await connectTarget();
+}
+
+async function disconnectTarget() {
+  try {
+    await api("/api/disconnect", {});
+    toast("已安全断开并发送失能指令");
+    refresh();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function showStage(stage) {
+  ACTIVE_STAGE = stage;
+  document.querySelectorAll("#stepper li").forEach(li => li.classList.toggle("active", li.dataset.stage === stage));
+  document.querySelectorAll(".panel").forEach(p => p.classList.toggle("active", p.dataset.panel === stage));
+}
+
+async function setStage(stage) {
+  try {
+    await api("/api/stage", { stage });
+    showStage(stage);
+    refresh();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function triggerEstop(reason = "Web 界面点击紧急急停") {
+  try {
+    const res = await api("/api/estop", { reason });
+    toast(`■ 紧急急停已生效 · 耗时 ${res.latency_ms} ms`, true);
+    refresh();
+  } catch (e) {
+    toast("急停请求异常: " + e.message, true);
+  }
+}
+
+async function clearEstop() {
+  try {
+    await api("/api/clear_estop", {});
+    toast("已解除急停锁存，回到 IDLE");
+    refresh();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function runL0Audit(onlyRehearsal = false) {
+  try {
+    toast(onlyRehearsal ? "正在本机演练吊装、行走、停车和急停…" : "正在运行完整 L0 审计与演练…");
+    await api(onlyRehearsal ? "/api/l0/rehearsal" : "/api/l0/run", {});
+    refresh();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function runL1Scan() {
+  try {
+    await api("/api/l1/scan", {});
+    refresh();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function servoHoldZero() {
+  try {
+    await api("/api/l1/servo_zero", {});
+    refresh();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function imuAct(action) {
+  const step_id = LAST_STATE?.imu_align?.current_step?.id || "level";
+  try {
+    await api("/api/l1/imu_align", { action, step_id });
+    refresh();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function l2Act(action, arg = null) {
+  const joint = action === "select" ? arg : (LAST_STATE?.l2?.active_joint || "left_hip_pitch");
+  const payload = { action, joint };
+  if (action === "confirm") payload.passed = !!arg;
+  try {
+    await api("/api/l2/action", payload);
+    refresh();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function l2ServoScale() {
+  const joint = LAST_STATE?.l2?.active_joint || "head_yaw";
+  const known_angle_deg = +document.getElementById("inp-servo-angle").value || 0;
+  try {
+    await api("/api/l2/action", { action: "servo_scale_point", joint, known_angle_deg });
+    toast(`已采样 ${joint} @ ${known_angle_deg}°`);
+    refresh();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function renderShadowEval(sh) {
+  const sumEl = byId("l4-shadow-summary");
+  const tblEl = byId("tbl-l4-shadow");
+  if (!sumEl || !tblEl) return;
+  if (!sh) return;
+  const tagCls = sh.verdict === "PASS" ? "pass" : sh.verdict === "WARN" ? "warn" : "fail";
+  const chkHtml = (sh.checks || []).map(c =>
+    `<div class="mt-4"><span class="check-tag ${c.status}">${c.status.toUpperCase()}</span> <b>${c.name}</b>：${c.detail}</div>`
+  ).join("");
+  sumEl.innerHTML =
+    `<span class="check-tag ${tagCls}">${sh.verdict}</span> ` +
+    `<b>${sh.headline}</b>` +
+    `<div class="hint mt-8">` +
+    `姿态=${sh.posture} · 采样=${sh.num_frames}帧(${sh.duration_s}s) · ` +
+    `最大偏差=${sh.max_abs_delta_deg}° · 平均偏差=${sh.mean_abs_delta_deg}° · 最大抖动=${sh.max_jitter_deg}° · ` +
+    `IMU重力=[${(sh.grav_b || []).join(", ")}] (偏差 ${sh.imu_align_err_deg}°) · ` +
+    `风控触发=${sh.safety_trips}次 · 录包=<code>${sh.file}</code>` +
+    `</div>` +
+    (chkHtml ? `<div class="mt-8">${chkHtml}</div>` : "");
+  const rows = (sh.per_joint || []).map(j => {
+    const cls = j.status === "fail" ? "txt-red" : j.status === "warn" ? "txt-warn" : "";
+    return `<tr class="${cls}"><td>${j.zh_name} (<code>${j.name}</code>)</td>` +
+      `<td>${j.q_real_deg}°</td><td>${j.q_ref_deg}°</td><td>${j.q_target_deg}°</td>` +
+      `<td><b>${j.delta_deg}°</b></td><td>${j.jitter_deg}°</td>` +
+      `<td><span class="check-tag ${j.status === "ok" ? "pass" : j.status}">${j.status.toUpperCase()}</span></td></tr>`;
+  }).join("");
+  tblEl.innerHTML =
+    `<thead><tr><th>关节</th><th>实机当前角</th><th>初始参考角</th><th>V3 影子目标角</th><th>最大偏差 |Δq|</th><th>帧间抖动</th><th>评估</th></tr></thead>` +
+    `<tbody>${rows}</tbody>`;
+}
+
+async function runShadowEval(posture) {
+  const btnB = byId("btn-shadow-biped");
+  const btnC = byId("btn-shadow-crawl");
+  if (btnB) btnB.disabled = true;
+  if (btnC) btnC.disabled = true;
+  const sumEl = byId("l4-shadow-summary");
+  if (sumEl) sumEl.textContent = `正在采集 2.0s 真实传感器数据并执行 ${posture} 开环影子推理，请保持姿态...`;
+  try {
+    const res = await rtAction({ action: "shadow_eval", posture, duration_s: 2.0 });
+    if (res?.shadow_eval) renderShadowEval(res.shadow_eval);
+  } finally {
+    if (btnB) btnB.disabled = false;
+    if (btnC) btnC.disabled = false;
+  }
+}
+
+async function rtAction(payload) {
+  try {
+    await api("/api/runtime/action", payload);
+    refresh();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function walkBriefly(reverse = false) {
+  return rtAction({ action: "walk_briefly", reverse });
+}
+
+async function runMicroStep() {
+  const joint = document.getElementById("sel-micro-joint").value;
+  await rtAction({ action: "micro_step", joint });
+}
+
+async function generateStamp() {
+  try {
+    const res = await api("/api/stamp/generate", {});
+    toast(`已生成签章 preflight_pass.json (all_passed=${res.stamp.all_required_passed})`);
+    refresh();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function toggleRecording() {
+  const bb = LAST_STATE?.telemetry?.blackbox;
+  const rec = bb?.recording || bb?.error || bb?.saving;
+  await rtAction({ action: rec ? "record_stop" : "record_start", tag: ACTIVE_STAGE.toLowerCase() });
+}
+
+async function replayToTwin(file) {
+  try {
+    const res = await api("/api/recording/replay_twin", { file });
+    toast(res.twin_pushed ? "日志末帧已推送孪生" : "推送失败，请检查孪生端口及占用", !res.twin_pushed);
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Bright Apple-Style Gamepad Visualizer
+// ---------------------------------------------------------------------------
+function renderGamepadSvg(gp, elId = "gp-svg") {
+  const svg = document.getElementById(elId);
+  if (!svg) return;
+  const conn = !!gp?.connected;
+  const axes = gp?.axes || [0, 0, 0, 0];
+  const btns = gp?.buttons || [];
+  const lx = 105 + (axes[0] || 0) * 18, ly = 100 + (axes[1] || 0) * 18;
+  const rx = 275 + (axes[2] || 0) * 18, ry = 100 + (axes[3] || 0) * 18;
+  const col = (idx, activeCol = "#007aff") => btns[idx] ? activeCol : "#dbe5f3";
+  const txtCol = (idx) => btns[idx] ? "#ffffff" : "#2c3e58";
+
+  svg.innerHTML = `
+    <rect x="26" y="38" width="328" height="122" rx="46" fill="#f8fbff" stroke="${conn ? "#16a34a" : "#94a3b8"}" stroke-width="2.5"/>
+    <rect x="46" y="14" width="60" height="20" rx="7" fill="${col(8, "#e11d48")}"/>
+    <text x="76" y="28" fill="${txtCol(8)}" font-size="11" font-weight="700" text-anchor="middle">LT 急停</text>
+    <rect x="114" y="14" width="52" height="20" rx="7" fill="${col(6)}"/>
+    <text x="140" y="28" fill="${txtCol(6)}" font-size="11" font-weight="700" text-anchor="middle">LB 姿态</text>
+    <rect x="214" y="14" width="52" height="20" rx="7" fill="${col(7, "#16a34a")}"/>
+    <text x="240" y="28" fill="${txtCol(7)}" font-size="11" font-weight="700" text-anchor="middle">RB 启动</text>
+    <rect x="274" y="14" width="60" height="20" rx="7" fill="${col(9, "#e11d48")}"/>
+    <text x="304" y="28" fill="${txtCol(9)}" font-size="11" font-weight="700" text-anchor="middle">RT 关机</text>
+    <circle cx="105" cy="100" r="28" fill="#eaf1fb" stroke="#b9c8df" stroke-width="1.5"/>
+    <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="11" fill="${conn ? "#007aff" : "#94a3b8"}"/>
+    <circle cx="275" cy="100" r="28" fill="#eaf1fb" stroke="#b9c8df" stroke-width="1.5"/>
+    <circle cx="${rx.toFixed(1)}" cy="${ry.toFixed(1)}" r="11" fill="${conn ? "#007aff" : "#94a3b8"}"/>
+    <circle cx="218" cy="78" r="10" fill="${col(1, "#d97706")}"/>
+    <text x="218" y="82" fill="${txtCol(1)}" font-size="10" font-weight="700" text-anchor="middle">B</text>
+    <text x="190" y="178" fill="${conn ? "#15803d" : "#be123c"}" font-size="12.5" font-weight="700" text-anchor="middle">${conn ? (gp.name || "手柄在线") : "未检测到手柄 · 断连时将立即关闭电机使能"}</text>
+  `;
+}
+
+// ---------------------------------------------------------------------------
+// Stroke Gauge Bar (L2)
+// ---------------------------------------------------------------------------
+function updateL2StrokeBar(d) {
+  const [xLo, xHi] = d.jnt_range_deg;
+  const [sLo, sHi] = d.soft_limit_deg;
+  const span = Math.max(1e-3, xHi - xLo);
+  const pct = deg => Math.max(0, Math.min(100, ((deg - xLo) / span) * 100));
+
+  document.getElementById("l2-range-text").textContent =
+    `XML [${xLo}°, ${xHi}°] · 软限位 [${sLo}°, ${sHi}°]`;
+  document.getElementById("l2-cur-deg").textContent = d.calibrated === false ? "当前待标定，请查看原始计数" : `当前 ${d.q_deg.toFixed(2)}°`;
+
+  const softEl = document.getElementById("l2-stroke-soft");
+  softEl.style.left = pct(sLo) + "%";
+  softEl.style.width = Math.max(1, pct(sHi) - pct(sLo)) + "%";
+
+  const rec = d.record || {};
+  const measEl = document.getElementById("l2-stroke-meas");
+  if (rec.meas_low_deg !== undefined && rec.meas_high_deg !== undefined) {
+    const a = Math.min(rec.meas_low_deg, rec.meas_high_deg);
+    const b = Math.max(rec.meas_low_deg, rec.meas_high_deg);
+    measEl.style.display = "block";
+    measEl.style.left = pct(a) + "%";
+    measEl.style.width = Math.max(1, pct(b) - pct(a)) + "%";
+  } else {
+    measEl.style.display = "none";
+  }
+  document.getElementById("l2-stroke-needle").style.left = pct(d.q_deg) + "%";
+}
+
+function renderJointTable(elId, joints, includeLimits = false) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  if (!joints || !joints.length) {
+    el.innerHTML = `<tr><td class="hint">尚未连接目标，请先点击顶栏「连接」</td></tr>`;
+    return;
+  }
+  const head = includeLimits
+    ? `<tr><th>ID</th><th>关节</th><th>目标°</th><th>实测°</th><th>误差°</th><th>力矩%</th><th>MOS°C</th><th>余量°</th><th>状态</th></tr>`
+    : `<tr><th>ID</th><th>关节</th><th>型号</th><th>实测°</th><th>目标°</th><th>速度</th><th>力矩 Nm</th><th>MOS°C</th><th>在线</th></tr>`;
+  const rows = joints.map(j => {
+    const errCls = Math.abs(j.err_deg) > 10 ? "txt-red" : (Math.abs(j.err_deg) > 5 ? "txt-warn" : "");
+    const mCls = j.margin_deg < 3 ? "txt-red" : (j.margin_deg < 8 ? "txt-warn" : "txt-ok");
+    if (includeLimits) {
+      return `<tr><td>${j.id_label}</td><td>${j.zh_name}</td><td>${j.q_des_deg.toFixed(1)}</td><td>${j.calibrated === false ? "待标定" : j.q_deg.toFixed(1)}</td><td class="${errCls}">${j.err_deg.toFixed(1)}</td><td>${j.effort_pct.toFixed(0)}%</td><td>${j.t_mos.toFixed(1)}</td><td class="${mCls}">${j.margin_deg.toFixed(1)}</td><td class="${j.online ? "txt-ok" : "txt-red"}">${j.online ? "OK" : "OFF"}</td></tr>`;
+    }
+    return `<tr><td>${j.id_label}</td><td>${j.zh_name}</td><td>${j.actuator}</td><td>${j.calibrated === false ? "待标定" : j.q_deg.toFixed(1)}</td><td>${j.q_des_deg.toFixed(1)}</td><td>${j.dq.toFixed(2)}</td><td>${j.tau.toFixed(2)}</td><td>${j.t_mos.toFixed(1)}</td><td class="${j.online ? "txt-ok" : "txt-red"}">${j.online ? "ON" : "OFF"}</td></tr>`;
+  }).join("");
+  el.innerHTML = head + rows;
+}
+
+function render(st) {
+  if (!LAST_STATE) {
+    byId("inp-twin-port").value = st.twin_port;
+    if (st.preselect_real) byId("sel-target").value = "real";
+  }
+  byId("root-banner").hidden = !st.root;
+  if (ACTIVE_STAGE !== st.stage) showStage(st.stage);
+  LAST_STATE = st;
+  LIVE_IMG_TICK += 1;
+
+  document.getElementById("bundle-sub").textContent = `${st.bundle_id} · ${st.low_level_freq_hz} Hz 底层 / ${st.policy_freq_hz} Hz 策略 · 同源部署引擎`;
+  document.getElementById("link-twin").href = `http://127.0.0.1:${st.twin_port}`;
+  document.getElementById("btn-disconnect").hidden = !st.connected;
+  document.getElementById("btn-connect").hidden = st.connected;
+
+  const stampChip = document.getElementById("stamp-chip");
+  stampChip.textContent = st.root ? "管理员 · 跳过向导" : st.stamp.ok ? "签章有效" : "签章待生成";
+  stampChip.className = "chip " + (st.stamp.ok ? "chip-ok" : "chip-warn");
+
+  const tel = st.telemetry;
+  const fsmState = tel?.fsm?.state || "未连接";
+  const real = !!tel?.is_real_hardware;
+  const locked = ["E_STOP", "DAMPING_LATCHED"].includes(fsmState);
+  const armed = !!tel?.fsm?.is_armed;
+  const strictTwin = tel?.target === "twin" && tel.real_limits;
+  const label = strictTwin ? "孪生 · 实机配置" : {sim:"本机仿真", twin:"孪生 · 策略预览", real:"实机"}[tel?.target];
+  byId("target-badge").textContent = label || (st.allow_real ? "现场工作台" : "离线工作台");
+  byId("target-badge").className = "chip " + (real ? "chip-warn" : "chip-ok");
+  byId("sel-target").querySelector('[value="real"]').disabled = !st.allow_real;
+  byId("sel-target").querySelector('[value="real"]').textContent = st.allow_real
+    ? "实机硬件 (20 DM + 3 舵机 + IMU)" : "实机硬件（仅本机现场模式可选）";
+  byId("sel-target").title = st.connected ? "请先断开当前目标再切换" : "选择连接目标";
+  byId("sel-target").disabled = byId("inp-twin-port").disabled = st.connected;
+  if (tel) byId("sel-target").value = strictTwin ? "twin-limits" : tel.target;
+  byId("l4-velocity").textContent = tel ? `当前纵向指令 ${tel.cmd_vel[0].toFixed(2)} m/s` : "";
+  const guide = byId("guide");
+  guide.className = "guide" + (locked || tel?.disable_error ? " alarm" : real ? " real" : "");
+  const micros = tel?.micro_passed?.length || 0;
+  let advice = "先选「本机快速演练」，或启动 3D 孪生后连接。现场连接前先完成 L0 契约审计。";
+  if (tel) {
+    const hints = {
+      L0: fsmState === "RL_POLICY" ? "可点仿真前进或后退 1 秒。空格急停，解除后可重新演练。" : "点「双足静态并接入 RL」开始演练。空格急停。",
+      L1: "水平静止后按图偏转。L1、L2 可任选顺序，也可直接进入 L3。",
+      L2: "确认无力矩后记录基准、机械零位、方向和软限位。遇阻就停，禁止强掰。舵机还要采两点比例。",
+      L3: real ? `现场确认 → 纯阻尼 → 测急停 → 解除并再次确认 → 微动 ${micros}/${st.l1?.dm_total} → 纯阻尼 → 双足静态 → 验收` : "此处仅演练，无法签发实机通行记录。",
+      L4: real ? "双足就位后按住 RB，再点「手动切入 RL」。松手或离开页面将急停。" : "可先开启日志，再开始仿真。急停会自动保存日志。"
+    };
+    advice = hints[st.stage];
+    if (st.stage === "L3" && real) {
+      const ms = st.l3.estop_test_ms;
+      if (!st.l3.safety_confirmed) advice = "保持吊架承重，确认物理急停可用，再勾选现场确认。";
+      else if (ms == null || ms >= 20) advice = (ms >= 20 ? "上次失能确认超时，请先排查。 " : "") +
+        (fsmState === "DAMPING" ? "点击「测急停」，要求失能回读小于 20 ms。" : "从只读状态进入纯阻尼，再测急停。");
+      else if (micros < st.l1?.dm_total) advice = `微动已通过 ${micros}/${st.l1?.dm_total} · 每次只测一轴，等回到 IDLE 再选下一轴。不要碰带力矩关节。`;
+      else if (st.stamp.ok) advice = "本次验收通过。保持吊装，切到 L4，先检查手柄和日志。";
+      else advice = fsmState === "STAND_UP" ? "等双足静态到位，查看误差与温度，再点验收。" : "全部微动已通过。进入纯阻尼，再点双足静态。";
+    }
+    if (!real && ["L1","L2"].includes(st.stage)) advice += " 仿真数据仅供预览，手动测量需实机。";
+    if (tel.mirror_twin) advice += tel.mirror_ok ? " · 镜像推送成功" : " · 镜像未送达，请检查孪生端口及占用";
+  }
+  if (st.root && st.stage === "L4") {
+    if (!tel) advice = "管理员模式 · 选择目标并连接。不会自动使能。";
+    if (real && fsmState === "IDLE") advice = "管理员模式 · 确认现场防护后勾选，再点纯阻尼。";
+    if (real && fsmState === "DAMPING") advice = "保持吊装，点「双足静态 (保持)」，等到位后手动接管。";
+  }
+  if (st.stage === "L1" && st.l1) {
+    const issues = [...st.l1.dm_issues, ...st.l1.servo_issues];
+    if (!st.l1.imu.ok) issues.push("IMU 异常");
+    if (issues.length) {
+      guide.className = "guide alarm";
+      advice = "设备异常 · " + issues.slice(0, 3).join(" · ");
+    }
+  }
+  if (!tel && !st.allow_real) advice = "仅开放仿真。现场请在本机运行 python3 05-real-deploy/launch_web.py";
+  if (!tel && !st.root && st.allow_real && byId("sel-target").value === "real") {
+    advice = "已选择实机。先点击「完整 L0 审计与演练」，通过后手动连接，连接时会发送失能指令。";
+  }
+  if (tel && !real) advice += " 切换目标前请点「断开」。";
+  if (tel?.real_limits) advice += ` 后退指令上限 ${tel.reverse_mps.toFixed(2)} m/s。`;
+  if (tel?.static_kp_scale != null) advice += ` · 静态站姿 Kp ×${tel.static_kp_scale}`;
+  if (fsmState === "RL_POLICY") advice += " · RL 原始增益 ×1.0";
+  if (locked) advice = `${tel.fsm.reason} · 排查原因，确认安全后解除锁存。`;
+  guide.textContent = tel?.disable_error || advice;
+  if (Date.now() > messageUntil) byId("msg-text").textContent = st.error || st.message;
+  byId("optional-progress").textContent = real
+    ? [st.imu_align.all_confirmed ? "L1 已完成" : "L1 已跳过", st.l2.all_passed ? "L2 已完成" : "L2 已跳过"].join(" · ")
+    : "";
+  byId("chk-l3-safe").checked = byId("chk-l4-safe").checked = !!st.l3.safety_confirmed;
+  byId("l4-safe").hidden = !real;
+  byId("chk-mirror-twin").checked = !!tel?.mirror_twin;
+  byId("chk-mirror-twin").disabled = !tel || tel.target === "twin";
+  const atPose = fsmState === "STAND_UP" && tel.fsm.stand_progress >= 1 && tel.fsm.pose_max_err_deg <= tel.fsm.pose_tol_deg;
+  byId("btn-stamp").disabled = !real || !atPose || !st.l3.summary?.ok || st.stamp.ok;
+  byId("btn-rec-toggle").disabled = !tel || (real && fsmState === "RL_POLICY");
+  byId("btn-joint-confirm").disabled = !st.l2.active_detail.measured_ok;
+  document.querySelectorAll('[onclick*="quickConnectL0"]').forEach(b => b.disabled = st.connected);
+  document.querySelectorAll('[onclick*="rtAction"],[onclick*="runMicroStep"]').forEach(b => {
+    const action = b.getAttribute("onclick");
+    const motion = /stand_up|micro|Micro|rl_policy|damping|reset_sim/.test(action);
+    if (strictTwin && action.includes("crawl")) { b.disabled = true; return; }
+    b.disabled = !tel || (motion && (locked || (real && (!st.l3.safety_confirmed || /crawl|auto_enter_rl|reset_sim/.test(action)))));
+    if (real) {
+      const stopPassed = st.root || (st.l3.estop_test_ms != null && st.l3.estop_test_ms < 20);
+      const allPassed = st.root || micros === st.l1?.dm_total;
+      if (action.includes("damping")) b.disabled ||= fsmState !== "IDLE" || (stopPassed && !allPassed);
+      if (action.includes("runMicroStep")) b.disabled ||= fsmState !== "IDLE" || !stopPassed;
+      if (action.includes("stand_up")) b.disabled ||= fsmState !== "DAMPING" || !allPassed || !stopPassed;
+      if (action.includes("gamepad_refresh")) b.disabled ||= fsmState === "RL_POLICY";
+    }
+  });
+  byId("sim-reverse").disabled = byId("sim-walk").disabled = real || fsmState !== "RL_POLICY";
+  for (const [id, value] of [["l0-servo",tel?.servo_mode],["l4-servo",tel?.servo_mode],["l4-mode",tel?.deploy_mode]]) {
+    const el = byId(id);
+    el.disabled = real || strictTwin || armed;
+    if (tel && el !== document.activeElement) el.value = value;
+  }
+  if (!st.l1) {
+    byId("tbl-l1-servos").textContent = byId("tbl-l1-dm").textContent = "等待设备反馈";
+  }
+  if (!tel) {
+    byId("rate-info").textContent = "已断开";
+    for (const id of ["tbl-l0-joints", "tbl-l3-joints"]) renderJointTable(id, []);
+    byId("l3-stand-note").textContent = byId("l3-micro-note").textContent = "等待连接";
+    byId("l0-base-z").textContent = byId("l0-tilt").textContent = byId("l0-policy").textContent = byId("l0-cmd").textContent = "--";
+    byId("l0-gp-text").textContent = byId("gp-state-text").textContent = "已断开";
+    document.querySelectorAll(".wd-pill").forEach(pill => pill.className = "wd-pill");
+  }
+  const fsmBadge = document.getElementById("fsm-badge");
+  fsmBadge.textContent = fsmState;
+  fsmBadge.className = "fsm-badge " + (fsmState === "E_STOP" ? "estop" : (fsmState === "RL_POLICY" ? "rl" : (tel?.fsm?.is_armed ? "armed" : "")));
+  const dot = document.getElementById("fsm-dot");
+  dot.className = "brand-dot " + (fsmState === "E_STOP" ? "danger" : (fsmState === "RL_POLICY" ? "ok" : (st.connected ? "warn" : "")));
+  document.getElementById("btn-clear-estop").hidden = fsmState !== "E_STOP";
+
+  if (tel) {
+    if (tel.safety_policy?.latched && tel.safety_policy?.reason) {
+      toast(`⚠ 策略风控锁存: ${tel.safety_policy.reason}`, true);
+    } else if (tel.fsm?.state === "E_STOP" && tel.fsm?.reason) {
+      toast(`■ 急停锁存: ${tel.fsm.reason}`, true);
+    }
+    document.getElementById("rate-info").textContent = `CTRL ${tel.control_hz} Hz · POL ${tel.policy_hz} Hz · DM ${tel.dm_online}/20 · 舵机 ${tel.servo_online}/3`;
+    const wd = tel.watchdog?.channels || {};
+    document.querySelectorAll(".wd-pill").forEach(pill => {
+      const ch = wd[pill.dataset.wd];
+      pill.className = "wd-pill " + (ch?.status === "ok" ? "ok" : (ch?.status === "warn" ? "warn" : (ch?.status === "trip" ? "trip" : "")));
+    });
+    const arb = tel.arbiter || {};
+    document.getElementById("arbiter-stats").textContent = `钳位 ${arb.clamp_count || 0} · 变率 ${arb.slew_clamp_count || 0} · 耦合 ${arb.coupling_clamp_count || 0} · MOS ${arb.worst_mos_temp_c || 0}°C`;
+    const rules = tel.safety_policy?.rows || [];
+    document.getElementById("rule-list").innerHTML = rules.map(r => {
+      const cls = (r.trip !== null && r.value !== null && r.value >= r.trip) ? "trip" : ((r.value !== null && r.value >= r.warning) ? "warn" : "");
+      return `<div class="rule-row ${cls}"><span>${r.label}</span><b>${r.value ?? "--"} ${r.unit}</b></div>`;
+    }).join("");
+
+    document.getElementById("l0-base-z").textContent = tel.base_z_m ?? "--";
+    document.getElementById("l0-policy").textContent = tel.active_policy;
+    document.getElementById("l0-cmd").textContent = `[${tel.cmd_vel.map(v => v.toFixed(2)).join(", ")}]`;
+    document.getElementById("l0-tilt").textContent = tel.imu?.tilt_deg ?? "--";
+    const readyForRl = fsmState === "STAND_UP" && (!real || (st.l3.safety_confirmed && (st.root || st.stamp.ok) && tel.fsm.stand_progress >= 1 && tel.fsm.pose_max_err_deg <= tel.fsm.pose_tol_deg));
+    const btnL0Rl = document.getElementById("btn-l0-rl");
+    if (btnL0Rl) btnL0Rl.disabled = !readyForRl;
+    const btnL4Rl = document.getElementById("btn-l4-rl");
+    if (btnL4Rl) btnL4Rl.disabled = !readyForRl;
+    renderGamepadSvg(tel.gamepad, "l0-gp-svg");
+    const l0GpText = document.getElementById("l0-gp-text");
+    if (l0GpText) {
+      l0GpText.textContent = tel.gamepad?.connected && (!real || tel.gamepad.link_healthy)
+        ? `在线：${tel.gamepad.name} (${tel.gamepad.battery_percent ?? "--"}%)`
+        : `未连接 (${tel.gamepad?.error || "请接入接收机后点刷新手柄"})`;
+    }
+    renderJointTable("tbl-l0-joints", tel.joints, false);
+    renderJointTable("tbl-l3-joints", tel.joints, true);
+
+    const mSel = document.getElementById("sel-micro-joint");
+    if (mSel && mSel.options.length === 0) {
+      tel.joints.filter(j => !j.is_servo).forEach(j => {
+        const opt = document.createElement("option");
+        opt.value = j.name; opt.textContent = `${j.id_label} ${j.zh_name}`;
+        mSel.appendChild(opt);
+      });
+    }
+
+    if (mSel) for (const option of mSel.options) {
+      option.textContent = (tel.micro_passed.includes(option.value) ? "✓ " : "") + option.textContent.replace(/^✓ /, "");
+    }
+    const s3 = st.l3?.summary;
+    const estopMs = st.l3?.estop_test_ms?.toFixed(2) ?? (real ? "--" : tel.last_estop_latency_ms ?? "--");
+    if (s3) {
+      document.getElementById("l3-stand-note").textContent = `倾角 ${s3.tilt_deg}° · 电机最大误差 ${s3.dm_err_deg}° · 舵机最大偏差 ${s3.servo_err_deg}° · 失能回读 ${estopMs} ms`;
+    }
+    const ms = tel.fsm?.micro_step;
+    byId("l3-micro-note").textContent = ms ? `${ms.joint_name}: ${ms.note || "执行中..."}` : "单轴低增益闭环方向校验";
+
+    const bb = tel.blackbox || {};
+    document.getElementById("btn-rec-toggle").textContent = bb.error ? "重试保存日志" : bb.saving ? "正在保存日志" : bb.recording ? `■ 停止记录日志 (${bb.num_frames} 帧)` : "● 开始记录日志";
+    document.getElementById("btn-rec-toggle").disabled = Boolean(bb.saving);
+    document.getElementById("l4-rec-status").textContent = bb.error ? `日志异常：${bb.error}` : bb.saving ? "日志正在后台保存" : bb.recording
+      ? `正在记录日志 · ${bb.num_frames} 帧 · ${bb.duration_s} s`
+      : (bb.last_saved ? `最近保存：${bb.last_saved.file} (${bb.last_saved.num_frames} 帧, ${bb.last_saved.size_kb} KB)` : "日志：待机（急停或断开时自动落盘）");
+    renderGamepadSvg(tel.gamepad);
+    document.getElementById("gp-state-text").textContent = tel.gamepad?.connected && (!real || tel.gamepad.link_healthy)
+      ? `在线：${tel.gamepad.name} · 电量 ${tel.gamepad.battery_percent ?? "--"}%`
+      : `离线 (${tel.gamepad?.error || "等待接收机"})`;
+    renderShadowEval(st.shadow_eval);
+  }
+
+  for (const id of ["btn-audit", "btn-rehearse"]) byId(id).disabled = st.connected;
+  const trial = st.rehearsal;
+  byId("rehearsal").textContent = !trial ? "自动演练待运行 · 请先断开目标" :
+    trial.passed ? `实机配置通过 · 吊装 Kp ×${trial.static_kp_scale}，误差 ${trial.static_err_deg}° · 地面 RL ×${trial.scale} · ${trial.walks.map(w => w.phase + " " + w.command_mps + " m/s，位移 " + w.travel_m + " m").join(" · ")} · 峰值倾角 ${trial.peak_tilt_deg}°，停车末秒最大漂移 ${trial.stop_drift_mm} mm` :
+    `未通过 · ${trial.phase} · ${trial.reason}`;
+  byId("rehearsal").className = trial && !trial.passed ? "txt-red" : "hint";
+  // L0 checks
+  if (st.l0?.checks) {
+    document.getElementById("l0-checks").innerHTML = st.l0.checks.map(c =>
+      `<div class="check-item"><span class="check-tag ${c.status}">${c.status.toUpperCase()}</span><div><b>${c.name}</b><div class="hint">${c.detail}</div></div></div>`
+    ).join("");
+  }
+
+  // L1 IMU real V038 XML 3D renders + tables
+  const imuA = st.imu_align;
+  if (imuA) {
+    const cur = imuA.current_step;
+    const ready = tel?.imu?.online && fsmState === "IDLE";
+    byId("imu-step-title").textContent = imuA.all_confirmed ? "对齐完成" :
+      `${imuA.current_step_idx + 1} / ${imuA.steps.length} · ${cur.title}`;
+    byId("imu-step-desc").textContent = imuA.all_confirmed ? imuA.note :
+      `${cur.instruction} 与目标误差在 ±${imuA.tolerance_deg}° 内，稳定 ${imuA.hold_s} 秒后自动切换。`;
+    byId("imu-hold").value = imuA.progress;
+    byId("imu-status").textContent = ready ? imuA.note :
+      !tel ? "连接目标后自动读取" : !tel.imu?.online ? "IMU 离线，请检查连接" : "等待电机失能并回到 IDLE";
+    const view = {pitch:"右侧视图",roll:"正面视图",yaw:"俯视 · 紫色箭头指向机头",none:"初始朝向"};
+    byId("imu-target-label").textContent = `目标 · ${cur.title} · ${view[cur.axis]}`;
+    const rpy = tel?.imu?.relative_deg || tel?.imu?.rpy_deg || [0, 0, 0];
+    document.getElementById("imu-roll").textContent = `${rpy[0].toFixed(1)}°`;
+    document.getElementById("imu-pitch").textContent = `${rpy[1].toFixed(1)}°`;
+    document.getElementById("imu-yaw").textContent = `${rpy[2].toFixed(1)}°`;
+    document.getElementById("imu-g").textContent = `[${(tel?.imu?.projected_gravity_b || [0,0,-1]).map(v=>v.toFixed(2)).join(", ")}]`;
+    document.getElementById("imu-steps-status").innerHTML = imuA.steps.map(s => {
+      const r = imuA.results?.[s.id];
+      return `<span class="chip ${r?.confirmed ? "chip-ok" : s.id === cur.id ? "chip-blue" : ""}">${r?.confirmed ? "✓ " : ""}${s.title}</span>`;
+    }).join("");
+    if (cur.id !== LAST_IMU_STEP || ACTIVE_STAGE === "L1") {
+      if (cur.id !== LAST_IMU_STEP)
+        byId("img-imu-target").src = `/api/render/imu?mode=target&step=${cur.id}`;
+      byId("img-imu-live").src = `/api/render/imu?mode=live&step=${cur.id}&t=${Date.now()}`;
+      LAST_IMU_STEP = cur.id;
+    }
+  }
+
+  if (st.l1) {
+    document.getElementById("tbl-l1-servos").innerHTML =
+      `<tr><th>ID</th><th>关节</th><th>ticks</th><th>角度°</th><th>电压V</th><th>温度°C</th><th>扭矩</th><th>在线</th></tr>` +
+      st.l1.servos.map(s =>
+        `<tr><td>S${s.servo_id}</td><td>${s.zh_name}</td><td>${s.raw_ticks ?? "--"}</td><td>${s.q_deg ?? "待标定"}</td><td>${s.voltage}</td><td>${s.temp}</td><td>${s.torque_enabled ? "ON" : "OFF"}</td><td class="${s.online ? "txt-ok" : "txt-red"}">${s.error || (s.online ? "OK" : "OFF")}</td></tr>`
+      ).join("");
+    document.getElementById("tbl-l1-dm").innerHTML =
+      `<tr><th>ID</th><th>关节</th><th>角度°</th><th>MOS/转子</th><th>固件 MIT</th><th>SSOT MIT</th><th>TIMEOUT</th><th>状态</th></tr>` +
+      st.l1.dm_motors.map(m =>
+        `<tr><td>${m.tx_id}</td><td>${m.zh_name}</td><td>${m.q_deg}</td><td>${m.t_mos}/${m.t_rotor}</td><td>${m.p_max ?? "-"}/${m.v_max ?? "-"}/${m.t_max ?? "-"}</td><td>${m.ssot_mit}</td><td>${m.timeout_reg ?? "--"}</td><td class="${!m.issue ? "txt-ok" : "txt-red"}">${m.issue || "OK"}</td></tr>`
+      ).join("");
+  }
+
+  // L2 real V038 XML 3D renders
+  if (st.l2) {
+    document.getElementById("l2-progress").textContent = `已完成 ${st.l2.passed_count} / ${st.l2.total_count}`;
+    document.getElementById("l2-joint-grid").innerHTML = st.l2.joints.map(j =>
+      `<div class="jchip ${j.name === st.l2.active_joint ? "active" : ""} ${j.passed ? "pass" : ""}" onclick="l2Act('select','${j.name}')"><span>${j.id_label} ${j.zh_name}</span><span>${j.passed ? "✓ 通过" : j.calibrated === false ? "待标定" : j.q_deg.toFixed(0) + "°"}</span></div>`
+    ).join("");
+    const d = st.l2.active_detail;
+    if (d) {
+      document.getElementById("l2-jname").textContent = `${d.zh_name} (${d.name})`;
+      document.getElementById("l2-jhint").textContent = d.hint;
+      document.getElementById("l2-jid").textContent = `${d.id_label} · dir=${d.direction > 0 ? "+1" : "-1"}`;
+      document.getElementById("l2-lbl-low").textContent = `软限位低点 (${d.soft_limit_deg[0]}°)`;
+      document.getElementById("l2-lbl-pos").textContent = `软限位高点 (${d.soft_limit_deg[1]}°)`;
+      document.getElementById("l2-lbl-live").textContent = d.calibrated === false ? "当前姿态待标定" : `当前反馈姿态 (${d.q_deg.toFixed(1)}°)`;
+      updateL2StrokeBar(d);
+
+      if (d.name !== LAST_L2_JOINT) {
+        LAST_L2_JOINT = d.name;
+        document.getElementById("img-l2-low").src = `/api/render/joint?name=${encodeURIComponent(d.name)}&pose=low`;
+        document.getElementById("img-l2-pos").src = `/api/render/joint?name=${encodeURIComponent(d.name)}&pose=high`;
+        document.getElementById("img-l2-live").src = `/api/render/joint?name=${encodeURIComponent(d.name)}&pose=live&t=${Date.now()}`;
+      } else if (ACTIVE_STAGE === "L2" && LIVE_IMG_TICK % 2 === 0) {
+        document.getElementById("img-l2-live").src = `/api/render/joint?name=${encodeURIComponent(d.name)}&pose=live&t=${Date.now()}`;
+      }
+
+      const rec = d.record || {};
+      const lines = [];
+      if (rec.baseline_deg !== undefined) lines.push(`基准: ${rec.baseline_deg}°`);
+      if (rec.zero_deg !== undefined) lines.push(`机械零位: ${rec.zero_deg}° · ${rec.zero_passed ? "通过" : "偏差超限"}`);
+      if (rec.direction_note) lines.push(rec.direction_note);
+      if (rec.limits_note) lines.push(rec.limits_note);
+      document.getElementById("l2-record-box").textContent = lines.join(" | ") || "请按步骤 1 → 2 → 3 完成方向与行程校验";
+      const sb = document.getElementById("l2-servo-scale-box");
+      sb.hidden = !d.is_servo;
+      byId("l2-scale-result").textContent = "待采集两点";
+      if (d.is_servo && rec.servo_scale) {
+        document.getElementById("l2-scale-result").textContent =
+          `实测 ${rec.servo_scale.counts_per_deg} counts/deg → 最佳匹配 ${rec.servo_scale.best_match} (dir=${rec.servo_scale.measured_direction})`;
+      }
+    }
+  }
+
+  // L3 live 3D render refresh
+  if (ACTIVE_STAGE === "L3" && st.connected && LIVE_IMG_TICK % 3 === 0) {
+    document.getElementById("img-l3-live").src = `/api/render/pose?name=live&t=${Date.now()}`;
+  }
+
+  // Recordings
+  const recs = st.recordings || [];
+  document.getElementById("tbl-recordings").innerHTML = recs.length
+    ? `<tr><th>文件</th><th>目标</th><th>帧数</th><th>时长 s</th><th>最大倾角°</th><th>最大力矩 Nm</th><th>急停帧</th><th>操作</th></tr>` +
+      recs.map(r =>
+        `<tr><td>${r.file}</td><td>${r.target}</td><td>${r.num_frames}</td><td>${r.duration_s}</td><td>${r.max_tilt_deg}</td><td>${r.max_abs_tau_nm}</td><td>${r.estop_frames}</td><td><button class="btn btn-sm btn-secondary" onclick="replayToTwin('${r.file}')">推送末帧</button></td></tr>`
+      ).join("")
+    : `<tr><td class="hint">暂无日志文件</td></tr>`;
+}
+
+async function refresh() {
+  if (refreshPending) return;
+  refreshPending = true;
+  try {
+    const st = await api("/api/state");
+    render(st);
+    lastGood = Date.now();
+    if (st.stage === "L1" && !document.hidden && st.connected && st.telemetry?.imu?.online &&
+        st.telemetry.fsm.state === "IDLE" && !st.imu_align.all_confirmed) {
+      try {
+        await api("/api/l1/imu_align", {action:"observe",step_id:st.imu_align.current_step.id});
+      } catch (e) {
+        byId("imu-status").textContent = e.message;
+      }
+    }
+  } catch (err) {
+    lastGood = 0;
+    byId("guide").className = "guide alarm";
+    byId("guide").textContent = "状态更新失败，显示已过期。实机请立即使用物理急停。" + err.message;
+    byId("fsm-badge").textContent = "状态未知";
+    document.querySelectorAll('[onclick*="rtAction"],[onclick*="runMicroStep"],#btn-stamp,#sim-walk,#sim-reverse').forEach(b => b.disabled = true);
+  } finally {
+    refreshPending = false;
+  }
+}
+
+document.addEventListener("keydown", e => {
+  if (e.code === "Space" || e.code === "Escape") {
+    e.preventDefault();
+    if (!e.repeat && LAST_STATE?.connected) triggerEstop("键盘急停");
+  }
+}, true);
+
+window.addEventListener("load", () => {
+  refresh();
+  setInterval(refresh, 300);
+  setInterval(() => {
+    if (!document.hidden && LAST_STATE?.telemetry?.is_real_hardware && Date.now() - lastGood < 650) {
+      api("/api/runtime/action", {action:"heartbeat"}).catch(e => toast(e.message, true));
+    }
+  }, 200);
+});

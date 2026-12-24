@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Pikachu V038 · Real-Deploy 实机部署工作台</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-dot" id="fsm-dot"></div>
+      <div>
+        <div class="brand-title">Pikachu V038 · Real-Deploy</div>
+        <div class="brand-sub" id="bundle-sub">PACE V3 纯本体 · 同源部署与上机验证</div>
+      </div>
+    </div>
+
+    <div class="conn-bar">
+      <select id="sel-target" title="运行目标（L0 仿真与 L4 实机共用同一套 DeployRuntime 代码）">
+        <option value="twin-limits">数字孪生（实机配置）</option>
+        <option value="twin">数字孪生（策略预览）</option>
+        <option value="sim">本机 MuJoCo 仿真</option>
+        <option value="real" disabled>实机硬件 (20 DM + 3 舵机 + IMU)</option>
+      </select>
+      <input id="inp-twin-port" type="number" value="8082" min="1" max="65535" class="w-84" title="数字孪生端口" />
+      <button id="btn-connect" class="btn btn-primary" onclick="connectTarget()">连接</button>
+      <button id="btn-disconnect" class="btn btn-ghost" onclick="disconnectTarget()" hidden>断开</button>
+    </div>
+
+    <div class="wd-pills" id="wd-pills" title="看门狗实时心跳（断连/异常第一时间 3×0xFD 关使能）">
+      <span class="wd-pill" data-wd="control">主环</span>
+      <span class="wd-pill" data-wd="policy">策略</span>
+      <span class="wd-pill" data-wd="can">CAN</span>
+      <span class="wd-pill" data-wd="imu">IMU</span>
+      <span class="wd-pill" data-wd="servo">舵机</span>
+      <span class="wd-pill" data-wd="gamepad">遥控</span>
+    </div>
+
+    <div class="top-actions">
+      <span id="target-badge" class="chip chip-warn">离线</span>
+      <span class="fsm-badge" id="fsm-badge">未连接</span>
+      <a class="btn btn-ghost" id="link-twin" href="http://127.0.0.1:8082" target="_blank" rel="noopener">3D 孪生 ↗</a>
+      <button class="btn btn-estop" onclick="triggerEstop()" title="快捷键 Space：立即发送 3×0xFD 并关闭全部舵机扭矩">■ 紧急急停</button>
+    </div>
+  </header>
+
+  <div class="msgbar" id="msgbar">
+    <span id="msg-text">就绪 · L1 和 L2 可任选顺序，也可直接进入 L3</span>
+    <span class="msg-right">
+      <span id="rate-info">CTRL -- Hz · POL -- Hz</span>
+      <button class="btn btn-sm btn-secondary" id="btn-clear-estop" onclick="clearEstop()" hidden>解除急停锁存</button>
+    </span>
+  </div>
+
+  <div class="guide" id="guide" role="status">读取当前状态…</div>
+  <div class="layout">
+    <aside class="sidebar">
+      <ol class="stepper" id="stepper">
+        <li data-stage="L0" class="active" onclick="setStage('L0')"><span class="st-num">L0</span><div><div class="st-t">离线仿真 &amp; 真源</div><div class="st-s">契约审计 + deploy 仿真</div></div></li>
+        <li data-stage="L1" onclick="setStage('L1')"><span class="st-num">L1</span><div><div class="st-t">IMU 对齐 · 可选</div><div class="st-s">连接自动读数 · 三轴 ±30°</div></div></li>
+        <li data-stage="L2" onclick="setStage('L2')"><span class="st-num">L2</span><div><div class="st-t">关节检查 · 可选</div><div class="st-s">23 关节手掰与行程校验</div></div></li>
+        <li data-stage="L3" onclick="setStage('L3')"><span class="st-num">L3</span><div><div class="st-t">静态站立 &amp; 微动</div><div class="st-s">双足 / 四足起姿验证</div></div></li>
+        <li data-stage="L4" onclick="setStage('L4')"><span class="st-num">L4</span><div><div class="st-t">模型上机 &amp; 日志</div><div class="st-s">遥控键位 + 日志同步</div></div></li>
+      </ol>
+
+      <section class="glass-card guard-card">
+        <div class="guard-head"><b>四道防线 · 安全监看</b><span id="stamp-chip" class="chip chip-warn">签章待生成</span></div>
+        <div class="guard-sub" id="arbiter-stats">钳位 0 · 变率 0 · 耦合 0 · MOS --°C</div>
+        <div class="rule-list" id="rule-list"></div>
+      </section>
+    </aside>
+
+    <main class="main">
+      <!-- ==================== L0 PANEL ==================== -->
+      <section class="panel active" data-panel="L0">
+        <div class="panel-head">
+          <div>
+            <h2>L0 · 离线真源审计与数字孪生 deploy 仿真</h2>
+            <p class="hint">使用与实机 100% 同源的推理、状态机与安全仲裁代码，在数字孪生 <code>deploy</code> 模式中直接验证站立、行走与急停。</p>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-secondary" id="btn-audit" onclick="runL0Audit()">完整 L0 审计与演练</button>
+            <button class="btn btn-secondary" id="btn-rehearse" onclick="runL0Audit(true)">自动演练吊装与行走</button>
+            <button class="btn btn-primary" onclick="quickConnectL0('sim')">本机快速演练</button>
+            <button class="btn btn-secondary" onclick="quickConnectL0('twin-limits')">连接 3D 孪生（实机配置）</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="glass-card">
+            <h3>静态真源与 pipeline.md 隐患审计</h3>
+            <p id="rehearsal" role="status"></p>
+            <div id="l0-checks" class="check-list"></div>
+          </div>
+
+          <div class="glass-card">
+            <div class="card-head-row">
+              <h3>同源部署控制（先静态给力，再切入模型 · 手柄操控）</h3>
+              <button class="btn btn-sm btn-secondary" onclick="rtAction({action:'gamepad_refresh'})">刷新手柄</button>
+            </div>
+            <div class="hint">选 <b>双足静态并接入 RL</b>，到位后可试走。实机配置使用现场限位和被动舵机。策略预览可切换四足。</div>
+            <div class="btn-row mt-12">
+              <button class="btn btn-ok" onclick="rtAction({action:'stand_up',pose_name:'biped',duration_s:1.2,auto_enter_rl:true,pose_tol_deg:+(document.getElementById('l0-tol')?.value||5)})">★ 双足静态并接入 RL</button>
+              <button class="btn btn-ok" onclick="rtAction({action:'stand_up',pose_name:'crawl_clamped',duration_s:1.5,auto_enter_rl:true,pose_tol_deg:+(document.getElementById('l0-tol')?.value||5)})">★ 四足静态并接入 RL</button>
+              <button class="btn btn-primary" onclick="rtAction({action:'stand_up',pose_name:'biped',duration_s:1.2})">双足静态 (保持)</button>
+              <button class="btn btn-warn" onclick="rtAction({action:'stand_up',pose_name:'crawl_clamped',duration_s:1.5})">四足静态 (保持)</button>
+              <button class="btn btn-secondary" id="btn-l0-rl" onclick="rtAction({action:'rl_policy'})" disabled title="请先点击双足静态或四足静态">手动切入 RL 模型</button>
+              <button class="btn btn-secondary" onclick="rtAction({action:'damping'})">纯阻尼</button>
+            </div>
+            <div class="form-row mt-12">
+              <label>到位余量 (°) <input id="l0-tol" type="number" step="1" min="2" max="15" value="5" class="w-84" /></label>
+              <span class="chip chip-ok">RL 原始增益 ×1.0</span>
+              <label>舵机策略
+                <select id="l0-servo" onchange="rtAction({action:'set_options',servo_mode:this.value})">
+                  <option value="hold_zero">hold_zero（策略使用默认角）</option>
+                  <option value="readonly">readonly（仅只读）</option>
+                  <option value="full">full（全量闭环）</option>
+                </select>
+              </label>
+            </div>
+            <div class="btn-row mt-12">
+              <button class="btn btn-secondary" id="sim-walk" disabled onclick="walkBriefly()">仿真前进 1 秒</button>
+              <button class="btn btn-secondary" id="sim-reverse" disabled onclick="walkBriefly(true)">仿真后退 1 秒</button>
+              <button class="btn btn-secondary" onclick="rtAction({action:'reset_sim'})">复位仿真</button>
+            </div>
+            <div class="gp-wrap mt-14">
+              <svg id="l0-gp-svg" viewBox="0 0 380 190" class="gp-svg"></svg>
+              <div class="vel-readout">
+                <div>当前策略：<b id="l0-policy">--</b></div>
+                <div>机身高度：<b id="l0-base-z">--</b> m · 倾角 <b id="l0-tilt">--</b>°</div>
+                <div>手柄速度：<code id="l0-cmd">[0.00, 0.00, 0.00]</code></div>
+                <div>手柄状态：<b id="l0-gp-text">等待接入</b></div>
+                <div class="hint">左摇杆移动 · 右摇杆转向 · LB 切姿 · RB 长按进模型 · LT 急停</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="glass-card mt-16">
+          <h3>23 关节实时状态总览</h3>
+          <div class="table-wrap"><table class="data-table" id="tbl-l0-joints"></table></div>
+        </div>
+      </section>
+
+      <!-- ==================== L1 PANEL ==================== -->
+      <section class="panel" data-panel="L1">
+        <div class="panel-head">
+          <div>
+            <h2>L1 · IMU 三轴 ±30° 对齐（可选）</h2>
+            <p class="hint">连接后自动读取设备状态。保持失能，按图调整姿态。可先做 L2，或直接进入 L3。</p>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-secondary" onclick="runL1Scan()">刷新设备状态</button>
+            <button class="btn btn-secondary" onclick="setStage('L2')">去 L2 检查关节</button>
+            <button class="btn btn-primary" onclick="setStage('L3')">跳过未做项，进入 L3</button>
+            <button class="btn btn-warn" onclick="servoHoldZero()">请求关闭舵机扭矩</button>
+          </div>
+        </div>
+
+        <div class="glass-card">
+          <div class="card-head-row">
+            <div>
+              <h3 id="imu-step-title">步骤 1 · 水平静止零位</h3>
+              <div class="hint" id="imu-step-desc">将机身平放在水平面上保持静止，核对真实 3D 模型与实机姿态一致。</div>
+            </div>
+            <div id="imu-steps-status" class="chip-row"></div>
+          </div>
+
+          <div class="render-pair mt-12">
+            <div class="render-box">
+              <div class="render-label"><span id="imu-target-label">目标 · 水平</span></div>
+              <img id="img-imu-target" class="render-img" src="/api/render/imu?mode=target&step=level" alt="目标 IMU 姿态" />
+            </div>
+            <div class="render-box">
+              <div class="render-label">实时 · 相对初始朝向</div>
+              <img id="img-imu-live" class="render-img" src="/api/render/imu?mode=live" alt="实机 IMU 姿态" />
+            </div>
+          </div>
+
+          <div class="imu-controls mt-14">
+            <div class="metric-strip">
+              <div class="metric-pill"><span>Roll 横滚</span><b id="imu-roll">0.0°</b></div>
+              <div class="metric-pill"><span>Pitch 俯仰</span><b id="imu-pitch">0.0°</b></div>
+              <div class="metric-pill"><span>Yaw 偏航</span><b id="imu-yaw">0.0°</b></div>
+              <div class="metric-pill"><span>重力向量 g_b</span><code id="imu-g">[0.00, 0.00, -1.00]</code></div>
+            </div>
+            <div class="btn-row mt-12">
+              <progress id="imu-hold" max="1" value="0" aria-label="稳定时间"></progress>
+              <strong id="imu-status" role="status">连接后自动采集</strong>
+              <button class="btn btn-ghost" onclick="imuAct('zero_yaw')">Yaw 归零</button>
+              <button class="btn btn-ghost" onclick="imuAct('reset')">重置向导</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2 mt-16">
+          <div class="glass-card">
+            <h3>3 颗 DSPower 舵机在线状态（BUG-077）</h3>
+            <div class="table-wrap"><table class="data-table" id="tbl-l1-servos"></table></div>
+            <div class="note-box mt-12">
+              本地 DS-R003E 标称 270°±10°，当前默认按 360°/4096 换算。实机舵机保持无力矩。
+            </div>
+          </div>
+
+          <div class="glass-card">
+            <h3>20 颗达妙电机在线与固件量程（3507=12.566/50/5 · 4310=12.5/30/10）</h3>
+            <div class="table-wrap"><table class="data-table" id="tbl-l1-dm"></table></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== L2 PANEL ==================== -->
+      <section class="panel" data-panel="L2">
+        <div class="panel-head">
+          <div>
+            <h2>L2 · 23 关节方向与行程检查（可选）</h2>
+            <p class="hint">请先确认失能回读，操作时遇阻就停。白点是转轴，紫色指针随转轴旋转，蓝色部分跟着动。角度由软限位低点往高点增大。尾部偏航在 XML 中只有转轴，用指针读角度。</p>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-secondary" onclick="setStage('L1')">去 L1 对齐 IMU</button>
+            <button class="btn btn-primary" onclick="setStage('L3')">跳过未做项，进入 L3</button>
+            <span class="badge-pill" id="l2-progress">已完成 0 / 23</span>
+            <button class="btn btn-primary" onclick="l2Act('next')">下一个关节 →</button>
+          </div>
+        </div>
+
+        <div class="grid-l2">
+          <div class="glass-card">
+            <h3>选择关节（23 DoF）</h3>
+            <div id="l2-joint-grid" class="joint-chip-grid"></div>
+          </div>
+
+          <div class="glass-card">
+            <div class="card-head-row">
+              <div>
+                <h3 id="l2-jname">左髋俯仰 (left_hip_pitch)</h3>
+                <div class="hint" id="l2-jhint">左大腿向前摆（+Y 轴，正向屈髋）</div>
+              </div>
+              <span class="chip chip-blue" id="l2-jid">0x11 · dir=-1</span>
+            </div>
+
+            <div class="render-trio mt-12">
+              <div class="render-box">
+                <div class="render-label" id="l2-lbl-low">软限位低点</div>
+                <img id="img-l2-low" class="render-img" src="/api/render/joint?name=left_hip_pitch&pose=low" alt="低限位" />
+              </div>
+              <div class="render-box render-box-live">
+                <div class="render-label" id="l2-lbl-live">当前实机姿态（实时）</div>
+                <img id="img-l2-live" class="render-img" src="/api/render/joint?name=left_hip_pitch&pose=live" alt="实时姿态" />
+              </div>
+              <div class="render-box">
+                <div class="render-label" id="l2-lbl-pos">软限位高点</div>
+                <img id="img-l2-pos" class="render-img" src="/api/render/joint?name=left_hip_pitch&pose=high" alt="软限位高点" />
+              </div>
+            </div>
+
+            <div class="stroke-card mt-14">
+              <div class="stroke-head">
+                <span id="l2-range-text">XML 限位 [--°, --°] · 软限位 [--°, --°]</span>
+                <b id="l2-cur-deg">当前 0.0°</b>
+              </div>
+              <div class="stroke-track" id="l2-stroke-track">
+                <div class="stroke-soft" id="l2-stroke-soft"></div>
+                <div class="stroke-meas" id="l2-stroke-meas"></div>
+                <div class="stroke-needle" id="l2-stroke-needle"></div>
+              </div>
+            </div>
+
+            <div class="btn-row mt-14">
+              <button class="btn btn-secondary" onclick="l2Act('baseline')">1a. 记录基准位</button>
+              <button class="btn btn-secondary" onclick="l2Act('zero')">1b. 记录机械零位 (±1.7°)</button>
+              <button class="btn btn-primary" onclick="l2Act('verify_direction')">2. 核验正方向 (≥8° &amp; 无串号)</button>
+              <button class="btn btn-secondary" onclick="l2Act('stop_low')">3a. 记录软限位低点</button>
+              <button class="btn btn-secondary" onclick="l2Act('stop_high')">3b. 记录软限位高点</button>
+              <button id="btn-joint-confirm" class="btn btn-ok" onclick="l2Act('confirm', true)">✓ 确认本关节通过</button>
+            </div>
+            <div id="l2-record-box" class="status-box mt-12">请按步骤 1 → 2 → 3 完成当前关节的方向与行程校验</div>
+
+            <div id="l2-servo-scale-box" class="note-box mt-12" hidden>
+              <b>BUG-077 舵机角度比例实测（断扭矩下采集 2 个已知角度）</b>
+              <div class="form-row mt-10">
+                <label>已知角度 (°) <input id="inp-servo-angle" type="number" value="0" step="5" class="w-84" /></label>
+                <button class="btn btn-secondary" onclick="l2ServoScale()">采集当前 ticks 点</button>
+                <span id="l2-scale-result" class="hint"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== L3 PANEL ==================== -->
+      <section class="panel" data-panel="L3">
+        <div class="panel-head">
+          <div>
+            <h2>L3 · 静态吊装急停、单轴微动与低刚度静态测试</h2>
+            <p id="optional-progress" class="hint"></p>
+            <p class="hint">保持吊架承重，检查电机到位误差、力矩和温度。低刚度只用于吊装测试，禁止在这里落地行走。</p>
+          </div>
+          <label class="safety-chk">
+            <input type="checkbox" id="chk-l3-safe" onchange="rtAction({action:'set_safety_confirm',confirmed:this.checked})" />
+            <span>我已确认现场吊装安全、物理急停触手可及</span>
+          </label>
+        </div>
+
+        <div class="warn-banner">
+          <b>四足仅限仿真 · BUG-055</b> <code>init_states.crawl</code> 有 5 处关节超出当前 STL 软限位。L3 默认提供软限位钳位版 <code>crawl_clamped</code>，仍需评估干涉。
+        </div>
+
+        <div class="render-trio mt-14">
+          <div class="glass-card pose-card">
+            <div class="render-label">双足初始姿态（目标参考）</div>
+            <img class="render-img" src="/api/render/pose?name=biped" alt="双足初始姿态" />
+            <button class="btn btn-primary w-full mt-10" onclick="rtAction({action:'stand_up',pose_name:'biped',duration_s:3.0})">平滑进入双足初始姿态</button>
+          </div>
+          <div class="glass-card pose-card">
+            <div class="render-label">四足初始姿态（钳位安全版）</div>
+            <img class="render-img" src="/api/render/pose?name=crawl_clamped" alt="四足初始姿态" />
+            <button class="btn btn-warn w-full mt-10" onclick="rtAction({action:'stand_up',pose_name:'crawl_clamped',duration_s:3.5})">平滑进入四足姿态 (仅仿真)</button>
+          </div>
+          <div class="glass-card pose-card">
+            <div class="render-label">吊装安全预检（阻尼 / 微动 / 急停）</div>
+            <img id="img-l3-live" class="render-img" src="/api/render/pose?name=live" alt="实时姿态" />
+            <div class="btn-row mt-10">
+              <button class="btn btn-secondary" onclick="rtAction({action:'damping'})">纯阻尼</button>
+              <button class="btn btn-estop" onclick="triggerEstop('L3 急停延迟测试')">测急停 (&lt;20ms)</button>
+            </div>
+            <div class="form-row mt-10">
+              <select id="sel-micro-joint" class="flex-1"></select>
+              <button class="btn btn-secondary" onclick="runMicroStep()">±4° 微动</button>
+            </div>
+            <div class="hint mt-8" id="l3-stand-note">倾角: --° · 急停: -- ms</div>
+            <div class="hint" id="l3-micro-note">单轴低增益闭环方向校验</div>
+          </div>
+        </div>
+
+        <div class="glass-card mt-16">
+          <div class="card-head-row">
+            <h3>23 关节静态站立诊断表</h3>
+            <button id="btn-stamp" disabled class="btn btn-ok" onclick="generateStamp()">生成 preflight_pass.json 签章</button>
+          </div>
+          <div class="table-wrap"><table class="data-table" id="tbl-l3-joints"></table></div>
+        </div>
+      </section>
+
+      <!-- ==================== L4 PANEL ==================== -->
+      <section class="panel" data-panel="L4">
+        <div class="warn-banner" id="root-banner" hidden><b>管理员直达 L4</b> 已跳过 L0–L3 向导，未签发验收记录。请确认机型、标定、吊装与独立急停。连接后保持失能。</div>
+        <div class="panel-head">
+          <div>
+            <h2>L4 · 模型上机部署、遥控器键位与运行日志</h2>
+            <p class="hint">先在实机配置孪生复测。现场保持吊装和独立急停，后退指令受限，先小幅操作。<b id="l4-velocity"></b></p>
+          </div>
+          <div class="btn-row">
+            <label class="inline-chk" id="l4-safe"><input type="checkbox" id="chk-l4-safe" onchange="rtAction({action:'set_safety_confirm',confirmed:this.checked})" /> 现场吊装和物理急停已就绪</label>
+            <label class="inline-chk"><input type="checkbox" id="chk-mirror-twin" onchange="rtAction({action:'set_options',mirror_twin:this.checked})" /> 同步数字孪生 3D</label>
+            <button class="btn btn-primary" id="btn-rec-toggle" onclick="toggleRecording()">● 开始记录日志</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="glass-card">
+            <h3>部署模式与状态机总控</h3>
+            <div class="form-row mt-10">
+              <label>部署模式
+                <select id="l4-mode" onchange="rtAction({action:'set_options',deploy_mode:this.value})">
+                  <option value="crawl-only" selected>只有四足（默认）</option>
+                  <option value="biped-crawl">四足双足（独立，不含过渡）</option>
+                  <option value="allow-down">允许趴下（双足 → 四足）</option>
+                  <option value="allow-up">允许起立（四足 → 双足）</option>
+                  <option value="full">全量（双足 + 四足 + 趴下 + 起立）</option>
+                </select>
+              </label>
+              <label>舵机模式
+                <select id="l4-servo" onchange="rtAction({action:'set_options',servo_mode:this.value})">
+                  <option value="full" selected>全控（默认）</option>
+                  <option value="hold_zero">hold_zero（策略使用默认角）</option>
+                  <option value="readonly">readonly（只读）</option>
+                </select>
+              </label>
+              <span class="chip chip-ok">RL 原始增益 ×1.0</span>
+            </div>
+            <div class="btn-row mt-14">
+              <button class="btn btn-primary" onclick="rtAction({action:'stand_up',pose_name:'biped',slow_pd_mode:true})">双足静态 (慢速保持)</button>
+              <button class="btn btn-warn" onclick="rtAction({action:'stand_up',pose_name:'crawl_clamped',slow_pd_mode:true})">四足静态 (慢速保持)</button>
+              <button class="btn btn-secondary" onclick="rtAction({action:'damping'})">纯阻尼</button>
+              <button class="btn btn-ok" id="btn-l4-rl" onclick="rtAction({action:'rl_policy'})" disabled title="请先点击双足静态或四足静态">手动切入 RL</button>
+              <button class="btn btn-secondary" onclick="rtAction({action:'stand_up',pose_name:'biped',auto_enter_rl:true,pose_tol_deg:5.0})">★ 双足静态并接入 RL</button>
+              <button class="btn btn-secondary" onclick="rtAction({action:'stand_up',pose_name:'crawl_clamped',auto_enter_rl:true,pose_tol_deg:6.0})">★ 四足静态并接入 RL</button>
+              <button class="btn btn-secondary" onclick="rtAction({action:'gamepad_refresh'})">刷新手柄</button>
+            </div>
+            <div class="note-box mt-14" id="l4-rec-status">日志：待机（急停或断开时自动保存）</div>
+          </div>
+
+          <div class="glass-card">
+            <h3>遥控器键位与实时信号（断连第一时间关使能）</h3>
+            <div class="gp-wrap mt-10">
+              <svg id="gp-svg" viewBox="0 0 380 190" class="gp-svg"></svg>
+              <div class="gp-legend">
+                <div><b>左摇杆</b>：前进 / 后退 / 横移</div>
+                <div><b>右摇杆</b>：原地左转 / 右转</div>
+                <div><b>LB</b>：仿真切换姿态</div>
+                <div><b>RB</b>：仿真长按启动，实机全程按住并手动接管</div>
+                <div><b>LT</b>：<span class="txt-red">紧急急停 (立即 3×0xFD)</span></div>
+                <div><b>RT</b>：<span class="txt-red">关机失能 (立即 3×0xFD)</span></div>
+                <div><b>B</b>：复位（仅仿真）</div>
+                <div class="mt-8"><b id="gp-state-text">手柄状态：等待接入</b></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="glass-card mt-16">
+          <div class="panel-head">
+            <div>
+              <h3>开环影子推理与上机前评估（仅只读采样，绝不使能电机）</h3>
+              <p class="hint">仅只读采集当前实机 2 秒传感器帧（50 Hz，不使能任何电机/不下发控制帧），用与实机 100% 同源的观测适配器与 V3 ONNX 离线推理，自动保存 <code>shadow_*.npz</code> 并给出逐关节偏差评估。</p>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-primary" id="btn-shadow-biped" onclick="runShadowEval('biped')">▶ 双足开环影子推理 (2s)</button>
+              <button class="btn btn-warn" id="btn-shadow-crawl" onclick="runShadowEval('crawl')">▶ 四足开环影子推理 (2s)</button>
+            </div>
+          </div>
+          <div class="note-box mt-10" id="l4-shadow-summary">尚未运行开环影子推理：可在「双足静态 / 四足静态」就位后（或只读 IDLE 状态下）点击上方按钮评估模型输出。</div>
+          <div class="table-wrap mt-10"><table class="data-table" id="tbl-l4-shadow"></table></div>
+        </div>
+
+        <div class="glass-card mt-16">
+          <h3>运行日志（.npz · 可推送末帧至数字孪生）</h3>
+          <div class="table-wrap"><table class="data-table" id="tbl-recordings"></table></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

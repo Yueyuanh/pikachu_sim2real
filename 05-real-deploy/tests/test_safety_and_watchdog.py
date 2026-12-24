@@ -1,0 +1,172 @@
+"""Fault-injection tests for SafetyArbiter (Defense #2) and MultiChannelWatchdog (Defense #3)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import time
+import numpy as np
+
+DEPLOY_DIR = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(DEPLOY_DIR))
+from runtime._paths import bootstrap_paths
+
+bootstrap_paths()
+
+from fsm.safety_arbiter import SafetyArbiter
+from fsm.state_machine import DeployState, DeployStateMachine
+from fsm.watchdog import MultiChannelWatchdog
+from runtime.config import load_deploy_config
+from runtime.hardware_io import LocalSimTransport
+
+
+def test_arbiter_clamps_limits_coupling_and_rejects_mit_overflow():
+    cfg = load_deploy_config()
+    arb = SafetyArbiter(cfg)
+    transport = LocalSimTransport(cfg)
+    transport.open()
+    try:
+        snap = transport.read_snapshot()
+
+        # 1. Soft limit + coupling corner clamp
+        dm = {j.name: (8.0, 0.5, 0.0, 0.0, 0.0) for j in cfg.dm_joints}
+        dm["head_pitch"] = (8.0, 0.5, -1.5, 0.0, 0.0)  # exceeds -0.7854
+        dm["head_roll"] = (8.0, 0.5, 0.20, 0.0, 0.0)   # triggers corner coupling with head_pitch=-45°
+        sv = {j.name: 0.0 for j in cfg.servo_joints}
+        ok, reason, safe_dm, _ = arb.filter_commands(dm, sv, snapshot=snap, torque_scale=1.0, disable_slew_for_damping=True)
+        assert ok is True, reason
+        assert abs(safe_dm["head_pitch"][2] - (-0.7854)) < 1e-3
+        assert abs(safe_dm["head_roll"][2]) <= 0.1572
+        assert arb.stats.clamp_count >= 1
+        assert arb.stats.coupling_clamp_count >= 1
+
+        # 2. DM3507 MIT range overflow (t_max=5.0 vs DM4310 t_max=10.0)
+        dm_bad = {j.name: (8.0, 0.5, 0.0, 0.0, 0.0) for j in cfg.dm_joints}
+        dm_bad["left_arm_yaw"] = (8.0, 0.5, 0.0, 60.0, 0.0)  # v_max=50 for DM3507!
+        ok2, reason2, _, _ = arb.filter_commands(dm_bad, sv, snapshot=snap, torque_scale=1.0, disable_slew_for_damping=True)
+        assert ok2 is False
+        assert "DM3507" in reason2
+
+        # 3. Over-temperature triggers immediate E_STOP
+        arb.clear_trip()
+        snap.dm_motors["left_hip_pitch"].t_mos = 75.0
+        ok3, reason3, _, _ = arb.filter_commands(dm, sv, snapshot=snap, torque_scale=1.0)
+        assert ok3 is False
+        assert "MOS" in reason3
+
+        # 4. Motor error >= 0x08 triggers immediate E_STOP
+        arb.clear_trip()
+        snap.dm_motors["left_hip_pitch"].t_mos = 30.0
+        snap.dm_motors["left_hip_pitch"].err = 0x0A
+        ok4, reason4, _, _ = arb.filter_commands(dm, sv, snapshot=snap, torque_scale=1.0)
+        assert ok4 is False
+        assert "ERR=0x0A" in reason4
+    finally:
+        transport.close()
+
+
+def test_watchdog_disables_immediately_on_gamepad_loss_can_and_control_hang():
+    cfg = load_deploy_config()
+    estop_reasons: list[str] = []
+    soft_reasons: list[str] = []
+    armed = {"val": True}
+    pol_active = {"val": True}
+
+    wd = MultiChannelWatchdog(
+        cfg.safety,
+        on_emergency_disable=estop_reasons.append,
+        on_soft_trip=soft_reasons.append,
+        is_armed_fn=lambda: armed["val"],
+        is_policy_active_fn=lambda: pol_active["val"],
+        install_process_hooks=False,
+    )
+
+    t0 = 100.0
+    wd.kick_control(t0)
+    wd.kick_policy(t0)
+    wd.update_can(ok=True, now=t0)
+    wd.update_imu(connected=True, quat_wxyz=(1.0, 0.0, 0.0, 0.0), now=t0)
+    wd.update_gamepad(connected=True, now=t0)
+
+    # 1. Gamepad disconnect while armed -> IMMEDIATE E-STOP!
+    wd.update_gamepad(connected=False, now=t0 + 0.01)
+    assert len(estop_reasons) == 1
+    assert "遥控器" in estop_reasons[0]
+
+    # 2. Control loop hang -> E-STOP
+    wd.reset_latches(now=t0 + 0.02)
+    wd.update_gamepad(connected=True, now=t0 + 0.02)
+    kind, reason = wd.check_once(now=t0 + 0.20)
+    assert kind == "estop"
+    assert "主环" in reason
+
+    # 3. CAN consecutive drops -> E-STOP
+    wd.kick_control(t0 + 0.20)
+    wd.update_gamepad(connected=True, now=t0 + 0.20)
+    for _ in range(cfg.safety.can_max_consecutive_drops + 1):
+        wd.update_can(ok=False, now=t0 + 0.20)
+    kind2, reason2 = wd.check_once(now=t0 + 0.21)
+    assert kind2 == "estop"
+    assert "CAN" in reason2
+
+    # 4. Policy thread stall (>60ms) -> DAMPING_LATCHED (soft trip)
+    wd.reset_latches(now=t0 + 0.50)
+    wd.kick_control(t0 + 0.50)
+    wd.update_can(ok=True, now=t0 + 0.50)
+    wd.update_gamepad(connected=True, now=t0 + 0.50)
+    wd.update_imu(connected=True, quat_wxyz=(0.99, 0.0, 0.01, 0.0), now=t0 + 0.50)
+    wd.kick_policy(t0 + 0.40)  # 100ms stale
+    kind3, reason3 = wd.check_once(now=t0 + 0.50)
+    assert kind3 == "damping"
+    assert "策略" in reason3
+
+
+def test_fsm_damping_latched_releases_to_disable():
+    cfg = load_deploy_config()
+    fsm = DeployStateMachine(cfg)
+    q0 = cfg.default_biped_policy.copy()
+    fsm.request_damping(now=0.0)
+    assert fsm.state == DeployState.DAMPING
+    fsm.trigger_damping_latched("soft trip test", now=1.0)
+    _, _, dis1, _ = fsm.compute_commands(q0, q0, now=1.5)
+    assert dis1 is False  # Still softly damping
+    _, _, dis2, _ = fsm.compute_commands(q0, q0, now=1.0 + cfg.safety.damping_release_s + 0.1)
+    assert dis2 is True   # Released to 0xFD disable!
+
+
+def test_biped_reference_keeps_loaded_joint_protections():
+    cfg = load_deploy_config()
+    arb = SafetyArbiter(cfg)
+    transport = LocalSimTransport(cfg)
+    transport.open()
+    try:
+        snap = transport.read_snapshot()
+        j = cfg.by_name["right_knee"]
+        m = snap.dm_motors[j.name]
+        lo, hi = j.soft_limit_rad
+        m.q, m.dq = (lo + hi) / 2, 0.
+        def step(target):
+            return arb.filter_commands(
+                {j.name: (j.kp_nom, j.kd_nom, target, 0., 0.)}, {}, snapshot=snap,
+                biped_reference_rad=cfg.safety.max_joint_pos_err_rad - 0.2)
+
+        # Outside the travel range the stance controller must not push into the stop.
+        m.q = lo
+        ok, reason, batch, _ = step(lo - 1)
+        assert ok, reason
+        assert batch[j.name] == (j.kp_nom, j.kd_nom, lo, 0., 0.)
+        # A genuine error with respect to the last command still trips immediately.
+        m.q = hi
+        ok, reason, batch, _ = step(hi)
+        assert not ok and "跟踪误差" in reason and not batch
+        arb.reset_history()
+        arb.clear_trip()
+        m.q = (lo + hi) / 2
+        ok, reason, batch, _ = step(float("nan"))
+        assert not ok and "NaN" in reason and not batch
+        arb.clear_trip()
+        m.t_mos = cfg.safety.max_mos_temp_c + 1
+        ok, reason, batch, _ = step(m.q)
+        assert not ok and "MOS" in reason and not batch
+    finally:
+        transport.close()
