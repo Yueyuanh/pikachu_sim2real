@@ -1,5 +1,9 @@
 # Pikachu V038 数字孪生
 
+## Stage 05 部署演练
+
+用 `python3 digital_twin/launch.py --mode deploy --port 8082` 启动独立仿真。另开终端运行 `python3 05-real-deploy/launch_web.py`，在 [工作台](http://127.0.0.1:8090) 点「连接 3D 孪生」。此模式关闭硬件连接，使用本机 8083 桥接。要看外部实时镜像，先断开孪生仿真目标，再从工作台勾选同步。详见[操作手册](../05-real-deploy/README.md)。
+
 ## 1. 统一启动
 
 在仓库根目录执行以下命令，打开数字孪生。默认检测 `/dev/ds_ttl`。找到串口时自动连接舵机并进入同步镜像，未找到时进入悬空仿真。只想跑仿真时加 `--mode in_air`。

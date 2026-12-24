@@ -123,6 +123,7 @@ class _FallbackHi91Decoder:
                 out.append(
                     {
                         "type": "HI91",
+                        "device_time_ms": struct.unpack_from("<I", payload, 8)[0],
                         "temperature_c": temp,
                         "acceleration_m_s2": tuple(v * 9.8 for v in acc),
                         "angular_velocity_rad_s": tuple(math.radians(v) for v in gyr),
@@ -262,6 +263,13 @@ class BaseImuSource:
         raw_acc: Sequence[float],
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Map sensor-frame quat/gyro/acc into robot `base_link` frame with relative yaw."""
+        for label, value, shape in (("quaternion", raw_quat_wxyz, (4,)),
+                                    ("gyro", raw_gyro, (3,)), ("acc", raw_acc, (3,))):
+            array = np.asarray(value, dtype=np.float64)
+            if array.shape != shape or not np.isfinite(array).all():
+                raise ValueError(f"IMU {label} missing or non-finite")
+        if abs(float(np.linalg.norm(raw_quat_wxyz)) - 1.0) > 0.05:
+            raise ValueError("IMU raw quaternion norm invalid")
         q_raw = quat_normalize(raw_quat_wxyz)
         self._raw_quat_wxyz = q_raw
         q_body_abs = quat_normalize(quat_mul(q_raw, self._q_mount))
@@ -383,6 +391,7 @@ class HipnucSerialImuDriver(BaseImuSource):
             rate_cnt = 0
             rate_hz = 0.0
             pkt_total = 0
+            last_device_time = None
 
             while not self._stop_ev.is_set() and self._serial is not None:
                 try:
@@ -426,34 +435,41 @@ class HipnucSerialImuDriver(BaseImuSource):
 
                 for s in samples:
                     if use_official:
+                        device_time = s.values.get("device_time_s")
                         q_raw = s.quaternion_wxyz
                         eul_raw = s.euler_rad
                         gyro_raw = s.angular_velocity_rad_s
                         acc_raw = s.acceleration_m_s2
                         temp_c = float(s.temperature_c) if s.temperature_c is not None else 0.0
                     else:
+                        device_time = s.get("device_time_ms")
                         q_raw = s.get("quaternion_wxyz")
                         eul_raw = s.get("euler_rad")
                         gyro_raw = s.get("angular_velocity_rad_s")
                         acc_raw = s.get("acceleration_m_s2")
                         temp_c = float(s.get("temperature_c") or 0.0)
 
-                    if q_raw is None or any(v is None for v in q_raw):
-                        if eul_raw is not None and all(v is not None for v in eul_raw):
-                            q_raw = tuple(euler_rpy_to_quat(float(eul_raw[0]), float(eul_raw[1]), float(eul_raw[2])))
-                        else:
-                            continue
-                    gyro_v = (
-                        (float(gyro_raw[0]), float(gyro_raw[1]), float(gyro_raw[2]))
-                        if gyro_raw is not None and all(v is not None for v in gyro_raw)
-                        else (0.0, 0.0, 0.0)
-                    )
-                    acc_v = (
-                        (float(acc_raw[0]), float(acc_raw[1]), float(acc_raw[2]))
-                        if acc_raw is not None and all(v is not None for v in acc_raw)
-                        else (0.0, 0.0, 9.81)
-                    )
+                    try:
+                        with self._lock:
+                            q_b, eul_b, gyro_b, acc_b = self._transform_sample(q_raw, gyro_raw, acc_raw)
+                    except (TypeError, ValueError, IndexError) as exc:
+                        with self._lock:
+                            self._latest.connected = False
+                            self._latest.error = f"IMU 原始帧无效: {exc}"
+                        continue
 
+                    if device_time is not None:
+                        if not math.isfinite(device_time):
+                            with self._lock:
+                                self._latest.connected = False
+                                self._latest.error = "IMU 设备时钟无效"
+                            continue
+                        if device_time == last_device_time:
+                            # Replayed packets must not refresh the sample heartbeat.
+                            with self._lock:
+                                self._latest.error = "IMU 设备时钟未更新"
+                            continue
+                        last_device_time = device_time
                     pkt_total += 1
                     last_pkt_t = now
                     rate_cnt += 1
@@ -464,7 +480,6 @@ class HipnucSerialImuDriver(BaseImuSource):
                         rate_cnt = 0
 
                     with self._lock:
-                        q_b, eul_b, gyro_b, acc_b = self._transform_sample(q_raw, gyro_v, acc_v)
                         self._latest = ImuReading(
                             connected=True,
                             source="hipnuc_serial",

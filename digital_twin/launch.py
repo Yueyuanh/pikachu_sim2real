@@ -61,7 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--config", type=Path, default=DEFAULT_CFG_PATH, help="配置文件路径")
     p.add_argument(
         "--mode",
-        choices=("sync_mirror", "in_air", "on_ground", "replay", "sim_pd_tune", "real_pd_tune"),
+        choices=("sync_mirror", "in_air", "on_ground", "replay", "sim_pd_tune", "real_pd_tune", "deploy"),
         default=None,
         help="初始运行模式 (默认读 twin_config.yaml)",
     )
@@ -81,6 +81,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     cfg = yaml.safe_load(args.config.read_text(encoding="utf-8"))
+    if args.mode == "deploy" and (args.hw or args.servos or args.imu or args.replay_file):
+        raise SystemExit("deploy 仅接受 Stage 05 仿真与镜像，请移除硬件或回放参数")
     _ensure_mjlab_python(cfg)
 
     if str(REPO_ROOT) not in sys.path:

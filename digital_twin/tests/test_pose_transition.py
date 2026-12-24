@@ -86,6 +86,8 @@ class TestWholePoseTransition(unittest.TestCase):
         ok, _ = app.action_pd_apply_preset('urdf_zero')
         self.assertFalse(ok)
         app._pd_real_confirm_cb.value = True
+        app._pd_pose_limit_cb.value = True
+        app.backend.pd_tuner.pose_limit_protection = True
         with patch.object(app.backend, 'check_pose_interference', return_value=(False, -1.0, 'mock path collision')):
             ok, _ = app.action_pd_apply_preset('urdf_zero')
         self.assertFalse(ok)
@@ -95,6 +97,15 @@ class TestWholePoseTransition(unittest.TestCase):
             ok, msg = app.action_pd_apply_preset(name)
             self.assertTrue(ok, msg)
             self.assertEqual(len(app.hw_mirror.pd_armed_joints), 20)
+        # Disabling pose limit protection unlocks quad_crawl & bypasses interference guard while staying <=8 deg/s.
+        app._pd_pose_limit_cb.value = False
+        app.backend.pd_tuner.pose_limit_protection = False
+        with patch.object(app.backend, 'check_pose_interference', return_value=(False, -1.0, 'mock path collision')):
+            ok, msg = app.action_pd_apply_preset('quad_crawl')
+        self.assertTrue(ok, msg)
+        self.assertEqual(len(app.hw_mirror.pd_armed_joints), 20)
+        self.assertGreaterEqual(app.backend.pd_tuner.pose_duration_s, 6.0)
+        self.assertTrue(all(cmd.bypass_limits for cmd in app.hw_mirror.get_pd_commands().values()))
         tuner = app.backend.pd_tuner
         tuner._pose_elapsed_s = 1.0
         tuner._pose_last_s -= 2.0
@@ -145,6 +156,8 @@ class TestWholePoseTransition(unittest.TestCase):
         self.addCleanup(app.close)
         app.action_pd_enter_mode(TwinMode.REAL_PD_TUNE)
         app._pd_real_confirm_cb.value = True
+        app._pd_pose_limit_cb.value = True
+        app.backend.pd_tuner.pose_limit_protection = True
         initial = app.hw_mirror.get_snapshot()['joint_pos']
         app.hw_mirror.stop()
         bridge = DualUSB2CANFDMirror()

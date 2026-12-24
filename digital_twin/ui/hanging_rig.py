@@ -109,11 +109,19 @@ def _segment_pose(p0: np.ndarray, p1: np.ndarray) -> tuple[np.ndarray, np.ndarra
 class HangingRigVisual:
     """Viser scene rig: grounded hoist + rear-arm shaft + 2 vertical ropes + 2 rear support rods."""
 
-    def __init__(self, server: viser.ViserServer, *, visible: bool = True) -> None:
+    def __init__(
+        self,
+        server: viser.ViserServer,
+        *,
+        visible: bool = True,
+        rear_support_visible: bool = True,
+    ) -> None:
         self.server = server
         self._visible = bool(visible)
+        self._rear_support_visible = bool(rear_support_visible)
         self._loaded_meshes: list[str] = []
         self._static_handles: list[Any] = []
+        self._rear_support_static_handles: list[Any] = []
         self._shaft_handles: list[Any] = [None]
         self._shaft_lengths: list[float] = [0.0]
         self._rope_handles: list[Any] = [None] * len(_HARNESS_LOCAL)
@@ -157,6 +165,7 @@ class HangingRigVisual:
             self._loaded_meshes.append(key)
 
         # 2. Mast clamp collars where the two rear rigid rods bolt onto the hoist crossbar
+        rear_vis = self._visible and self._rear_support_visible
         collar_mesh = trimesh.creation.box(extents=(0.052, 0.044, 0.046))
         collar_glb = _mesh_to_matte_glb(collar_mesh, (72, 78, 88, 255))
         for side_name, clamp_pos in (("left", _MAST_CLAMP_LEFT_W), ("right", _MAST_CLAMP_RIGHT_W)):
@@ -166,9 +175,9 @@ class HangingRigVisual:
                 position=tuple(float(v) for v in clamp_pos),
                 cast_shadow=True,
                 receive_shadow=True,
-                visible=self._visible,
+                visible=rear_vis,
             )
-            self._static_handles.append(h)
+            self._rear_support_static_handles.append(h)
 
         # 3. Rear mounting plate bolted on the back of Pikachu's base_link
         plate_mesh = trimesh.creation.box(extents=(0.014, 0.118, 0.044))
@@ -179,9 +188,9 @@ class HangingRigVisual:
             position=(0.0, 0.0, 0.765),
             cast_shadow=True,
             receive_shadow=True,
-            visible=self._visible,
+            visible=rear_vis,
         )
-        self._static_handles.append(self._backplate_handle)
+        self._rear_support_static_handles.append(self._backplate_handle)
 
         # 4. Initialize shaft, 2 vertical ropes, and 2 rear support rods at nominal hanging pose
         self.update(np.array([0.0, 0.0, 0.65]), np.eye(3))
@@ -189,6 +198,10 @@ class HangingRigVisual:
     @property
     def visible(self) -> bool:
         return self._visible
+
+    @property
+    def rear_support_visible(self) -> bool:
+        return self._rear_support_visible
 
     @property
     def loaded_mesh_names(self) -> list[str]:
@@ -200,10 +213,24 @@ class HangingRigVisual:
             return
         self._visible = v
         self._root.visible = v
-        for group in (self._static_handles, self._shaft_handles, self._rope_handles, self._rod_handles):
+        for group in (self._static_handles, self._shaft_handles, self._rope_handles):
             for h in group:
                 if h is not None:
                     h.visible = v
+        rear_v = v and self._rear_support_visible
+        for group in (self._rear_support_static_handles, self._rod_handles):
+            for h in group:
+                if h is not None:
+                    h.visible = rear_v
+
+    def set_rear_support_visible(self, visible: bool) -> None:
+        rv = bool(visible)
+        self._rear_support_visible = rv
+        eff = self._visible and rv
+        for group in (self._rear_support_static_handles, self._rod_handles):
+            for h in group:
+                if h is not None:
+                    h.visible = eff
 
     def _upsert_segment(
         self,
@@ -217,10 +244,12 @@ class HangingRigVisual:
         radius: float,
         rgba: tuple[int, int, int, int],
         cast_shadow: bool,
+        visible: bool | None = None,
     ) -> None:
         mid, wxyz, length = _segment_pose(p0, p1)
         pos_t = tuple(float(x) for x in mid)
         wxyz_t = tuple(float(x) for x in wxyz)
+        vis = self._visible if visible is None else bool(visible)
         if handles[idx] is None or abs(length - lengths[idx]) > 0.004:
             glb = _cylinder_glb(radius=radius, length=length, rgba_u8=rgba)
             handles[idx] = self.server.scene.add_glb(
@@ -230,12 +259,13 @@ class HangingRigVisual:
                 wxyz=wxyz_t,
                 cast_shadow=cast_shadow,
                 receive_shadow=cast_shadow,
-                visible=self._visible,
+                visible=vis,
             )
             lengths[idx] = length
         else:
             handles[idx].position = pos_t
             handles[idx].wxyz = wxyz_t
+            handles[idx].visible = vis
 
     def update(
         self,
@@ -301,6 +331,7 @@ class HangingRigVisual:
             )
 
         # 2 rigid rear support rods from hoist mast clamps to back of base_link
+        rear_vis = self._visible and self._rear_support_visible
         for i, (mast_w, local_pt) in enumerate(_REAR_ROD_LOCAL):
             anchor_w = bp + rm @ local_pt
             self._upsert_segment(
@@ -313,4 +344,5 @@ class HangingRigVisual:
                 radius=_ROD_RADIUS,
                 rgba=_ROD_RGBA,
                 cast_shadow=True,
+                visible=rear_vis,
             )

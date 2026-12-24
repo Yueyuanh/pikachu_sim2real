@@ -60,6 +60,13 @@ class TwinPaceBridgeServer:
         class _Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
+            def handle_one_request(self) -> None:
+                # Browsers can reset an idle keep-alive while waiting for the next request.
+                try:
+                    super().handle_one_request()
+                except (ConnectionResetError, BrokenPipeError):
+                    self.close_connection = True
+
             def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
                 # Keep console clean during 200 Hz control loops
                 return
@@ -104,6 +111,16 @@ class TwinPaceBridgeServer:
                             }
                         )
                         self._send_json(200, st)
+                    elif path == "/api/deploy/status":
+                        st = bridge.backend.deploy_remote_status()
+                        st.update(
+                            {
+                                "viser_port": bridge.viser_port,
+                                "bridge_port": bridge.port,
+                                "bridge_host": bridge.host,
+                            }
+                        )
+                        self._send_json(200, st)
                     else:
                         self._send_json(404, {"ok": False, "error": f"Unknown endpoint: {path}"})
                 except Exception as exc:
@@ -112,6 +129,14 @@ class TwinPaceBridgeServer:
             def do_POST(self) -> None:  # noqa: N802
                 path = self.path.split("?", 1)[0]
                 try:
+                    if getattr(bridge.backend, "deploy_only", False) and not path.startswith("/api/deploy/"):
+                        self.close_connection = True
+                        raise ValueError("Deploy 专用桥，禁止接管 PACE 或硬件")
+                    if path.startswith("/api/deploy/") and (
+                        self.headers.get("Origin") or self.headers.get_content_type() != "application/json"
+                    ):
+                        self.close_connection = True
+                        raise ValueError("请通过 Stage 05 工作台操作")
                     data = self._read_json()
                     if path == "/api/pace/bam":
                         if data.get("action") in ("drive", "head_lock", "clear_alarm") and (
@@ -174,6 +199,65 @@ class TwinPaceBridgeServer:
                     elif path == "/api/pace/close":
                         res = bridge.backend.pace_remote_close()
                         self._send_json(200, res)
+                    elif path == "/api/deploy/open":
+                        res = bridge.backend.deploy_remote_open(
+                            posture=str(data.get("posture", "biped")),
+                            bundle_dir=data.get("bundle_dir"),
+                            head_backlash=bool(data.get("head_backlash", True)),
+                            head_backlash_deg=float(data.get("head_backlash_deg", 1.0)),
+                            label=str(data.get("label", "l0_sim")),
+                        )
+                        if bridge._on_mode_changed is not None:
+                            try:
+                                bridge._on_mode_changed()
+                            except Exception:
+                                pass
+                        self._send_json(200, res)
+                    elif path == "/api/deploy/reset":
+                        res = bridge.backend.deploy_remote_reset(posture=str(data.get("posture", "biped")))
+                        self._send_json(200, res)
+                    elif path == "/api/deploy/enable":
+                        res = bridge.backend.deploy_remote_enable(data.get("joint_names"))
+                        self._send_json(200, res)
+                    elif path == "/api/deploy/disable_all":
+                        res = bridge.backend.deploy_remote_disable_all(repeats=int(data.get("repeats", 3)))
+                        self._send_json(200, res)
+                    elif path == "/api/deploy/set_servo_torque":
+                        res = bridge.backend.deploy_remote_set_servo_torque(
+                            data.get("servo_ids"),
+                            bool(data.get("enabled", False)),
+                        )
+                        self._send_json(200, res)
+                    elif path == "/api/deploy/step":
+                        res = bridge.backend.deploy_remote_step(
+                            dm_commands=data.get("dm_commands"),
+                            servo_targets=data.get("servo_targets"),
+                            substeps=int(data.get("substeps", 1)),
+                            servo_mode=data.get("servo_mode"),
+                            torque_scale=float(data.get("torque_scale", 1.0)),
+                        )
+                        self._send_json(200, res)
+                    elif path == "/api/deploy/mirror_push":
+                        res = bridge.backend.deploy_remote_mirror_push(data)
+                        if bridge._on_mode_changed is not None:
+                            try:
+                                bridge._on_mode_changed()
+                            except Exception:
+                                pass
+                        self._send_json(200, res)
+                    elif path == "/api/deploy/read_registers":
+                        res = bridge.backend.deploy_remote_read_registers(str(data["joint_name"]))
+                        self._send_json(200, res)
+                    elif path == "/api/deploy/estop":
+                        reason = str(data.get("reason", "Real-Deploy 远程紧急急停"))
+                        if bridge._on_estop is not None:
+                            msg = bridge._on_estop(reason)
+                        else:
+                            msg = bridge.backend.trigger_estop(reason=reason)
+                        self._send_json(200, {"ok": True, "message": msg})
+                    elif path == "/api/deploy/close":
+                        res = bridge.backend.deploy_remote_close()
+                        self._send_json(200, res)
                     else:
                         self._send_json(404, {"ok": False, "error": f"Unknown endpoint: {path}"})
                 except Exception as exc:
@@ -182,6 +266,8 @@ class TwinPaceBridgeServer:
         bind_port = self.requested_port
         last_exc: Exception | None = None
         candidates = [0] if bind_port == 0 else [bind_port + offset for offset in range(10)]
+        if getattr(self.backend, "deploy_only", False):
+            candidates = [bind_port]
         for cand in candidates:
             try:
                 srv = _ReusableThreadingHTTPServer((self.host, cand), _Handler)

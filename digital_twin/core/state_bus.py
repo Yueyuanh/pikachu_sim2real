@@ -58,6 +58,7 @@ class TwinMode(str, Enum):
     SIM_PD_TUNE = "sim_pd_tune"   # Hanging fixed-base MuJoCo PD tuning + mouse-drag disturbance
     REAL_PD_TUNE = "real_pd_tune" # Real-hardware per-joint PD tuning with 8-layer safety & interference guard
     PACE_REMOTE = "pace_remote"   # Remote PACE identification mode (exposes real-equivalent MIT motor API over bridge)
+    DEPLOY_REMOTE = "deploy"      # Real-equivalent MIT/Servo/IMU deploy simulation & real-robot mirror
 
     @property
     def label_zh(self) -> str:
@@ -69,6 +70,7 @@ class TwinMode(str, Enum):
             TwinMode.SIM_PD_TUNE: "仿真 PD 调试 · Sim PD",
             TwinMode.REAL_PD_TUNE: "实机 PD 调试 · Real PD",
             TwinMode.PACE_REMOTE: "PACE 辨识受控 · Twin Sim",
+            TwinMode.DEPLOY_REMOTE: "实机部署仿真 · Deploy",
         }[self]
 
 

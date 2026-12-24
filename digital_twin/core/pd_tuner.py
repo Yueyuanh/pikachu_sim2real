@@ -192,6 +192,7 @@ class JointPDCommand:
     tau_trip_nm: float
     vel_trip_rad_s: float
     use_xml_limits: bool = False
+    bypass_limits: bool = False
 
 
 class PDTuningManager:
@@ -204,6 +205,7 @@ class PDTuningManager:
         profile_path: Path = PD_PROFILE_PATH,
         safety_margin_deg: float = 3.0,
         use_xml_limits: bool = False,
+        pose_limit_protection: bool = True,
     ) -> None:
         self.pace_cfg = pace_cfg
         self.profile_path = Path(profile_path)
@@ -211,6 +213,7 @@ class PDTuningManager:
 
         self.dm_joints = [j for j in pace_cfg.joints if j.is_dm_motor]
         self.use_xml_limits: bool = bool(use_xml_limits)
+        self.pose_limit_protection: bool = bool(pose_limit_protection)
         self.profiles: dict[str, JointPDProfile] = {}
         self._init_default_profiles()
         self.load_profile()
@@ -398,6 +401,7 @@ class PDTuningManager:
         for name in (
             "pose_name", "pose_start_q", "pose_goal_q", "pose_duration_s",
             "_pose_elapsed_s", "_pose_settle_s", "_pose_last_s", "waveform", "_manual_step_sign",
+            "pose_limit_protection",
         ):
             setattr(self, name, getattr(prepared, name))
 
@@ -428,8 +432,8 @@ class PDTuningManager:
         settle_s: float = 0.0,
     ) -> tuple[bool, str]:
         """Prepare a smooth 20-motor pose move without changing saved tuning profiles."""
-        if preset_name not in ("urdf_zero", "biped_stand"):
-            raise ValueError("吊机悬空仅支持整机归 0 位与整机直立姿态")
+        if preset_name not in ("urdf_zero", "biped_stand", "quad_crawl"):
+            raise ValueError("整机姿态仅支持归 0 位、直立姿态与四足姿态")
         if require_all_tuned:
             ready = self.all_real_tuned if is_real else (self.all_sim_recorded or self.all_real_tuned)
             if not ready:
@@ -443,14 +447,15 @@ class PDTuningManager:
         delta_deg = 0.0
         for j in self.dm_joints:
             idx = MJCF_TO_IDX[j.mjcf_name]
-            lo, hi = pose_command_bounds_rad(self.pace_cfg, j.name, use_xml_limits=self.use_xml_limits)
-            # Starting inside the command bounds avoids a clamp-induced first-frame jump.
-            if start[idx] < lo or start[idx] > hi:
-                return False, (
-                    f"[已拦截] {j.name} 当前角 {math.degrees(start[idx]):+.1f}° 超出慢速起点范围 "
-                    f"[{math.degrees(lo):+.1f}°, {math.degrees(hi):+.1f}°]，请先调整关节位置或限位设置"
-                )
-            goal[idx] = np.clip(math.radians(self.clamp_target_deg(j.name, math.degrees(goal[idx]))), lo, hi)
+            if self.pose_limit_protection:
+                lo, hi = pose_command_bounds_rad(self.pace_cfg, j.name, use_xml_limits=self.use_xml_limits)
+                # Starting inside the command bounds avoids a clamp-induced first-frame jump.
+                if start[idx] < lo or start[idx] > hi:
+                    return False, (
+                        f"[已拦截] {j.name} 当前角 {math.degrees(start[idx]):+.1f}° 超出慢速起点范围 "
+                        f"[{math.degrees(lo):+.1f}°, {math.degrees(hi):+.1f}°]，请先调整关节位置或关闭限位保护"
+                    )
+                goal[idx] = np.clip(math.radians(self.clamp_target_deg(j.name, math.degrees(goal[idx]))), lo, hi)
             delta_deg = max(delta_deg, abs(math.degrees(goal[idx] - start[idx])))
         controlled = {MJCF_TO_IDX[j.mjcf_name] for j in self.dm_joints}
         for idx in range(NUM_DOF):
@@ -467,7 +472,8 @@ class PDTuningManager:
         self._pose_last_s = float(now_s)
         self.waveform = "hold"
         self._manual_step_sign = 0
-        return True, f"整机慢速姿态：{preset_name}，过渡 {self.pose_duration_s:.1f}s，目标速度 ≤8°/s"
+        lim_note = "限位保护:开" if self.pose_limit_protection else "限位保护:关"
+        return True, f"整机慢速姿态：{preset_name}，过渡 {self.pose_duration_s:.1f}s，目标速度 ≤8°/s（{lim_note}）"
 
     def get_upstream_joints(self, jname: str) -> list[str]:
         return list(SERIAL_UPSTREAM_CHAINS.get(jname, ()))
@@ -497,6 +503,7 @@ class PDTuningManager:
                     q_des_rad=float(targets[idx]), kp=kp, kd=kd,
                     tau_trip_nm=lim["tau_trip_nm"], vel_trip_rad_s=lim["vel_trip_rad_s"],
                     use_xml_limits=self.use_xml_limits,
+                    bypass_limits=not self.pose_limit_protection,
                 )
             return plan
         active_p = self.profiles[self.active_joint]

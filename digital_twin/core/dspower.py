@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from importlib import import_module
 import math
 from pathlib import Path
+import termios
 import threading
 import time
 
@@ -277,7 +278,7 @@ class ServoBridge:
                 try:
                     self._sample(sid, cursor[sid])
                     cursor[sid] = (cursor[sid] + 1) % len(SLOW)
-                except OSError as error:
+                except (OSError, termios.error) as error:
                     with self._lock:
                         if sid in self.claimed or self.frames[sid].timestamp:
                             self._fault(sid, f"反馈中断 {error}")

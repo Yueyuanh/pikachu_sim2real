@@ -57,10 +57,11 @@ simulation:
     servo_kp: 10.0
     servo_kd: 0.5
 
-# 整机归零 / 直立姿态：从当前反馈角度缓慢进入，跨度大时自动延长
+# 整机归零 / 直立 / 四足姿态：从当前反馈角度缓慢进入，跨度大时自动延长
 pd_tuning:
   pose_min_duration_s: 6.0
   pose_max_speed_deg_s: 8.0
+  pose_limit_protection: false   # false=取消整机姿态限位/干涉拦截（可在 UI 随时开关）
 
 # 安全监看阈值与全局限位策略（同步展示在液态玻璃 HUD，全模式统一生效）
 safety:

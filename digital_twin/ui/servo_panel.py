@@ -52,6 +52,8 @@ class ServoPanel:
             panel.reset()
 
     def connect(self):
+        if self.backend.deploy_only:
+            return
         try:
             self.bridge.connect()
             self.toggle.label = "断开舵机 · 释放已接管关节"

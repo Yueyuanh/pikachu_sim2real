@@ -491,7 +491,7 @@ class TestDigitalTwinOffline(unittest.TestCase):
                 self.assertIn("已拦截", msg_blk_pre)
                 with self.assertRaises(ValueError):
                     tuner.apply_pose_preset(
-                        "quad_crawl", app.backend.presets["quad_crawl"][0],
+                        "unknown_preset", app.backend.presets["quad_crawl"][0],
                         current_q_rad=np.zeros(NUM_DOF), now_s=0.0,
                     )
 

@@ -298,6 +298,7 @@ class MjlabDigitalTwinBackend:
         self.pace_cfg = pace_cfg or load_pace_config()
         self.hw_mirror = hw_mirror
         self.bam = None
+        self.deploy_only = False
         self.servos = ServoBridge()
         self.imu_source = imu_source
 
@@ -422,6 +423,12 @@ class MjlabDigitalTwinBackend:
         self._pace_hw_resume_mirror: bool = False
         self._pace_hw_io_lock = threading.Lock()
         self._pace_hw_last_fb: dict[str, Any] = {}
+        # Stage 05 Deploy Simulation & Real-Robot Mirror mode
+        self._deploy_rig: Any = None
+        self._deploy_mirror_state: dict[str, Any] | None = None
+        self._deploy_q_target: np.ndarray = self.presets["biped_stand"][0].copy()
+        self._deploy_tau: np.ndarray = np.zeros(NUM_DOF, dtype=np.float64)
+        self._deploy_label: str = "idle"
         # Map each joint mjcf_name to its child body id & list of draggable limb bodies
         self._joint_child_body_id: dict[str, int] = {}
         self._draggable_body_ids: list[int] = []
@@ -459,6 +466,8 @@ class MjlabDigitalTwinBackend:
         }
 
     def set_mode(self, new_mode: TwinMode) -> None:
+        if self.deploy_only and new_mode != TwinMode.DEPLOY_REMOTE:
+            raise RuntimeError("Deploy 专用孪生，请从 Stage 05 工作台操作")
         # Leaving any hardware-armed mode (REAL_PD_TUNE or SYNC_MIRROR jog) MUST always disarm!
         if new_mode != self.mode:
             if self.hw_mirror is not None and self.hw_mirror.pd_active:
@@ -499,6 +508,15 @@ class MjlabDigitalTwinBackend:
                     self._sync_pace_remote_to_mjdata()
                 else:
                     self.mj_data.qpos[self._qpos_adrs] = self.presets["hanging_neutral"][0]
+                    self.mj_data.qvel[:] = 0.0
+                mujoco.mj_forward(self.mj_model, self.mj_data)
+            elif new_mode == TwinMode.DEPLOY_REMOTE:
+                if self._deploy_rig is not None:
+                    self._sync_deploy_rig_to_mjdata()
+                else:
+                    q_j, quat, z_ground = self.presets["biped_stand"]
+                    self._place_floating_base(np.array([0.0, 0.0, z_ground]), quat)
+                    self.mj_data.qpos[self._qpos_adrs] = q_j
                     self.mj_data.qvel[:] = 0.0
                 mujoco.mj_forward(self.mj_model, self.mj_data)
 
@@ -822,6 +840,11 @@ class MjlabDigitalTwinBackend:
             if self._pace_remote_rig is not None:
                 try:
                     self._pace_remote_rig.disable_all(repeats=3)
+                except Exception:
+                    pass
+            if self._deploy_rig is not None:
+                try:
+                    self._deploy_rig.disable_all(repeats=3)
                 except Exception:
                     pass
             self.estop_active = True
@@ -1221,9 +1244,15 @@ class MjlabDigitalTwinBackend:
                 use_xml_limits=use_xml,
                 whole_pose=self.pd_tuner.pose_name is not None,
             )
-            self.last_interference_ok = ok_meas and ok_des
+            bypass_pose_guard = (
+                self.pd_tuner.pose_name is not None and not self.pd_tuner.pose_limit_protection
+            )
+            self.last_interference_ok = True if bypass_pose_guard else (ok_meas and ok_des)
             self.last_interference_mm = min(clr_m, clr_d)
-            self.last_interference_msg = msg_m if not ok_meas else (msg_d if not ok_des else msg_m)
+            raw_int_msg = msg_m if not ok_meas else (msg_d if not ok_des else msg_m)
+            self.last_interference_msg = (
+                f"限位/干涉保护已关 ({raw_int_msg})" if bypass_pose_guard else raw_int_msg
+            )
 
             if self.hw_mirror is not None and self.hw_mirror.pd_active:
                 if not self.last_interference_ok:
@@ -1246,7 +1275,33 @@ class MjlabDigitalTwinBackend:
                 q_target = self.mj_data.qpos[self._qpos_adrs].copy()
             mujoco.mj_forward(self.mj_model, self.mj_data)
 
+        elif self.mode == TwinMode.DEPLOY_REMOTE:
+            exp_name = f"deploy:{self._deploy_label}"
+            if self._deploy_rig is not None:
+                self._sync_deploy_rig_to_mjdata()
+                q_target = self._deploy_q_target.copy()
+            elif self._deploy_mirror_state is not None:
+                self._sync_deploy_mirror_to_mjdata()
+                q_target = self._deploy_q_target.copy()
+            else:
+                q_target = self.mj_data.qpos[self._qpos_adrs].copy()
+            mujoco.mj_forward(self.mj_model, self.mj_data)
+            if self._deploy_rig is not None or self._deploy_mirror_state is not None or not imu_read.connected:
+                sim_q = quat_normalize(self.mj_data.qpos[3:7])
+                imu_read = ImuReading(
+                    connected=True,
+                    source="deploy_sim" if self._deploy_rig is not None else "deploy_mirror",
+                    timestamp_s=now,
+                    rate_hz=50.0,
+                    quat_wxyz=sim_q,
+                    euler_rpy_rad=quat_to_euler_rpy(sim_q),
+                    gyro_rad_s=self.mj_data.qvel[3:6].copy(),
+                    acc_m_s2=np.array([0.0, 0.0, 9.81], dtype=np.float64),
+                )
+
         snap = self._pack_snapshot(now, imu_read, hw_snap, q_target, exp_name)
+        if self.mode == TwinMode.DEPLOY_REMOTE and (self._deploy_rig is not None or self._deploy_mirror_state is not None):
+            snap.joint_tau = self._deploy_tau.copy()
         if self.mode == TwinMode.PACE_REMOTE and self._pace_remote_rig is not None:
             snap.joint_tau = self._pace_remote_tau.copy()
         elif self.mode == TwinMode.SYNC_MIRROR and self._pace_remote_rig is not None and self._pace_remote_backend == "hardware":
@@ -1645,6 +1700,207 @@ class MjlabDigitalTwinBackend:
                 "sim_params_configured": self._pace_remote_sim_params,
                 "sim_params_applied": applied,
             }
+
+    # ------------------------------------------------------------------
+    # Stage 05 Deploy Simulation & Real-Robot Mirror RPC methods
+    # ------------------------------------------------------------------
+    def _sync_deploy_rig_to_mjdata(self) -> None:
+        rig = self._deploy_rig
+        if rig is None:
+            return
+        self.mj_data.qpos[0:7] = rig.data.qpos[0:7]
+        self.mj_data.qvel[0:6] = rig.data.qvel[0:6]
+        for i, mjcf_name in enumerate(rig.joint_names):
+            idx = MJCF_TO_IDX.get(mjcf_name)
+            if idx is None:
+                continue
+            self.mj_data.qpos[self._qpos_adrs[idx]] = rig.data.qpos[rig.qpos_adr[i]]
+            self.mj_data.qvel[self._qvel_adrs[idx]] = rig.data.qvel[rig.dof_adr[i]]
+            self._deploy_tau[idx] = float(rig.data.actuator_force[rig.act_ids[i]])
+        self._deploy_q_target = rig.last_q_target.copy()
+        self.mj_data.time = float(rig.data.time)
+
+    def _sync_deploy_mirror_to_mjdata(self) -> None:
+        st = self._deploy_mirror_state
+        if not st:
+            return
+        if "base_pos_w" in st and len(st["base_pos_w"]) == 3:
+            self.mj_data.qpos[0:3] = np.asarray(st["base_pos_w"], dtype=np.float64)
+        else:
+            self.mj_data.qpos[0:3] = np.array([0.0, 0.0, 0.45], dtype=np.float64)
+        if "quat_wxyz" in st and len(st["quat_wxyz"]) == 4:
+            self.mj_data.qpos[3:7] = quat_normalize(st["quat_wxyz"])
+        if "q_policy" in st and len(st["q_policy"]) == NUM_DOF:
+            self.mj_data.qpos[self._qpos_adrs] = np.asarray(st["q_policy"], dtype=np.float64)
+        if "dq_policy" in st and len(st["dq_policy"]) == NUM_DOF:
+            self.mj_data.qvel[self._qvel_adrs] = np.asarray(st["dq_policy"], dtype=np.float64)
+        if "tau_policy" in st and len(st["tau_policy"]) == NUM_DOF:
+            self._deploy_tau = np.asarray(st["tau_policy"], dtype=np.float64)
+        if "q_target_policy" in st and len(st["q_target_policy"]) == NUM_DOF:
+            self._deploy_q_target = np.asarray(st["q_target_policy"], dtype=np.float64)
+        self.mj_data.qvel[0:6] = 0.0
+
+    def _require_deploy_available(self) -> None:
+        if self.estop_active:
+            raise RuntimeError("孪生急停已锁存，请先在孪生端解除")
+        if self._pace_remote_rig is not None or self.servos.connected or (
+            self.hw_mirror is not None and not self.deploy_only and (
+                self.hw_mirror.pd_active or self.hw_mirror.get_snapshot()["summary"].connected
+            )
+        ):
+            raise RuntimeError("硬件或 PACE 会话占用中，请先断开")
+
+    def deploy_remote_open(
+        self,
+        *,
+        posture: str = "biped",
+        bundle_dir: str | None = None,
+        head_backlash: bool = True,
+        head_backlash_deg: float = 1.0,
+        label: str = "l0_sim",
+    ) -> dict[str, Any]:
+        from .deploy_sim_rig import DeploySimRig
+
+        with self._mj_lock:
+            self._require_deploy_available()
+            if self._deploy_rig is not None:
+                raise RuntimeError("已有孪生控制会话，请先断开")
+            kwargs: dict[str, Any] = {
+                "start_posture": posture,
+                "head_backlash": bool(head_backlash),
+                "head_backlash_deg": float(head_backlash_deg),
+            }
+            if bundle_dir:
+                kwargs["bundle_dir"] = bundle_dir
+            self._deploy_rig = DeploySimRig(**kwargs)
+            self._deploy_mirror_state = None
+            self._deploy_label = label
+            self.paused = False
+            self.mode = TwinMode.DEPLOY_REMOTE
+            self._sync_deploy_rig_to_mjdata()
+            mujoco.mj_forward(self.mj_model, self.mj_data)
+            state = self._deploy_rig.get_hardware_state()
+            return {"ok": True, "mode": self.mode.value, "state": state}
+
+    def deploy_remote_reset(self, posture: str = "biped") -> dict[str, Any]:
+        with self._mj_lock:
+            self._require_deploy_available()
+            if self._deploy_rig is None:
+                raise RuntimeError("孪生已断开")
+            self.paused = False
+            state = self._deploy_rig.reset(posture)
+            self._sync_deploy_rig_to_mjdata()
+            mujoco.mj_forward(self.mj_model, self.mj_data)
+            return {"ok": True, "state": state}
+
+    def deploy_remote_enable(self, joint_names: list[str] | None = None) -> dict[str, Any]:
+        with self._mj_lock:
+            if self._deploy_rig is None:
+                raise RuntimeError("Deploy simulation rig not open; call /api/deploy/open first")
+            if self.estop_active:
+                raise RuntimeError(f"数字孪生急停生效中: {self.estop_reason}")
+            enabled = self._deploy_rig.enable_motors(joint_names)
+            return {"ok": True, "enabled": enabled}
+
+    def deploy_remote_disable_all(self, repeats: int = 3) -> dict[str, Any]:
+        with self._mj_lock:
+            if self._deploy_rig is None:
+                return {"ok": True, "state": None}
+            state = self._deploy_rig.disable_all(repeats=repeats)
+            self._sync_deploy_rig_to_mjdata()
+            return {"ok": True, "state": state}
+
+    def deploy_remote_set_servo_torque(self, servo_ids: list[int] | None, enabled: bool) -> dict[str, Any]:
+        with self._mj_lock:
+            if self._deploy_rig is None:
+                raise RuntimeError("Deploy simulation rig not open")
+            if enabled:
+                self._require_deploy_available()
+            status = self._deploy_rig.set_servo_torque(servo_ids, enabled)
+            return {"ok": True, "servo_torque": {str(k): v for k, v in status.items()}}
+
+    def deploy_remote_step(
+        self,
+        dm_commands: dict[str, list[float]] | None = None,
+        servo_targets: dict[str, float] | None = None,
+        *,
+        substeps: int = 1,
+        servo_mode: str | None = None,
+        torque_scale: float = 1.0,
+    ) -> dict[str, Any]:
+        with self._mj_lock:
+            if self._deploy_rig is None:
+                raise RuntimeError("Deploy simulation rig not open; call /api/deploy/open first")
+            if self.estop_active:
+                state = self._deploy_rig.disable_all(repeats=3)
+                return {"ok": False, "estop_active": True, "error": self.estop_reason, "state": state}
+            state = self._deploy_rig.step_mit(
+                dm_commands,
+                servo_targets,
+                substeps=substeps,
+                servo_mode=servo_mode,
+                torque_scale=torque_scale,
+            )
+            self._sync_deploy_rig_to_mjdata()
+            mujoco.mj_forward(self.mj_model, self.mj_data)
+            return {"ok": True, "state": state}
+
+    def deploy_remote_mirror_push(self, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._mj_lock:
+            self._require_deploy_available()
+            if self._deploy_rig is not None:
+                raise RuntimeError("仿真正在占用孪生，拒绝覆盖")
+            for key, size in (("q_policy", NUM_DOF), ("q_target_policy", NUM_DOF), ("tau_policy", NUM_DOF),
+                              ("dq_policy", NUM_DOF), ("quat_wxyz", 4), ("base_pos_w", 3)):
+                if key in payload or key in ("q_policy", "quat_wxyz"):
+                    value = np.asarray(payload.get(key), dtype=np.float64)
+                    if value.shape != (size,) or not np.isfinite(value).all():
+                        raise ValueError(f"镜像数据无效 {key}")
+            if abs(np.linalg.norm(payload["quat_wxyz"]) - 1) > 0.05:
+                raise ValueError("镜像姿态无效")
+            self._deploy_mirror_state = dict(payload)
+            self._deploy_label = str(payload.get("label", "real_mirror"))
+            if self._deploy_rig is None:
+                if self.mode != TwinMode.DEPLOY_REMOTE:
+                    self.mode = TwinMode.DEPLOY_REMOTE
+                self._sync_deploy_mirror_to_mjdata()
+                mujoco.mj_forward(self.mj_model, self.mj_data)
+            return {"ok": True, "mode": self.mode.value}
+
+    def deploy_remote_read_registers(self, joint_name: str) -> dict[str, Any]:
+        with self._mj_lock:
+            if self._deploy_rig is None:
+                raise RuntimeError("Deploy simulation rig not open")
+            return {"ok": True, "registers": self._deploy_rig.read_registers(joint_name)}
+
+    def deploy_remote_status(self) -> dict[str, Any]:
+        with self._mj_lock:
+            rig = self._deploy_rig
+            return {
+                "ok": True,
+                "mode": self.mode.value,
+                "mode_label": self.mode.label_zh,
+                "deploy_sim_open": rig is not None,
+                "mirror_active": self._deploy_mirror_state is not None and rig is None,
+                "label": self._deploy_label,
+                "enabled_motors": sorted(rig.enabled_motors) if rig is not None else [],
+                "servo_mode": rig.servo_mode if rig is not None else None,
+                "step_count": int(rig.step_count) if rig is not None else 0,
+                "estop_active": bool(self.estop_active),
+                "estop_reason": self.estop_reason,
+            }
+
+    def deploy_remote_close(self) -> dict[str, Any]:
+        with self._mj_lock:
+            if self._deploy_rig is not None:
+                try:
+                    self._deploy_rig.disable_all(repeats=3)
+                except Exception:
+                    pass
+                self._deploy_rig = None
+            self._deploy_mirror_state = None
+            self._deploy_label = "idle"
+            return {"ok": True}
 
     def get_latest_snapshot(self) -> RobotStateSnapshot | None:
         return self._last_snapshot

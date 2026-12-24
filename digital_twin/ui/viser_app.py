@@ -184,6 +184,7 @@ def format_hud_payload(
             TwinMode.IN_AIR,
             TwinMode.REPLAY,
             TwinMode.PACE_REMOTE,
+            TwinMode.DEPLOY_REMOTE,
         )
         or snap.active_experiment == "live_hardware_mirror(jog_armed)"
         or snap.active_experiment.startswith("live_hardware_mirror(pace_hw:")
@@ -268,6 +269,9 @@ class PikachuDigitalTwinApp:
         imu_baud: int | None = None,
         replay_file: Path | None = None,
     ) -> None:
+        self.deploy_only = start_mode == TwinMode.DEPLOY_REMOTE
+        if self.deploy_only:
+            use_mock_hw = use_mock_imu = True
         self._mock_hw = use_mock_hw
         self.twin_cfg = twin_cfg
         srv_cfg = twin_cfg.get("server", {})
@@ -320,6 +324,7 @@ class PikachuDigitalTwinApp:
             self.host in ("127.0.0.1", "localhost", "::1") and not use_mock_hw
             and not self.backend.servos.calibration_error
         )
+        self.backend.deploy_only = self.deploy_only
         if start_mode is not None:
             self.backend.set_mode(start_mode)
 
@@ -372,9 +377,11 @@ class PikachuDigitalTwinApp:
         # and suspended robot (z=0.65) stay 100% aligned with zero vertical drift.
         self.scene.camera_tracking_enabled = False
         self.show_hanging_rig_auto = True
+        self.show_rear_support_rods = True
         self.hanging_rig = HangingRigVisual(
             self.server,
-            visible=(self.backend.mode != TwinMode.ON_GROUND),
+            visible=(self.backend.mode not in (TwinMode.ON_GROUND, TwinMode.DEPLOY_REMOTE)),
+            rear_support_visible=self.show_rear_support_rods,
         )
         self.show_com_overlay = False
         self.show_base_axes = True
@@ -399,6 +406,11 @@ class PikachuDigitalTwinApp:
 
         self._setup_camera_on_connect()
         self._build_gui()
+        if self.deploy_only:
+            for handle in (self._mode_dd, self._btn_hw_conn, self._btn_sync_toggle,
+                           self._btn_scan_motors, self.servo_panel.toggle):
+                handle.disabled = True
+            self._quick_status_md.content = "Deploy · 仅仿真与镜像。实机急停请使用物理开关和 Stage 05 工作台。"
 
         # Companion HTTP/1.1 PACE Motor Bridge (exposes exact real-motor MIT API for PACE Web platform)
         bridge_cfg = twin_cfg.get("pace_bridge", {})
@@ -407,6 +419,9 @@ class PikachuDigitalTwinApp:
         if bool(bridge_cfg.get("enabled", True)):
             b_port = 0 if (port == 0) else int(bridge_cfg.get("port", self.port + 1))
             b_host = str(bridge_cfg.get("host", "127.0.0.1"))
+            if self.deploy_only:
+                b_host = "127.0.0.1"
+                b_port = self.port + 1 if self.port else 0
             self.pace_bridge = TwinPaceBridgeServer(
                 self.backend,
                 host=b_host,
@@ -414,7 +429,7 @@ class PikachuDigitalTwinApp:
                 viser_port=self.port,
                 on_mode_changed=self._on_pace_remote_mode_sync,
                 on_estop=self.action_estop,
-                write_discovery=(port != 0),
+                write_discovery=(port != 0 and not self.deploy_only),
             )
             self.pace_bridge_port = self.pace_bridge.start()
         init_snap = self.backend.step(dt_wall=0.0, substeps=0)
@@ -542,6 +557,7 @@ class PikachuDigitalTwinApp:
                     TwinMode.SIM_PD_TUNE.value,
                     TwinMode.REAL_PD_TUNE.value,
                     TwinMode.PACE_REMOTE.value,
+                    TwinMode.DEPLOY_REMOTE.value,
                 ],
                 initial_value=self.backend.mode.value,
             )
@@ -585,12 +601,21 @@ class PikachuDigitalTwinApp:
                 "安全限位同步至 XML 真实机械限位 (全局生效)",
                 initial_value=bool(self.backend.use_xml_limits),
             )
+            self._rear_support_cb = gui.add_checkbox(
+                "显示后部支撑杆",
+                initial_value=self.show_rear_support_rods,
+            )
 
             @self._pd_xml_limits_cb.on_update
             def _on_global_xml_limits(_) -> None:
                 if self._syncing_pd_ui:
                     return
                 self.action_set_global_xml_limits(bool(self._pd_xml_limits_cb.value))
+
+            @self._rear_support_cb.on_update
+            def _on_rear_support_toggle(_) -> None:
+                self.show_rear_support_rods = bool(self._rear_support_cb.value)
+                self.hanging_rig.set_rear_support_visible(self.show_rear_support_rods)
 
             ctrl_grp = gui.add_button_group(
                 "仿真控制",
@@ -699,11 +724,30 @@ class PikachuDigitalTwinApp:
                 options=("左臂 (4关节)", "右臂 (4关节)", "头部 (2关节)"),
             )
             self._pd_batch_stop_btn = gui.add_button("停止自动录测序列 (立即 0xFD 失能)", color="red", visible=False)
+            self._pd_pose_limit_cb = gui.add_checkbox(
+                "整机姿态限位与干涉保护",
+                initial_value=bool(self.twin_cfg.get("pd_tuning", {}).get("pose_limit_protection", False)),
+            )
+            self.backend.pd_tuner.pose_limit_protection = bool(self._pd_pose_limit_cb.value)
             self._pd_pose_buttons = {
                 "urdf_zero": gui.add_button("启动整机归 0 位", color="blue"),
                 "biped_stand": gui.add_button("启动整机直立姿态", color="blue"),
+                "quad_crawl": gui.add_button("启动整机四足姿态", color="blue"),
             }
-            self._pd_status_md = gui.add_markdown("提示：仿真与实机采用完全一致的「选关节 → 阶跃/正弦调 PD → 记录/保存」流程；20/20 调完解锁整机姿态。")
+            self._pd_status_md = gui.add_markdown("提示：仿真与实机采用完全一致的「选关节 → 阶跃/正弦调 PD → 记录/保存」流程；20/20 调完解锁整机姿态（归0/直立/四足缓慢过渡）。")
+
+            @self._pd_pose_limit_cb.on_update
+            def _on_pd_pose_limit_toggle(_) -> None:
+                with self.backend._mj_lock:
+                    enabled = bool(self._pd_pose_limit_cb.value)
+                    self.backend.pd_tuner.pose_limit_protection = enabled
+                    msg = (
+                        "整机姿态限位与干涉保护已开启"
+                        if enabled
+                        else "整机姿态限位与干涉保护已关闭（各关节仍按 ≤8°/s 缓慢过渡，保留过温/过流/超速/急停保护）"
+                    )
+                    self._pd_status_md.content = msg
+                    self._refresh_pd_info_md()
 
             @pd_mode_btns.on_click
             def _on_pd_mode(_) -> None:
@@ -719,6 +763,10 @@ class PikachuDigitalTwinApp:
             @self._pd_pose_buttons["biped_stand"].on_click
             def _on_pd_stand_pose(_) -> None:
                 self.action_pd_toggle_pose("biped_stand")
+
+            @self._pd_pose_buttons["quad_crawl"].on_click
+            def _on_pd_crawl_pose(_) -> None:
+                self.action_pd_toggle_pose("quad_crawl")
 
             @self._pd_joint_dd.on_update
             def _on_pd_joint(_) -> None:
@@ -1370,6 +1418,11 @@ class PikachuDigitalTwinApp:
         return res
 
     def _refresh_top_bar_buttons(self) -> None:
+        if self.deploy_only:
+            self._btn_hw_conn.label = "Deploy · 硬件入口已隔离"
+            self._btn_sync_toggle.visible = self._btn_scan_motors.visible = False
+            self._btn_clear_alert.visible = self.backend.estop_active
+            return
         """Sync pinned top-bar button labels & colors with live CAN/IMU/sync/PD state."""
         hw_sum = self.hw_mirror.get_snapshot()["summary"]
         imu_conn = bool(self.imu_source.get_latest().connected)
@@ -1764,7 +1817,11 @@ class PikachuDigitalTwinApp:
                 self.backend.pd_tuner.cancel_pose()
 
     def _refresh_pose_buttons(self) -> None:
-        names = {"urdf_zero": "整机归 0 位", "biped_stand": "整机直立姿态"}
+        names = {
+            "urdf_zero": "整机归 0 位",
+            "biped_stand": "整机直立姿态",
+            "quad_crawl": "整机四足姿态",
+        }
         tuner = self.backend.pd_tuner
         is_real = self.backend.mode == TwinMode.REAL_PD_TUNE
         active = tuner.pose_name if (not is_real or self.hw_mirror.pd_active) else None
@@ -1804,8 +1861,8 @@ class PikachuDigitalTwinApp:
             return False, message
 
         with self.backend._mj_lock:
-            if preset_name not in ("urdf_zero", "biped_stand"):
-                return reject("[已拦截] 整机慢速姿态仅支持归 0 位与直立姿态")
+            if preset_name not in ("urdf_zero", "biped_stand", "quad_crawl"):
+                return reject("[已拦截] 整机慢速姿态仅支持归 0 位、直立姿态与四足姿态")
             is_real = self.backend.mode == TwinMode.REAL_PD_TUNE
             if self.backend.mode not in (TwinMode.SIM_PD_TUNE, TwinMode.REAL_PD_TUNE):
                 return reject("[已拦截] 请先进入仿真 PD 或实机 PD 调试模式")
@@ -1841,6 +1898,7 @@ class PikachuDigitalTwinApp:
                 for command in old_plan.values():
                     q_start[command.idx] = command.q_des_rad
             prepared = copy.copy(tuner)
+            prepared.pose_limit_protection = bool(self._pd_pose_limit_cb.value)
             settle_s = 1.5 if is_real and not continuing else 0.0
             if continuing and tuner.pose_name is not None:
                 settle_s = max(0.0, tuner._pose_settle_s - tuner._pose_elapsed_s)
@@ -1855,15 +1913,16 @@ class PikachuDigitalTwinApp:
             )
             if not ok:
                 return reject(msg)
-            active = {j.mjcf_name for j in tuner.dm_joints}
-            max_delta = float(np.max(np.abs(np.degrees(prepared.pose_goal_q - q_start))))
-            for fraction in np.linspace(0.0, 1.0, max(2, int(math.ceil(max_delta)) + 1)):
-                safe, _, reason = self.backend.check_pose_interference(
-                    prepared.pose_path_point(float(fraction)), active_mjcf_names=active,
-                    use_xml_limits=bool(tuner.use_xml_limits), whole_pose=True,
-                )
-                if not safe:
-                    return reject(f"[干涉拦截] 整机过渡路径不安全：{reason}；保持原控制状态")
+            if prepared.pose_limit_protection:
+                active = {j.mjcf_name for j in tuner.dm_joints}
+                max_delta = float(np.max(np.abs(np.degrees(prepared.pose_goal_q - q_start))))
+                for fraction in np.linspace(0.0, 1.0, max(2, int(math.ceil(max_delta)) + 1)):
+                    safe, _, reason = self.backend.check_pose_interference(
+                        prepared.pose_path_point(float(fraction)), active_mjcf_names=active,
+                        use_xml_limits=bool(tuner.use_xml_limits), whole_pose=True,
+                    )
+                    if not safe:
+                        return reject(f"[干涉拦截] 整机过渡路径不安全：{reason}；保持原控制状态")
             if is_real:
                 plan = prepared.build_control_plan(now, is_real=True)
                 if continuing:
@@ -2491,15 +2550,16 @@ class PikachuDigitalTwinApp:
             self._mode_dd.value = self.backend.mode.value
             self._sync_rig_visibility()
             self._quick_status_md.content = (
-                f"PACE 远程仿真接口已接入（桥接端口 `{self.pace_bridge_port}` · 模式 `pace_remote` · 实时 3D 联动中）"
+                f"桥接端口 `{self.pace_bridge_port}` · 模式 `{self.backend.mode.value}` · 实时 3D 联动"
             )
             self._refresh_top_bar_buttons()
         except Exception:
             pass
 
     def _sync_rig_visibility(self) -> None:
-        want = self.show_hanging_rig_auto and (self.backend.mode != TwinMode.ON_GROUND)
+        want = self.show_hanging_rig_auto and (self.backend.mode not in (TwinMode.ON_GROUND, TwinMode.DEPLOY_REMOTE))
         self.hanging_rig.set_visible(want)
+        self.hanging_rig.set_rear_support_visible(self.show_rear_support_rods)
 
     def _update_overlays(self, snap: RobotStateSnapshot) -> None:
         self._sync_rig_visibility()
