@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""One-command launcher for the Pikachu V038 `real-deploy` visual web workbench."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from runtime._paths import bootstrap_paths, ensure_runtime_python  # noqa: E402
+
+if sys.platform.startswith("linux"):
+    os.environ.setdefault("MUJOCO_GL", "egl")
+ensure_runtime_python()
+bootstrap_paths()
+
+from web.server import RealDeployWebServer  # noqa: E402
+from web.workbench import RealDeployWorkbench  # noqa: E402
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(allow_abbrev=False, description="Pikachu V038 Real-Deploy Web Workbench")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8090)
+    p.add_argument("--twin-port", type=int, default=8082)
+    p.add_argument("--no-gamepad", action="store_true")
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--offline", action="store_true", help="仅开放仿真，锁定实机入口")
+    mode.add_argument("--allow-real", action="store_true", help="本机预选实机硬件，仍需完成常规向导")
+    mode.add_argument("--root", action="store_true", help="本机管理员直达 L4，跳过向导，连接后仍保持失能")
+    args = p.parse_args(argv)
+    local = args.host in ("127.0.0.1", "localhost")
+    if (args.allow_real or args.root) and not local:
+        p.error("实机工作台仅允许本机访问")
+
+    wb = RealDeployWorkbench(twin_port=args.twin_port, enable_gamepad=not args.no_gamepad,
+                             allow_real=local and not args.offline, root=args.root,
+                             preselect_real=args.allow_real)
+    srv = RealDeployWebServer(wb, host=args.host, port=args.port)
+    srv.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

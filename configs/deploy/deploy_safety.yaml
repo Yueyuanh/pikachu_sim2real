@@ -1,53 +1,120 @@
 # =============================================================================
-# 部署与安全运行参数（供 04-sim2sim-onnx 与 05-real-deploy 共用）
+# Pikachu V038 真机部署安全与看门狗参数配置（Stage 05 · Real Deploy SSOT）
+# -----------------------------------------------------------------------------
+# 【重要】各关节 kp / kd / default_joint_pos / action_scale / effort_limit_nm
+# 唯一真源为：03-model-bridge/imported/v038_pace_v3/policy_meta.yaml
+#   - DM4310 / DM4310P (18颗): kp=8.709,  kd=0.554, effort_limit=10.0 N·m (MIT 12.5/30/10)
+#   - DM3507 (2颗, arm_yaw) : kp=11.650, kd=0.742, effort_limit=5.0  N·m (MIT 12.566/50/5)
+#   - head_yaw (DSPower BAM): kp=80.0,   kd=0.40,  effort_limit=2.0  N·m (内部位置环)
+# 本文件仅保存部署期运行频率、模式默认值、硬安全仲裁器与四道防线看门狗阈值。
 # =============================================================================
 
+policy:
+  bundle_id: "v038_pace_v3"
+  bundle_dir: "03-model-bridge/imported/v038_pace_v3"
+  policy_meta_ssot: "03-model-bridge/imported/v038_pace_v3/policy_meta.yaml"
+  gains_source: "policy_meta"        # 禁止在本文件重复硬编码 RL PD 增益 / action_scale
+
 runtime:
-  language: "python"                 # 第一阶段以 Python (串口 USB2CAN 驱动 + DSPower + HI13 + onnxruntime) 跑通全链路
+  language: "python"
   policy_freq_hz: 50                 # ONNX 策略推理频率 (dt = 20 ms)
-  low_level_freq_hz: 150             # 双路普通 USB2CAN (921600, 各10颗电机) 稳定目标 150~200 Hz（Stage 1 实测标定）
-  servo_freq_hz: 50                  # 3 颗德晟 DSPower 舵机同步刷新频率（SYNC WRITE 0x83）
-  action_scale: 0.25                 # TODO: 与 mjlab_pikachu policy_meta.yaml 对齐
-  action_clip: 10.0
+  low_level_freq_hz: 200             # 2× 双路 USB2CANFD_D (4通道) 底层控制目标频率 (支持 200~500 Hz)
+  low_level_freq_range_hz: [200, 500]
+  servo_freq_hz: 50                  # DSPower 舵机状态轮询目标频率，实机不使能扭矩
+  default_mode: "crawl-only"         # 默认只有四足；可选: crawl-only | biped-crawl | allow-down | allow-up | full
+  default_servo_mode: "full"         # 默认全控；可选: full | hold_zero | readonly
+  biped_reverse_mps: 0.20            # BUG-083 实机和实机配置孪生已复测的后退指令幅度
+  mirror_twin_hz: 30                 # 实机 -> 数字孪生 3D 同步镜像刷新频率（非阻塞）
+  require_preflight_stamp: true      # 常规路径验收 L0、L3，L1/L2 可选并记录跳过，连接时自动读取硬件状态
 
 imu:
   model: "HiPNUC_HI13"
   port: "/dev/usb_imu"
   baudrate: 115200
-  quaternion_convention: "wxyz"      # 须与 mjlab_pikachu 一致（MuJoCo 默认 wxyz）
+  quaternion_convention: "wxyz"      # 须与 mjlab_pikachu / V3 ONNX 一致（MuJoCo 默认 wxyz）
   gravity_vec_local: [0.0, 0.0, -1.0]
+  mount_rpy_deg: [0.0, 0.0, 0.0]
 
-# 分组 PD 增益（MIT 模式下发给 20 颗达妙电机，舵机由内部位置环跟踪 q_des）
+# 非 RL 阶段的底层过渡与测试参数（RL_POLICY 严格读取 policy_meta.yaml）
 pd_gains:
-  stand_up_transition_s: 2.5         # DAMPING -> STAND_UP 平滑插值时间
+  stand_up_transition_s: 3.0         # DAMPING -> STAND_UP 平滑五次 S 曲线插值时间 (2.5~4.0 s)
+  rl_blend_in_s: 0.30                # STAND_UP -> RL_POLICY 平滑淡入时间
+  damping_release_s: 1.50            # DAMPING_LATCHED 柔接机身时长，随后自动发 0xFD 失能
+  damping_protection_scale: 1.5      # 软保护触发时阻尼放大倍率
   damping_kd:
     leg: 1.5
     arm: 0.8
     head: 0.5
-  rl_policy:                         # TODO: 严格同步 mjlab_pikachu 训练时使用的 stiffness / damping
-    hip_pitch:   {kp: 30.0, kd: 1.5}
-    hip_roll:    {kp: 25.0, kd: 1.2}
-    hip_yaw:     {kp: 20.0, kd: 1.0}
-    knee:        {kp: 30.0, kd: 1.5}
-    ankle_pitch: {kp: 20.0, kd: 1.0}
-    arm_pitch:   {kp: 15.0, kd: 0.8}
-    arm_roll:    {kp: 12.0, kd: 0.6}
-    arm_yaw:     {kp: 8.0,  kd: 0.4}
-    elbow:       {kp: 12.0, kd: 0.6}
-    head:        {kp: 10.0, kd: 0.5}
+  micro_step:                        # L3 吊装单轴微幅闭环方向校验参数
+    kp: 4.0
+    kd: 0.5
+    max_torque_nm: 1.5
+    amp_deg: 4.0
+    duration_s: 1.5
 
-# 安全保护阈值（触发任意一项立即切入 DAMPING / E_STOP）
+# 第 2/3 道防线：硬安全仲裁器 & 多路独立看门狗（信号中断/程序异常第一时间关闭电机使能）
 safety:
-  enable_position_saturation: true   # 对应 PACE §2.3.2：软限位位置饱和保护
-  max_tilt_deg: 55.0                 # IMU 机身倾角超限保护
-  max_joint_pos_err_rad: 1.2         # |q_des - q_meas| 跟踪发散保护
-  max_mos_temp_c: 75.0               # 达妙驱动 MOS 温度保护（低于硬件 100°C 阈值）
-  max_rotor_temp_c: 85.0             # 电机线圈温度保护
-  can_timeout_ms: 40.0               # 任一电机超过 40ms 未回帧触发急停
-  servo_timeout_ms: 80.0             # 舵机通信超时保护
-  initial_torque_scale: 0.5          # 首次吊装上机可将输出安全限幅先设 0.5 再逐步放开至 1.0
-  # 部署层指令硬钳位（不改上游训练 XML，兼容双足/四足旧模型同时彻底防止头部撞躯干）
-  # 依据：V038 真实凹面 STL 净空扫描（docs/v038_rom_and_interference.md）
+  enable_position_saturation: true   # 对应 PACE §2.3.2：STL soft_limit_rad 硬钳位保护
+  initial_torque_scale: 1.0          # RL 固定使用模型完整增益与额定力矩范围
+  static_kp_scale: 0.5               # 仅 L3 吊装静态测试的站姿 Kp 比例，禁止带入 RL
+
+  # 姿态 / 跟踪 / 温控硬限值
+  max_tilt_deg: 55.0                 # IMU 机身倾角超限保护 (°)
+  max_joint_pos_err_rad: 1.2         # |q_des - q_meas| 跟踪发散保护 (rad)
+  max_target_step_rad: 0.35          # 单周期目标角最大变化率限幅 (rad/tick)
+  max_mos_temp_c: 70.0               # 达妙驱动 MOS 温度保护（立即锁存 E_STOP，低于硬件 100°C）
+  max_rotor_temp_c: 80.0             # 电机线圈温度保护（立即锁存 E_STOP）
+  hw_error_estop_threshold: 8        # 达妙 err >= 0x08 立即锁存 E_STOP（欠压/过压/过流/过温/通信丢失等）
+
+  # 多路心跳与断链看门狗超时
+  policy_heartbeat_timeout_ms: 60.0  # 策略线程卡顿/死锁 > 60 ms -> DAMPING_LATCHED
+  control_heartbeat_timeout_ms: 80.0 # 底层主环卡死 > 80 ms -> 独立看门狗直发 3×0xFD + E_STOP
+  enable_timeout_ms: 200.0          # 使能全过程总时限
+  disable_timeout_ms: 60.0          # 各设备并行停机调用总等待上限，超时保持锁存
+  firmware_stop_max_ms: 100.0       # 现场固件断联停止实测允许上限
+  can_timeout_ms: 40.0               # 任一达妙电机超过 40 ms 未回帧 -> E_STOP
+  can_max_consecutive_drops: 8       # 连续丢帧 > 8 -> E_STOP
+  imu_timeout_ms: 50.0               # IMU 超时 > 50 ms -> DAMPING_LATCHED
+  imu_quat_norm_tol: 0.05            # 四元数模长偏差容限
+  servo_timeout_ms: 100.0            # 舵机超时 > 100 ms -> 告警/降级（full 模式切阻尼）
+
+  # 遥控器 / 手柄看门狗（信号丢失立即关闭电机使能）
+  gamepad_timeout_ms: 300.0          # 手柄心跳超时 > 300 ms -> 立即失能
+  disable_on_gamepad_loss: true      # 遥控器断连/接收机拔出第一时间 3×0xFD + 关舵机扭矩
+  require_deadman: false             # 仿真默认关闭；实机 RL 由运行时强制持续按住 RB
+
+  # 部署层指令硬钳位（依据 V038 真实凹面 STL 净空扫描 docs/v038_rom_and_interference.md）
   joint_target_clamp_rad:
     head_pitch: [-0.7854, 0.1745]    # [-45.0°, +10.0°]：保留 -45° 给四足爬行抬头，封死低头穿模
     head_roll:  [-0.1745, 0.2094]    # [-10.0°, +12.0°]：覆盖正常步态，封死左右歪头撞颈/肩
+
+  # 多关节耦合防干涉规则（底层仲裁器逐帧拦截）
+  coupling_rules:
+    - name: "head_pitch_roll_corner"
+      joints: ["head_pitch", "head_roll"]
+      description: "头部极端俯仰与大角度歪头叠加防撞颈座/肩壳"
+      pitch_low_rad: -0.6109         # -35°
+      max_abs_roll_rad: 0.1571       # ±9°
+    - name: "hip_roll_yaw_clearance"
+      joints: ["left_hip_roll", "left_hip_yaw"]
+      description: "左髋极端外展与偏航叠加防刮擦"
+      roll_high_rad: 0.2094          # +12°
+      max_abs_yaw_rad: 0.2094        # ±12°
+    - name: "right_hip_roll_yaw_clearance"
+      joints: ["right_hip_roll", "right_hip_yaw"]
+      description: "右髋极端外展与偏航叠加防刮擦"
+      roll_low_rad: -0.2094          # -12°
+      max_abs_yaw_rad: 0.2094        # ±12°
+
+# 运行日志
+telemetry:
+  recordings_dir: "05-real-deploy/telemetry/recordings"
+  auto_flush_on_estop: true
+  auto_record_in_l4: true
+  ring_buffer_frames: 60000          # 200 Hz 下约 5 分钟内存缓冲
+
+# 现场证据默认空；实机使能/策略入口拒绝未验证的条目。填写格式见 Stage 05 README。
+# 固件证据逐电机绑定 SN/sw_ver/TIMEOUT，手柄证据绑定实际 HID 报告和接收器。
+hardware_validation:
+  firmware_watchdog: {}
+  gamepad_link: {}
