@@ -10,7 +10,36 @@ import numpy as np
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_BUNDLE_DIR = REPO_ROOT / "03-model-bridge/imported/v038_pace_v2"
+BUNDLE_DIRS: dict[str, Path] = {
+    "v2": REPO_ROOT / "03-model-bridge/imported/v038_pace_v2",
+    "v3": REPO_ROOT / "03-model-bridge/imported/v038_pace_v3",
+}
+DEFAULT_VERSION = "v3"
+DEFAULT_BUNDLE_DIR = BUNDLE_DIRS[DEFAULT_VERSION]
+
+
+def resolve_bundle_dir(
+    *,
+    version: str | None = None,
+    bundle: Path | str | None = None,
+) -> Path:
+    """Resolve a bundle path from explicit ``bundle`` path or shorthand ``version`` (v2/v3)."""
+    if bundle:
+        raw = str(bundle).strip()
+        low = raw.lower()
+        if low in BUNDLE_DIRS:
+            return BUNDLE_DIRS[low]
+        for key, path in BUNDLE_DIRS.items():
+            if low == path.name.lower():
+                return path
+        return Path(raw).resolve()
+    key = (version or DEFAULT_VERSION).strip().lower()
+    if key in BUNDLE_DIRS:
+        return BUNDLE_DIRS[key]
+    for path in BUNDLE_DIRS.values():
+        if key == path.name.lower():
+            return path
+    raise ValueError(f"Unknown model version {version!r}; choose from {sorted(BUNDLE_DIRS)}")
 
 
 @dataclass(frozen=True)
@@ -24,6 +53,8 @@ class ControllerMeta:
     action_scale: np.ndarray       # (23,) float32
     experiment: str = ""
     checkpoint_rel: str = ""
+    obs_terms: tuple[str, ...] = ()
+    history_length: int = 1
 
     def version_label(self) -> str:
         parts = self.experiment.split("-")
@@ -57,6 +88,23 @@ class BundleMeta:
     default_safety_yaml: Path
     crawl_period_s: float
     crawl_moving_threshold: float
+    deployable_proprioceptive: bool = False
+
+    @property
+    def short_version(self) -> str:
+        if self.pace_version.startswith("pace-v3") or self.bundle_id.endswith("_v3"):
+            return "v3"
+        if self.pace_version.startswith("pace-v2") or self.bundle_id.endswith("_v2"):
+            return "v2"
+        return self.bundle_id
+
+    @property
+    def display_label(self) -> str:
+        if self.short_version == "v3":
+            return "PACE V3 Body01 (纯本体 · BAM)"
+        if self.short_version == "v2":
+            return "PACE V2 Body01"
+        return self.bundle_id
 
     def init_joint_pos_vec(self, name: str) -> np.ndarray:
         jp = self.init_states[name]["joint_pos"]
@@ -82,6 +130,11 @@ def load_bundle(bundle_dir: Path | str = DEFAULT_BUNDLE_DIR) -> BundleMeta:
             action_scale=np.array(info["action_scale"], dtype=np.float32),
             experiment=str(info.get("experiment", "")),
             checkpoint_rel=str(info.get("checkpoint_rel", "")),
+            obs_terms=tuple(
+                str(t["name"] if isinstance(t, dict) else t)
+                for t in info.get("obs_terms", ())
+            ),
+            history_length=int(info.get("history_length", 1) or 1),
         )
 
     motions = {}
@@ -129,4 +182,5 @@ def load_bundle(bundle_dir: Path | str = DEFAULT_BUNDLE_DIR) -> BundleMeta:
         ).resolve(),
         crawl_period_s=float(gait.get("crawl_period_s", 0.66)),
         crawl_moving_threshold=float(gait.get("crawl_moving_threshold", 0.04)),
+        deployable_proprioceptive=bool(raw.get("deployable_proprioceptive", False)),
     )

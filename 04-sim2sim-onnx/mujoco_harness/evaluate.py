@@ -49,7 +49,7 @@ if str(HARNESS_ROOT) not in sys.path:
 import numpy as np  # noqa: E402
 
 from mujoco_harness.runner import StandaloneRunConfig, build_standalone_runtime  # noqa: E402
-from policy_core.bundle import DEFAULT_BUNDLE_DIR  # noqa: E402
+from policy_core.bundle import BUNDLE_DIRS, DEFAULT_VERSION, resolve_bundle_dir  # noqa: E402
 
 READY_BASE_Z = {"biped": 0.20, "quad": 0.19}
 READY_STEPS = 10
@@ -77,8 +77,14 @@ DEFAULT_TIMELINE: tuple[Phase, ...] = (
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Standalone Stage 04 6-phase acceptance eval.")
-    parser.add_argument("--bundle", default=str(DEFAULT_BUNDLE_DIR))
-    parser.add_argument("--trial", default="v038_pace_v2_clean")
+    parser.add_argument(
+        "--version",
+        default=DEFAULT_VERSION,
+        choices=tuple(sorted(BUNDLE_DIRS.keys())),
+        help=f"Select PACE model version (default: {DEFAULT_VERSION}; overridden by --bundle)",
+    )
+    parser.add_argument("--bundle", default=None)
+    parser.add_argument("--trial", default=None)
     parser.add_argument("--out-root", default=str(HARNESS_ROOT / "reports"))
     parser.add_argument("--disturbance-body", default="")
     parser.add_argument("--disturbance-level", default="none", choices=list(DISTURBANCE_LEVELS))
@@ -92,9 +98,11 @@ def main() -> int:
     parser.add_argument("--head-backlash-deg", type=float, default=1.0)
     args = parser.parse_args()
 
+    bundle_path = resolve_bundle_dir(version=args.version, bundle=args.bundle)
+    trial_name = args.trial or f"{bundle_path.name}_clean"
     env, safety = build_standalone_runtime(
         StandaloneRunConfig(
-            bundle=args.bundle,
+            bundle=str(bundle_path),
             viewer="none",
             start_posture="biped",
             head_backlash=bool(args.head_backlash),
@@ -105,7 +113,7 @@ def main() -> int:
     force_n = DISTURBANCE_LEVELS[args.disturbance_level] if args.disturbance_body else 0.0
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    trial_dir = Path(args.out_root) / f"{args.trial}_{stamp}"
+    trial_dir = Path(args.out_root) / f"{trial_name}_{stamp}"
     trial_dir.mkdir(parents=True, exist_ok=True)
     csv_path = trial_dir / "metrics.csv"
     summary_path = trial_dir / "timeline.json"

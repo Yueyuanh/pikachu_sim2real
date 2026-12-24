@@ -54,7 +54,7 @@ def build_standalone_runtime(cfg: StandaloneRunConfig):
     )
     yaw_lock_status = "ON (0°)" if cfg.head_yaw_lock else "OFF"
     print(
-        f"[04-sim2sim-onnx] Loaded {bundle.bundle_id} | {info['pace_version']} | "
+        f"[04-sim2sim-onnx] Loaded {bundle.bundle_id} | {bundle.display_label} | {info['pace_version']} | "
         f"mass={info['total_mass_kg']:.5f} kg | dm_motors={info['verified_dm_motors']} | "
         f"head_backlash={backlash_status} | head_yaw_lock={yaw_lock_status}"
     )
@@ -94,9 +94,9 @@ def build_standalone_runtime(cfg: StandaloneRunConfig):
     if cfg.zero_twist_in_interior is not None:
         gated.config.zero_twist_in_interior = cfg.zero_twist_in_interior
 
-    print("[04-sim2sim-onnx] strictly 4 PACE V2 models (continuous gating)")
+    print(f"[04-sim2sim-onnx] strictly 4 {bundle.short_version.upper()} gated models (continuous gating)")
     for name, cm in bundle.controllers.items():
-        print(f"  {name:16s} [{cm.version_label()}] obs={cm.obs_dim:4d} act={cm.action_dim:3d} onnx={cm.onnx_path}")
+        print(f"  {name:16s} [{cm.version_label()}] obs={cm.obs_dim:4d} (H={cm.history_length}) act={cm.action_dim:3d} onnx={cm.onnx_path}")
 
     safety = SafetyPolicy(
         gated,
@@ -211,6 +211,6 @@ def run(cfg: StandaloneRunConfig) -> int:
         return run_native(env, safety, cfg)
     from .viser_viewer import StandaloneViserViewer
 
-    viewer = StandaloneViserViewer(env, safety, host=cfg.host, port=cfg.port)
+    viewer = StandaloneViserViewer(env, safety, host=cfg.host, port=cfg.port, run_cfg=cfg)
     viewer.run(num_steps=cfg.max_steps)
     return 0

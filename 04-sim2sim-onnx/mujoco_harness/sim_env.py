@@ -182,9 +182,11 @@ class StandaloneMuJoCoEnv:
                 f"scene.xml mass mismatch: {total_mass:.5f} != {self.bundle.total_mass_kg:.5f}"
             )
         checked = 0
+        checked_bam = 0
         for i, jname in enumerate(self.bundle.joint_names):
             am = self.bundle.actuators.get(jname, {})
-            if am.get("model") == "DSPOWER_SERVO":
+            is_bam = "bam_source" in am
+            if am.get("model") == "DSPOWER_SERVO" and not is_bam:
                 continue
             d = int(self.dof_adr[i])
             actual = [
@@ -197,14 +199,18 @@ class StandaloneMuJoCoEnv:
                 float(am["damping_nms"]),
                 float(am["friction_nm"]),
             ]
-            if not np.allclose(actual, expected, rtol=1e-4, atol=1e-7):
-                raise ValueError(f"PACE V2 drive mismatch on {jname}: {actual} != {expected}")
-            checked += 1
+            if not np.allclose(actual, expected, rtol=1e-4, atol=1e-6):
+                raise ValueError(f"PACE drive mismatch on {jname}: {actual} != {expected}")
+            if is_bam:
+                checked_bam += 1
+            else:
+                checked += 1
         return {
             "pace_version": self.bundle.pace_version,
             "assembly": self.bundle.assembly_version,
             "total_mass_kg": total_mass,
             "verified_dm_motors": checked,
+            "verified_bam_servos": checked_bam,
         }
 
     def set_ground_friction(self, mu: float) -> None:

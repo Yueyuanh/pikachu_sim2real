@@ -1,4 +1,4 @@
-"""Viser viewer for standalone 04-sim2sim-onnx (4 PACE V2 models + right-sidebar gamepad)."""
+"""Viser viewer for standalone 04-sim2sim-onnx (PACE V2/V3 4-model switcher + right-sidebar gamepad)."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import viser
 from viser import Icon, _messages
 import yaml
 
+from policy_core.bundle import BUNDLE_DIRS
 from policy_core.gamepad import (
     DEFAULT_GAMEPAD_CONFIG_PATH,
     DriveMapping,
@@ -327,7 +328,7 @@ def _mat_to_wxyz(mat9: np.ndarray) -> np.ndarray:
 
 
 class StandaloneViserViewer:
-    """Native MuJoCo + Viser viewer for strictly 4 PACE V2 gated models."""
+    """Native MuJoCo + Viser viewer for strictly 4 PACE V2/V3 gated models."""
 
     def __init__(
         self,
@@ -338,13 +339,16 @@ class StandaloneViserViewer:
         port: int = 8080,
         frame_rate: float = 60.0,
         reports_dir: Path | None = None,
+        run_cfg: Any = None,
     ) -> None:
         self.env = env
         self.safety = safety
         self.bundle = env.bundle
+        self._run_cfg = run_cfg
+        self._switching_version = False
         self.frame_rate = float(frame_rate)
         self.reports_dir = reports_dir or (Path(__file__).resolve().parents[1] / "reports")
-        self.server = viser.ViserServer(host=host, port=port, label="Pikachu V038 PACE V2 (4-Model Gate)")
+        self.server = viser.ViserServer(host=host, port=port, label=f"Pikachu V038 {self.bundle.short_version.upper()} (4-Model Gate)")
 
         self._lock = threading.Lock()
         self._actions: list[dict[str, Any]] = []
@@ -648,6 +652,34 @@ class StandaloneViserViewer:
         s.gui.configure_theme(control_layout="floating", control_width="large")
 
         with s.gui.add_folder("仿真信息", expand_by_default=True):
+            self._version_options: dict[str, str] = {}
+            for key, label in (
+                ("v3", "V3 · 纯本体可部署 (BAM head_yaw)"),
+                ("v2", "V2 · 含特权观测"),
+            ):
+                p = BUNDLE_DIRS.get(key)
+                if p is not None and (p / "policy_meta.yaml").is_file():
+                    self._version_options[label] = key
+            cur_ver = self.bundle.short_version
+            init_label = next(
+                (lbl for lbl, k in self._version_options.items() if k == cur_ver),
+                next(iter(self._version_options.keys()), ""),
+            )
+            if self._version_options:
+                self._version_dd = s.gui.add_dropdown(
+                    "模型版本",
+                    options=list(self._version_options.keys()),
+                    initial_value=init_label,
+                )
+                def _on_ver_change(e) -> None:
+                    if self._switching_version:
+                        return
+                    target_key = self._version_options.get(str(e.target.value))
+                    if target_key and target_key != self.bundle.short_version:
+                        self._enqueue({"type": "switch_version", "version": target_key})
+                self._version_dd.on_update(_on_ver_change)
+            else:
+                self._version_dd = None
             self._sim_info_html = s.gui.add_html("")
             self._pause_btn = s.gui.add_button("Pause", icon=Icon.PLAYER_PAUSE)
             self._pause_btn.on_click(lambda _e: self._enqueue({"type": "ui", "action": "pause", "received": time.monotonic()}))
@@ -1037,6 +1069,86 @@ class StandaloneViserViewer:
                     f"|F|={float(np.linalg.norm(force_w)):.1f} N"
                 )
 
+    def _switch_model_version(self, target_key: str) -> None:
+        from dataclasses import replace as _dc_replace
+        from .runner import StandaloneRunConfig, build_standalone_runtime
+
+        bundle_path = BUNDLE_DIRS.get(target_key)
+        if bundle_path is None or not (bundle_path / "policy_meta.yaml").is_file():
+            self._last_error = f"未找到模型包: {target_key}"
+            return
+        prev_env = self.env
+        prev_safety = self.safety
+        prev_mu = float(prev_env.ground_friction)
+        prev_safety_en = bool(prev_safety.enabled)
+        base_cfg = self._run_cfg
+        if base_cfg is None:
+            new_cfg = StandaloneRunConfig(
+                bundle=str(bundle_path),
+                start_posture=prev_env.start_posture,
+                viewer="viser",
+                head_backlash=prev_env.head_backlash.enabled,
+                head_backlash_deg=prev_env.head_backlash.gap_deg,
+                head_yaw_lock=prev_safety.head_yaw_lock,
+            )
+        else:
+            new_cfg = _dc_replace(
+                base_cfg,
+                bundle=str(bundle_path),
+                start_posture=prev_env.start_posture,
+                head_backlash=prev_env.head_backlash.enabled,
+                head_backlash_deg=prev_env.head_backlash.gap_deg,
+                head_yaw_lock=prev_safety.head_yaw_lock,
+                transitions_yaml=None,
+                safety_yaml=None,
+            )
+        self._zero_cmd()
+        self._clear_disturbances()
+        new_env, new_safety = build_standalone_runtime(new_cfg)
+        new_env.set_ground_friction(prev_mu)
+        new_safety.set_enabled(prev_safety_en)
+        old_sig = tuple((gid, int(prev_env.model.geom_bodyid[gid])) for gid in sorted(self._geom_handles))
+        new_sig = tuple(
+            (gid, int(new_env.model.geom_bodyid[gid]))
+            for gid in range(new_env.model.ngeom)
+            if int(new_env.model.geom_type[gid]) != int(mujoco.mjtGeom.mjGEOM_PLANE)
+            and int(new_env.model.geom_group[gid]) != 3
+        )
+        self.env = new_env
+        self.safety = new_safety
+        self.bundle = new_env.bundle
+        self._run_cfg = new_cfg
+        self._motors = _build_motor_meta(self.bundle.joint_names)
+        body_id = int(mujoco.mj_name2id(self.env.model, mujoco.mjtObj.mjOBJ_BODY, "base_link"))
+        self._tracked_body_id = body_id if body_id > 0 else (1 if self.env.model.nbody > 1 else 0)
+        if old_sig != new_sig:
+            for handle in self._geom_handles.values():
+                try:
+                    handle.remove()
+                except Exception:
+                    pass
+            self._geom_handles.clear()
+            self._geom_body_ids.clear()
+            self._build_scene()
+        self._state = self.env.get_state()
+        self._target = self.env.last_target_q.copy()
+        self._tracking_height = None
+        self._sync_scene()
+        self._last_error = ""
+        if self._version_dd is not None:
+            want_lbl = next(
+                (lbl for lbl, k in self._version_options.items() if k == self.bundle.short_version),
+                None,
+            )
+            if want_lbl is not None and self._version_dd.value != want_lbl:
+                self._switching_version = True
+                try:
+                    self._version_dd.value = want_lbl
+                finally:
+                    self._switching_version = False
+        for client in self.server.get_clients().values():
+            self._apply_default_camera(client)
+
     def _do_reset(self) -> None:
         self._zero_cmd()
         self._clear_disturbances()
@@ -1059,6 +1171,8 @@ class StandaloneViserViewer:
             t = p["type"]
             if t == "zero":
                 self._zero_cmd()
+            elif t == "switch_version":
+                self._switch_model_version(str(p["version"]))
             elif t == "slider_vel" and not self._blocked():
                 self._kb.clear()
                 self._write_cmd(p["values"])
@@ -1359,7 +1473,7 @@ class StandaloneViserViewer:
             cm = self.bundle.controllers.get(ctrl_key)
             if cm is not None:
                 model_rows.append(
-                    f'<div style="display:flex;justify-content:space-between"><span>{html.escape(ctrl_label)}</span><b>{html.escape(cm.version_label())}</b></div>'
+                    f'<div style="display:flex;justify-content:space-between"><span>{html.escape(ctrl_label)}</span><b>{html.escape(cm.version_label())} · {cm.obs_dim}D</b></div>'
                 )
         model_info_html = (
             '<div style="margin-top:6px;padding-top:6px;border-top:1px solid rgba(128,128,128,0.28);'
@@ -1378,7 +1492,7 @@ class StandaloneViserViewer:
             f'<div style="display:flex;justify-content:space-between"><span>单步耗时 / 渲染帧率</span><b>{self._step_ms:.2f} ms (预算 {step_budget_ms:.0f} ms) · {self._fps:.0f} Hz</b></div>'
             f'<div style="display:flex;justify-content:space-between"><span>姿态 / 头部背隙</span><b>{html.escape(label)} · {html.escape(bl_text)}</b></div>'
             f'<div style="display:flex;justify-content:space-between"><span>头部 Yaw 锁定</span><b>{html.escape(yl_text)}</b></div>'
-            f'<div style="display:flex;justify-content:space-between"><span>模型</span><b>PACE V2 Body01 · {self.bundle.total_mass_kg:.2f} kg</b></div>'
+            f'<div style="display:flex;justify-content:space-between"><span>模型</span><b>{html.escape(self.bundle.display_label)} · {self.bundle.total_mass_kg:.2f} kg</b></div>'
             f"{model_info_html}"
             "</div>"
         )
@@ -1391,7 +1505,7 @@ class StandaloneViserViewer:
         )
         limits = self.bundle.twist_ranges["crawl" if mode == "crawl" else "biped"]
         snap = {
-            "profile": "v038_pace_v2",
+            "profile": self.bundle.bundle_id,
             "label": label,
             "paused": self._is_paused,
             "speed": f"{self._speed:.2f}x",

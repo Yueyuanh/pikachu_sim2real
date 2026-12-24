@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -192,11 +193,55 @@ class ObservationBuilder:
         self.hold_state = HoldState(height=bundle.biped_stand_height_m)
         self.motion_down = MotionClipPlayer(bundle.motions["down"])
         self.motion_up = MotionClipPlayer(bundle.motions["up"])
+        # Term-major history buffers matching mjlab ObservationManager:
+        # [term0_t0..term0_t(H-1), term1_t0..term1_t(H-1), ...] where t(H-1) is newest.
+        self._history: dict[str, dict[str, deque[np.ndarray]]] = {}
+        for name, meta in bundle.controllers.items():
+            if meta.history_length > 1:
+                self._history[name] = {}
 
     def reset(self) -> None:
         self.hold_state.reset()
         self.motion_down.reset()
         self.motion_up.reset()
+        for buf_map in self._history.values():
+            buf_map.clear()
+
+    def _default_obs_terms(self, controller: str) -> tuple[str, ...]:
+        if controller == "biped":
+            return (
+                "base_lin_vel",
+                "base_ang_vel",
+                "projected_gravity",
+                "joint_pos",
+                "joint_vel",
+                "actions",
+                "command",
+                "stand_hold",
+            )
+        if controller == "crawl":
+            return (
+                "base_lin_vel",
+                "base_ang_vel",
+                "projected_gravity",
+                "joint_pos",
+                "joint_vel",
+                "actions",
+                "command",
+                "crawl_phase",
+            )
+        if controller in ("transition_down", "transition_up"):
+            return (
+                "command",
+                "motion_anchor_pos_b",
+                "motion_anchor_ori_b",
+                "base_lin_vel",
+                "base_ang_vel",
+                "joint_pos",
+                "joint_vel",
+                "actions",
+            )
+        raise ValueError(f"Unknown base controller: {controller!r}")
 
     def build(
         self,
@@ -210,63 +255,89 @@ class ObservationBuilder:
         qd = state.joint_vel.astype(np.float32)
         last_raw = np.asarray(prev_raw_action, dtype=np.float32)
         cmd = np.asarray(command_b, dtype=np.float32).reshape(3)
+        terms = meta.obs_terms or self._default_obs_terms(controller)
 
+        computed: dict[str, np.ndarray] = {}
         if controller == "biped":
-            hold = self.hold_state.observe(state, cmd, self.bundle.step_dt)
-            obs = np.concatenate(
-                (
-                    state.imu_lin_vel_b.astype(np.float32),
-                    state.imu_ang_vel_b.astype(np.float32),
-                    state.projected_gravity_b.astype(np.float32),
-                    q_rel,
-                    qd,
-                    last_raw,
-                    cmd,
-                    hold,
-                ),
-                axis=0,
-            )
+            if "base_lin_vel" in terms:
+                computed["base_lin_vel"] = state.imu_lin_vel_b.astype(np.float32)
+            if "base_ang_vel" in terms:
+                computed["base_ang_vel"] = state.imu_ang_vel_b.astype(np.float32)
+            if "projected_gravity" in terms:
+                computed["projected_gravity"] = state.projected_gravity_b.astype(np.float32)
+            if "joint_pos" in terms:
+                computed["joint_pos"] = q_rel
+            if "joint_vel" in terms:
+                computed["joint_vel"] = qd
+            if "actions" in terms:
+                computed["actions"] = last_raw
+            if "command" in terms:
+                computed["command"] = cmd
+            if "stand_hold" in terms:
+                computed["stand_hold"] = self.hold_state.observe(state, cmd, self.bundle.step_dt)
         elif controller == "crawl":
             chq = crawl_heading_quat(state.root_quat_w)
-            h_lin = quat_apply_inverse(chq, state.root_lin_vel_w).astype(np.float32)
-            h_ang = quat_apply_inverse(chq, state.root_ang_vel_w).astype(np.float32)
-            moving = float(np.linalg.norm(cmd[:2]) + abs(cmd[2]) > self.bundle.crawl_moving_threshold)
-            phase = (state.step_index * self.bundle.step_dt) / self.bundle.crawl_period_s
-            crawl_phase = np.array(
-                [math.sin(2.0 * math.pi * phase) * moving, math.cos(2.0 * math.pi * phase) * moving],
-                dtype=np.float32,
-            )
-            obs = np.concatenate(
-                (
-                    h_lin,
-                    h_ang,
-                    state.projected_gravity_b.astype(np.float32),
-                    q_rel,
-                    qd,
-                    last_raw,
-                    cmd,
-                    crawl_phase,
-                ),
-                axis=0,
-            )
+            if "base_lin_vel" in terms:
+                computed["base_lin_vel"] = quat_apply_inverse(chq, state.root_lin_vel_w).astype(np.float32)
+            if "base_ang_vel" in terms:
+                computed["base_ang_vel"] = quat_apply_inverse(chq, state.root_ang_vel_w).astype(np.float32)
+            if "projected_gravity" in terms:
+                computed["projected_gravity"] = state.projected_gravity_b.astype(np.float32)
+            if "joint_pos" in terms:
+                computed["joint_pos"] = q_rel
+            if "joint_vel" in terms:
+                computed["joint_vel"] = qd
+            if "actions" in terms:
+                computed["actions"] = last_raw
+            if "command" in terms:
+                computed["command"] = cmd
+            if "crawl_phase" in terms:
+                moving = float(np.linalg.norm(cmd[:2]) + abs(cmd[2]) > self.bundle.crawl_moving_threshold)
+                phase = (state.step_index * self.bundle.step_dt) / self.bundle.crawl_period_s
+                computed["crawl_phase"] = np.array(
+                    [math.sin(2.0 * math.pi * phase) * moving, math.cos(2.0 * math.pi * phase) * moving],
+                    dtype=np.float32,
+                )
         elif controller in ("transition_down", "transition_up"):
             player = self.motion_down if controller == "transition_down" else self.motion_up
             m_cmd, anc_pos_b, anc_ori_b = player.tracking_obs(state)
-            obs = np.concatenate(
-                (
-                    m_cmd,
-                    anc_pos_b,
-                    anc_ori_b,
-                    state.imu_lin_vel_b.astype(np.float32),
-                    state.imu_ang_vel_b.astype(np.float32),
-                    q_rel,
-                    qd,
-                    last_raw,
-                ),
-                axis=0,
-            )
+            if "command" in terms:
+                computed["command"] = m_cmd
+            if "motion_anchor_pos_b" in terms:
+                computed["motion_anchor_pos_b"] = anc_pos_b
+            if "motion_anchor_ori_b" in terms:
+                computed["motion_anchor_ori_b"] = anc_ori_b
+            if "base_lin_vel" in terms:
+                computed["base_lin_vel"] = state.imu_lin_vel_b.astype(np.float32)
+            if "base_ang_vel" in terms:
+                computed["base_ang_vel"] = state.imu_ang_vel_b.astype(np.float32)
+            if "joint_pos" in terms:
+                computed["joint_pos"] = q_rel
+            if "joint_vel" in terms:
+                computed["joint_vel"] = qd
+            if "actions" in terms:
+                computed["actions"] = last_raw
         else:
             raise ValueError(f"Unknown base controller: {controller!r}")
+
+        h = int(meta.history_length)
+        if h <= 1:
+            obs = np.concatenate([computed[t] for t in terms], axis=0)
+        else:
+            buf_map = self._history.setdefault(controller, {})
+            stacked: list[np.ndarray] = []
+            for t in terms:
+                vec = computed[t]
+                buf = buf_map.get(t)
+                if buf is None:
+                    # Match mjlab CircularBuffer reset: backfill with first frame.
+                    buf = deque((vec.copy() for _ in range(h)), maxlen=h)
+                    buf_map[t] = buf
+                else:
+                    buf.append(vec.copy())
+                stacked.extend(buf)
+            obs = np.concatenate(stacked, axis=0)
+
         if obs.shape != (meta.obs_dim,):
             raise RuntimeError(f"{controller}: obs dim {obs.shape} != expected ({meta.obs_dim},)")
         return obs

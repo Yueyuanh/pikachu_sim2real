@@ -49,12 +49,22 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from mujoco_harness.runner import StandaloneRunConfig, run  # noqa: E402
-from policy_core.bundle import DEFAULT_BUNDLE_DIR  # noqa: E402
+from policy_core.bundle import BUNDLE_DIRS, DEFAULT_VERSION, resolve_bundle_dir  # noqa: E402
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Pikachu V038 PACE V2 Standalone Sim2Sim ONNX")
-    parser.add_argument("--bundle", default=str(DEFAULT_BUNDLE_DIR))
+    parser = argparse.ArgumentParser(description="Pikachu V038 PACE V2/V3 Standalone Sim2Sim ONNX")
+    parser.add_argument(
+        "--version",
+        default=DEFAULT_VERSION,
+        choices=tuple(sorted(BUNDLE_DIRS.keys())),
+        help=f"Select PACE model bundle version (default: {DEFAULT_VERSION}; overridden by --bundle)",
+    )
+    parser.add_argument(
+        "--bundle",
+        default=None,
+        help="Optional explicit bundle path (overrides --version)",
+    )
     parser.add_argument("--start-posture", default="biped", choices=("biped", "quad"))
     parser.add_argument("--viewer", default="viser", choices=("viser", "native", "none"))
     parser.add_argument("--host", default="0.0.0.0")
@@ -84,8 +94,9 @@ def main() -> int:
     parser.add_argument("--safety-yaml", default=None)
     args = parser.parse_args()
 
+    bundle_path = resolve_bundle_dir(version=args.version, bundle=args.bundle)
     cfg = StandaloneRunConfig(
-        bundle=args.bundle,
+        bundle=str(bundle_path),
         start_posture=args.start_posture,
         viewer=args.viewer,
         host=args.host,
