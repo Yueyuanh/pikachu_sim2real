@@ -191,7 +191,25 @@ def verify_bundle(bundle_dir: Path) -> int:
         f"meta_ext={len(ext_models)} dir_exists={ext_dir.exists()}",
     )
 
-    # 4. Standalone scene.xml & PACE V2 physics match
+    # 4. Standalone scene.xml & PACE physics match (supports V2: 20 DM, V3: 20 DM + BAM head_yaw)
+    is_v3 = str(meta.get("pace_version", "")).startswith("pace-v3") or bool(meta.get("deployable_proprioceptive"))
+    if is_v3:
+        privileged = {"base_lin_vel", "stand_hold", "motion_anchor_pos_b", "body_pos", "body_ori"}
+        leaked = []
+        for name, info in base_ctrls.items():
+            terms = {
+                str(t["name"] if isinstance(t, dict) else t)
+                for t in info.get("obs_terms", ())
+            }
+            bad = sorted(terms & privileged)
+            if bad:
+                leaked.append(f"{name}:{bad}")
+        c.check(
+            "V3 actor pure proprioceptive",
+            len(leaked) == 0 and all(len(i.get("obs_terms", ())) > 0 for i in base_ctrls.values()),
+            "no privileged terms in any actor" if not leaked else "; ".join(leaked),
+        )
+
     scene_path = bundle_dir / meta.get("scene_xml", "scene.xml")
     if not scene_path.is_file():
         c.check("scene.xml compiles", False, f"missing {scene_path}")
@@ -245,6 +263,26 @@ def verify_bundle(bundle_dir: Path) -> int:
             if not mismatches
             else "; ".join(mismatches[:4]),
         )
+
+        if is_v3:
+            v3_meta_act = meta.get("actuators", {}).get("head_yaw_joint", {})
+            jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "head_yaw_joint")
+            aid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, "head_yaw_joint")
+            dof_idx = int(model.jnt_dofadr[jid])
+            bam_ok = (
+                np.isclose(float(model.dof_armature[dof_idx]), float(v3_meta_act.get("armature_kgm2", -1)), rtol=1e-4, atol=1e-6)
+                and np.isclose(float(model.dof_frictionloss[dof_idx]), float(v3_meta_act.get("friction_nm", -1)), rtol=1e-4, atol=1e-6)
+                and np.isclose(float(model.actuator_gainprm[aid, 0]), float(v3_meta_act.get("kp", -1)), rtol=1e-4, atol=1e-3)
+                and np.isclose(float(-model.actuator_biasprm[aid, 2]), float(v3_meta_act.get("kd", -1)), rtol=1e-4, atol=1e-3)
+                and np.isclose(float(np.max(np.abs(model.actuator_forcerange[aid]))), float(v3_meta_act.get("effort_limit_nm", -1)), rtol=1e-4, atol=1e-3)
+            )
+            c.check(
+                "head_yaw BAM m1 match",
+                bam_ok,
+                f"armature={float(model.dof_armature[dof_idx]):.6f} fric={float(model.dof_frictionloss[dof_idx]):.5f} "
+                f"kp={float(model.actuator_gainprm[aid, 0]):.1f} kd={float(-model.actuator_biasprm[aid, 2]):.2f} "
+                f"eff={float(np.max(np.abs(model.actuator_forcerange[aid]))):.1f}",
+            )
 
     # 5. Transition motion NPZ clips
     for direction, info in meta.get("motions", {}).items():
