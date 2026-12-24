@@ -43,6 +43,7 @@ class RobotState:
     joint_limits: np.ndarray      # (23, 2) [lo, hi]
     step_index: int = 0
     sim_time: float = 0.0
+    neutral_joint_indices: tuple[int, ...] = ()
 
     @property
     def heading_w(self) -> float:
@@ -254,6 +255,12 @@ class ObservationBuilder:
         q_rel = (state.joint_pos - meta.default_joint_pos).astype(np.float32)
         qd = state.joint_vel.astype(np.float32)
         last_raw = np.asarray(prev_raw_action, dtype=np.float32)
+        # Gating evaluates several actors per frame, each with its own neutral pose.
+        if state.neutral_joint_indices:
+            indices = list(state.neutral_joint_indices)
+            q_rel[indices] = 0.0
+            last_raw = last_raw.copy()
+            last_raw[indices] = 0.0
         cmd = np.asarray(command_b, dtype=np.float32).reshape(3)
         terms = meta.obs_terms or self._default_obs_terms(controller)
 

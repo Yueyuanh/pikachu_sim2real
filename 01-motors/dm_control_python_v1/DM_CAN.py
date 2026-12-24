@@ -41,7 +41,11 @@ class Motor:
         err: int = 0,
         t_mos: float = 0.0,
         t_rotor: float = 0.0,
+        received_at: float | None = None,
     ):
+        stamp = time.monotonic() if received_at is None else float(received_at)
+        if not np.isfinite(stamp) or stamp <= self.last_rx_time or stamp > time.monotonic():
+            return
         self.state_q = float(q)
         self.state_dq = float(dq)
         self.state_tau = float(tau)
@@ -49,7 +53,7 @@ class Motor:
         self.temp_mos = float(t_mos)
         self.temp_rotor = float(t_rotor)
         self.rx_count += 1
-        self.last_rx_time = time.monotonic()
+        self.last_rx_time = stamp
 
     def getPosition(self) -> float:
         """获取电机位置 (rad)"""

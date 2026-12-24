@@ -36,6 +36,8 @@ docs/references/*.pdf
 05-real-deploy/telemetry/*.csv
 05-real-deploy/telemetry/*.mcap
 05-real-deploy/telemetry/*.log
+05-real-deploy/telemetry/recordings/
+05-real-deploy/preflight/preflight_pass.json
 
 # --- 4. ONNX 策略权重（按需用 Git LFS 或 Release 管理，默认忽略避免膨胀）---
 # 如需直接追踪轻量 (<10MB) 基准模型，可使用 `git add -f`

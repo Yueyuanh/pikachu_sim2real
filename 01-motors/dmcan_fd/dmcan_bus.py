@@ -781,7 +781,13 @@ class DMCanFDAdapter:
         if not self.canfd and dlen > 8:
             raise ValueError(f"经典 CAN 帧长度不能超过 8 字节 (got {dlen})")
         buf = (ctypes.c_uint8 * max(dlen, 1))(*raw)
-        with self._tx_lock:
+        if not self._tx_lock.acquire(timeout=0.002):
+            raise DMCanFDError("CAN TX lock timeout")
+        try:
+            inhibit = getattr(self, "motion_inhibit", None)
+            is_motion = can_id != 0x7FF and raw != bytes([0xFF] * 7 + [0xFD])
+            if inhibit is not None and inhibit.is_set() and is_motion:
+                raise DMCanFDError("Motion transmission inhibited")
             ok = self._lib.dmcan_device_send_can(
                 self._dev,
                 int(channel),
@@ -797,6 +803,8 @@ class DMCanFDAdapter:
                 self.tx_errors += 1
                 raise DMCanFDError(self._err_msg(f"send_can(ch{channel}, 0x{can_id:X})"))
             self.tx_count += 1
+        finally:
+            self._tx_lock.release()
 
     def send_batch(self, channel: int, frames: Sequence[tuple[int, bytes | bytearray]]) -> None:
         if not frames:
@@ -816,7 +824,12 @@ class DMCanFDAdapter:
             fr.dlen = dlen
             for j, b in enumerate(raw):
                 fr.payload[j] = b
-        with self._tx_lock:
+        if not self._tx_lock.acquire(timeout=0.002):
+            raise DMCanFDError("CAN TX lock timeout")
+        try:
+            inhibit = getattr(self, "motion_inhibit", None)
+            if inhibit is not None and inhibit.is_set() and any(cid != 0x7FF for cid, _ in frames):
+                raise DMCanFDError("Motion transmission inhibited")
             ok = self._lib.dmcan_device_send_can_batch(
                 self._dev, int(channel), arr, len(frames)
             )
@@ -824,6 +837,8 @@ class DMCanFDAdapter:
                 self.tx_errors += len(frames)
                 raise DMCanFDError(self._err_msg(f"send_can_batch(ch{channel}, n={len(frames)})"))
             self.tx_count += len(frames)
+        finally:
+            self._tx_lock.release()
 
     def drain_rx(self) -> list[RxCanFrame]:
         out: list[RxCanFrame] = []
@@ -881,6 +896,8 @@ class DMCanFDController:
         self.rx_motors_map: dict[tuple[int, int], Motor] = {}
         self.motor_channel: dict[int, int] = {}  # id(motor) -> channel
         self._lock = threading.Lock()
+        self.max_feedback_age_s: float | None = None
+        self._param_requested_at: dict[tuple[int, int], float] = {}
 
     def addMotor(self, motor: Motor, channel: int = 0) -> bool:
         ch = int(channel)
@@ -944,6 +961,9 @@ class DMCanFDController:
         if self.on_rx is not None:
             self.on_rx(fr)
         data = fr.data
+        age = time.monotonic() - fr.host_time_s
+        if not 0 <= age or (self.max_feedback_age_s is not None and age > self.max_feedback_age_s):
+            return
         if len(data) < 6:
             return
         # Check parameter reply first (0x33 read / 0x55 write)
@@ -952,6 +972,8 @@ class DMCanFDController:
             motor = self.tx_motors_map.get((fr.channel, slave_id))
             if motor is not None:
                 rid = data[3]
+                if fr.host_time_s < self._param_requested_at.get((id(motor), rid), 0.0):
+                    return
                 raw4 = data[4:8]
                 val = uint8s_to_uint32(*raw4) if rid in _UINT32_RIDS else uint8s_to_float(*raw4)
                 motor.temp_param_dict[rid] = val
@@ -974,12 +996,13 @@ class DMCanFDController:
         q = uint_to_float(q_uint, -Q_MAX, Q_MAX, 16)
         dq = uint_to_float(dq_uint, -DQ_MAX, DQ_MAX, 12)
         tau = uint_to_float(tau_uint, -TAU_MAX, TAU_MAX, 12)
-        motor.recv_data(q, dq, tau, err=err, t_mos=t_mos, t_rotor=t_rotor)
+        motor.recv_data(q, dq, tau, err=err, t_mos=t_mos, t_rotor=t_rotor, received_at=fr.host_time_s)
 
     def recv(self) -> int:
-        frames = self.adapter.drain_rx()
-        for fr in frames:
-            self._dispatch_frame(fr)
+        with self._lock:
+            frames = self.adapter.drain_rx()
+            for fr in frames:
+                self._dispatch_frame(fr)
         return len(frames)
 
     def send_special(self, motor: Motor, cmd: int, *, wait_s: float = 0.0) -> None:
@@ -1056,6 +1079,7 @@ class DMCanFDController:
         motor.temp_param_dict.pop(rid, None)
         payload = bytes([motor.SlaveID & 0xFF, (motor.SlaveID >> 8) & 0xFF, 0x33, rid, 0, 0, 0, 0])
         for _ in range(2):
+            self._param_requested_at[(id(motor), rid)] = time.monotonic()
             self._send(ch, 0x7FF, payload)
             deadline = time.monotonic() + timeout_s
             while time.monotonic() < deadline:

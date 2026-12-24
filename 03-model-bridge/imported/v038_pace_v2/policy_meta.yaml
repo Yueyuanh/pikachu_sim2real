@@ -394,13 +394,12 @@ actuators:
 controllers:
   biped:
     onnx_path: models/biped.onnx
-    onnx_sha256: 448452dcb7292bf6600652b23e2c38af1fc12575d6a14b559d0ae63e872405da
-    task_id: Mjlab-Velocity-Flat-Pikachu-V038-Biped-PaceV2-Body01-ZeroBias-MassComFrictionDR-Pivot
-    experiment: E10-R08-26-12-22
-    behavior: V2 Body01 biped R08 pivot-start model_2750 (default, independent 927/928
-      & 10-dir omni 20/20)
-    checkpoint_rel: logs/pace/pikachu_v038/velocity/V2/biped/R08-pivot-start/checkpoints/model_2750.pt
-    checkpoint_sha256: 59a04f71ca53576ba250eda4cf5f0199d933369e9512ae81ec67c8915d55003a
+    onnx_sha256: d625c84b8c976e31b6d344c1d75ef6e6ae03f69f9e07ef460410b510552d659e
+    task_id: Mjlab-Velocity-Flat-Pikachu-V038-Biped-PaceV2-Body01-ZeroBias-MassComFrictionDR-Path
+    experiment: E10-R03-26-12-22
+    behavior: V2 Body01 biped R03 straight-travel model_2999
+    checkpoint_rel: logs/pace/pikachu_v038/velocity/V2/biped/R03-straight-travel/checkpoints/model_2999.pt
+    checkpoint_sha256: abeb766a55b958e0472a4c434c827db84cc8a57bfb037582ca5eff92c6d05587
     obs_dim: 87
     action_dim: 23
     parity_max_diff: 2.146e-05
