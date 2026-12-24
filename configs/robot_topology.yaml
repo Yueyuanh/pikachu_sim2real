@@ -69,7 +69,7 @@ imu:
 #   - real_idx: 硬件驱动内部数组顺序（0~22）
 #   - name: 硬件/脚本简名（01-motors 兼容键）
 #   - mjcf_name: mjlab_pikachu V038 MJCF/URDF 唯一真源关节名
-#   - direction: +1 或 -1（阶段 1/2 逐关节手掰标定确认，确保与 V038 MJCF 正方向一致）
+#   - direction: +1 或 -1（20 颗达妙电机已同步实机手掰对齐方向：仅 left_elbow=+1，其余 19 颗=-1；3 颗 DSPower 舵机待 L2/BUG-077 标定）
 #   - zero_offset_rad: 机械零点偏置 motor_zero_rad（即 q_robot=0 对应的电机读数；见 02-real2sim-pace/configs/joint_calibration.yaml）
 #   - default_pos_rad: V038 默认站立姿态 BIPED_JOINT_POS（与 mjlab_pikachu pikachu_v038_constants.py 严格一致）
 #   - pd_pose_limit_rad: 用户指定的整机慢速姿态指令范围（已含余量）；仅整机姿态使用，PACE扫频仍走原安全框
@@ -77,37 +77,37 @@ imu:
 # -----------------------------------------------------------------------------
 joints:
   # === 左腿 5 DoF (can_lower · SN=B0CA..E98 · ch0) ===
-  - {real_idx: 0,  name: "left_hip_pitch",    mjcf_name: "left_hip_pitch_joint",    group: "leg_l", bus: "can_lower", channel: 0, actuator: "DM4310P", tx_id: 0x11, rx_id: 0xA1, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.3748, soft_limit_rad: [-0.7854, 2.0071]}
-  - {real_idx: 1,  name: "left_hip_roll",     mjcf_name: "left_hip_roll_joint",     group: "leg_l", bus: "can_lower", channel: 0, actuator: "DM4310",  tx_id: 0x12, rx_id: 0xA2, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-0.0873, 0.2443]}
-  - {real_idx: 2,  name: "left_hip_yaw",      mjcf_name: "left_hip_yaw_joint",      group: "leg_l", bus: "can_lower", channel: 0, actuator: "DM4310",  tx_id: 0x13, rx_id: 0xA3, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-0.2443, 0.2443]}
-  - {real_idx: 3,  name: "left_knee",         mjcf_name: "left_knee_joint",         group: "leg_l", bus: "can_lower", channel: 0, actuator: "DM4310",  tx_id: 0x14, rx_id: 0xA4, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.7108, soft_limit_rad: [-0.4363, 1.3963]}
-  - {real_idx: 4,  name: "left_ankle_pitch",  mjcf_name: "left_ankle_joint",        group: "leg_l", bus: "can_lower", channel: 0, actuator: "DM4310",  tx_id: 0x15, rx_id: 0xA5, direction: 1, zero_offset_rad: 0.0, default_pos_rad: -0.3360, soft_limit_rad: [-0.6981, 0.9599]}
+  - {real_idx: 0,  name: "left_hip_pitch",    mjcf_name: "left_hip_pitch_joint",    group: "leg_l", bus: "can_lower", channel: 0, actuator: "DM4310P", tx_id: 0x11, rx_id: 0xA1, direction: -1, zero_offset_rad: 0.0, default_pos_rad:  0.3748, soft_limit_rad: [-0.7854, 2.0071]}
+  - {real_idx: 1,  name: "left_hip_roll",     mjcf_name: "left_hip_roll_joint",     group: "leg_l", bus: "can_lower", channel: 0, actuator: "DM4310",  tx_id: 0x12, rx_id: 0xA2, direction: -1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-0.0873, 0.2443]}
+  - {real_idx: 2,  name: "left_hip_yaw",      mjcf_name: "left_hip_yaw_joint",      group: "leg_l", bus: "can_lower", channel: 0, actuator: "DM4310",  tx_id: 0x13, rx_id: 0xA3, direction: -1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-0.2443, 0.2443]}
+  - {real_idx: 3,  name: "left_knee",         mjcf_name: "left_knee_joint",         group: "leg_l", bus: "can_lower", channel: 0, actuator: "DM4310",  tx_id: 0x14, rx_id: 0xA4, direction: -1, zero_offset_rad: 0.0, default_pos_rad:  0.7108, soft_limit_rad: [-0.4363, 1.3963]}
+  - {real_idx: 4,  name: "left_ankle_pitch",  mjcf_name: "left_ankle_joint",        group: "leg_l", bus: "can_lower", channel: 0, actuator: "DM4310",  tx_id: 0x15, rx_id: 0xA5, direction: -1, zero_offset_rad: 0.0, default_pos_rad: -0.3360, soft_limit_rad: [-0.6981, 0.9599]}
 
   # === 右腿 5 DoF (can_lower · SN=B0CA..E98 · ch1) ===
-  - {real_idx: 5,  name: "right_hip_pitch",   mjcf_name: "right_hip_pitch_joint",   group: "leg_r", bus: "can_lower", channel: 1, actuator: "DM4310P", tx_id: 0x21, rx_id: 0xB1, direction: 1, zero_offset_rad: 0.0, default_pos_rad: -0.3748, soft_limit_rad: [-2.0071, 0.7854]}
-  - {real_idx: 6,  name: "right_hip_roll",    mjcf_name: "right_hip_roll_joint",    group: "leg_r", bus: "can_lower", channel: 1, actuator: "DM4310",  tx_id: 0x22, rx_id: 0xB2, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-0.2443, 0.0873]}
-  - {real_idx: 7,  name: "right_hip_yaw",     mjcf_name: "right_hip_yaw_joint",     group: "leg_r", bus: "can_lower", channel: 1, actuator: "DM4310",  tx_id: 0x23, rx_id: 0xB3, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-0.2443, 0.2443]}
-  - {real_idx: 8,  name: "right_knee",        mjcf_name: "right_knee_joint",        group: "leg_r", bus: "can_lower", channel: 1, actuator: "DM4310",  tx_id: 0x24, rx_id: 0xB4, direction: 1, zero_offset_rad: 0.0, default_pos_rad: -0.7108, soft_limit_rad: [-1.3963, 0.4363]}
-  - {real_idx: 9,  name: "right_ankle_pitch", mjcf_name: "right_ankle_joint",       group: "leg_r", bus: "can_lower", channel: 1, actuator: "DM4310",  tx_id: 0x25, rx_id: 0xB5, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.3360, soft_limit_rad: [-0.9599, 0.6981]}
+  - {real_idx: 5,  name: "right_hip_pitch",   mjcf_name: "right_hip_pitch_joint",   group: "leg_r", bus: "can_lower", channel: 1, actuator: "DM4310P", tx_id: 0x21, rx_id: 0xB1, direction: -1, zero_offset_rad: 0.0, default_pos_rad: -0.3748, soft_limit_rad: [-2.0071, 0.7854]}
+  - {real_idx: 6,  name: "right_hip_roll",    mjcf_name: "right_hip_roll_joint",    group: "leg_r", bus: "can_lower", channel: 1, actuator: "DM4310",  tx_id: 0x22, rx_id: 0xB2, direction: -1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-0.2443, 0.0873]}
+  - {real_idx: 7,  name: "right_hip_yaw",     mjcf_name: "right_hip_yaw_joint",     group: "leg_r", bus: "can_lower", channel: 1, actuator: "DM4310",  tx_id: 0x23, rx_id: 0xB3, direction: -1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-0.2443, 0.2443]}
+  - {real_idx: 8,  name: "right_knee",        mjcf_name: "right_knee_joint",        group: "leg_r", bus: "can_lower", channel: 1, actuator: "DM4310",  tx_id: 0x24, rx_id: 0xB4, direction: -1, zero_offset_rad: 0.0, default_pos_rad: -0.7108, soft_limit_rad: [-1.3963, 0.4363]}
+  - {real_idx: 9,  name: "right_ankle_pitch", mjcf_name: "right_ankle_joint",       group: "leg_r", bus: "can_lower", channel: 1, actuator: "DM4310",  tx_id: 0x25, rx_id: 0xB5, direction: -1, zero_offset_rad: 0.0, default_pos_rad:  0.3360, soft_limit_rad: [-0.9599, 0.6981]}
 
   # === 左臂 4 DoF (can_upper · SN=9873..CE7 · ch0) ===
-  - {real_idx: 10, name: "left_arm_pitch",    mjcf_name: "left_arm_pitch_joint",    group: "arm_l", bus: "can_upper", channel: 0, actuator: "DM4310P", tx_id: 0x31, rx_id: 0xC1, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-2.0944, 2.0944]}
-  - {real_idx: 11, name: "left_arm_roll",     mjcf_name: "left_arm_roll_joint",     group: "arm_l", bus: "can_upper", channel: 0, actuator: "DM4310",  tx_id: 0x32, rx_id: 0xC2, direction: 1, zero_offset_rad: 0.0, default_pos_rad: -0.9250, soft_limit_rad: [-1.4835, 0.4712], pd_pose_limit_rad: [-1.4835298642, 0.4712388980]}
-  - {real_idx: 12, name: "left_arm_yaw",      mjcf_name: "left_arm_yaw_joint",      group: "arm_l", bus: "can_upper", channel: 0, actuator: "DM3507",  tx_id: 0x33, rx_id: 0xC3, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-2.0944, 2.0944]}
+  - {real_idx: 10, name: "left_arm_pitch",    mjcf_name: "left_arm_pitch_joint",    group: "arm_l", bus: "can_upper", channel: 0, actuator: "DM4310P", tx_id: 0x31, rx_id: 0xC1, direction: -1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-2.0944, 2.0944]}
+  - {real_idx: 11, name: "left_arm_roll",     mjcf_name: "left_arm_roll_joint",     group: "arm_l", bus: "can_upper", channel: 0, actuator: "DM4310",  tx_id: 0x32, rx_id: 0xC2, direction: -1, zero_offset_rad: 0.0, default_pos_rad: -0.9250, soft_limit_rad: [-1.4835, 0.4712], pd_pose_limit_rad: [-1.4835298642, 0.4712388980]}
+  - {real_idx: 12, name: "left_arm_yaw",      mjcf_name: "left_arm_yaw_joint",      group: "arm_l", bus: "can_upper", channel: 0, actuator: "DM3507",  tx_id: 0x33, rx_id: 0xC3, direction: -1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-2.0944, 2.0944]}
   - {real_idx: 13, name: "left_elbow",        mjcf_name: "left_elbow_joint",        group: "arm_l", bus: "can_upper", channel: 0, actuator: "DM4310",  tx_id: 0x34, rx_id: 0xC4, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-1.3963, 1.3963]}
 
   # === 右臂 4 DoF (can_upper · SN=9873..CE7 · ch1) ===
-  - {real_idx: 14, name: "right_arm_pitch",   mjcf_name: "right_arm_pitch_joint",   group: "arm_r", bus: "can_upper", channel: 1, actuator: "DM4310P", tx_id: 0x41, rx_id: 0xD1, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-2.0944, 2.0944]}
-  - {real_idx: 15, name: "right_arm_roll",    mjcf_name: "right_arm_roll_joint",    group: "arm_r", bus: "can_upper", channel: 1, actuator: "DM4310",  tx_id: 0x42, rx_id: 0xD2, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.9250, soft_limit_rad: [-0.4712, 1.4835], pd_pose_limit_rad: [-0.4712388980, 1.4835298642]}
-  - {real_idx: 16, name: "right_arm_yaw",     mjcf_name: "right_arm_yaw_joint",     group: "arm_r", bus: "can_upper", channel: 1, actuator: "DM3507",  tx_id: 0x43, rx_id: 0xD3, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-2.0944, 2.0944]}
-  - {real_idx: 17, name: "right_elbow",       mjcf_name: "right_elbow_joint",       group: "arm_r", bus: "can_upper", channel: 1, actuator: "DM4310",  tx_id: 0x44, rx_id: 0xD4, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-1.3963, 1.3963]}
+  - {real_idx: 14, name: "right_arm_pitch",   mjcf_name: "right_arm_pitch_joint",   group: "arm_r", bus: "can_upper", channel: 1, actuator: "DM4310P", tx_id: 0x41, rx_id: 0xD1, direction: -1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-2.0944, 2.0944]}
+  - {real_idx: 15, name: "right_arm_roll",    mjcf_name: "right_arm_roll_joint",    group: "arm_r", bus: "can_upper", channel: 1, actuator: "DM4310",  tx_id: 0x42, rx_id: 0xD2, direction: -1, zero_offset_rad: 0.0, default_pos_rad:  0.9250, soft_limit_rad: [-0.4712, 1.4835], pd_pose_limit_rad: [-0.4712388980, 1.4835298642]}
+  - {real_idx: 16, name: "right_arm_yaw",     mjcf_name: "right_arm_yaw_joint",     group: "arm_r", bus: "can_upper", channel: 1, actuator: "DM3507",  tx_id: 0x43, rx_id: 0xD3, direction: -1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-2.0944, 2.0944]}
+  - {real_idx: 17, name: "right_elbow",       mjcf_name: "right_elbow_joint",       group: "arm_r", bus: "can_upper", channel: 1, actuator: "DM4310",  tx_id: 0x44, rx_id: 0xD4, direction: -1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-1.3963, 1.3963]}
 
   # === 头部 2 DoF (can_upper · SN=9873..CE7 · ch1，与右臂共用 ch1) ===
   # 软限位按 V038 真实凹面 STL 净空扫描锁定（见 docs/v038_rom_and_interference.md）：
   #   - head_pitch: [-45°, +10°]（保留 -45° 兼容四足爬行抬头，悬空 PACE 进一步收紧至 [-35°, +10°]）
   #   - head_roll : [-10°, +12°]（封死 <-11° 撞颈座与 >+15° 撞右肩）
-  - {real_idx: 18, name: "head_pitch",        mjcf_name: "head_pitch_joint",        group: "head",  bus: "can_upper", channel: 1, actuator: "DM4310",  tx_id: 0x51, rx_id: 0xE1, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-0.7854, 0.1745]}
-  - {real_idx: 19, name: "head_roll",         mjcf_name: "head_roll_joint",         group: "head",  bus: "can_upper", channel: 1, actuator: "DM4310",  tx_id: 0x52, rx_id: 0xE2, direction: 1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-0.1745, 0.2094]}
+  - {real_idx: 18, name: "head_pitch",        mjcf_name: "head_pitch_joint",        group: "head",  bus: "can_upper", channel: 1, actuator: "DM4310",  tx_id: 0x51, rx_id: 0xE1, direction: -1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-0.7854, 0.1745]}
+  - {real_idx: 19, name: "head_roll",         mjcf_name: "head_roll_joint",         group: "head",  bus: "can_upper", channel: 1, actuator: "DM4310",  tx_id: 0x52, rx_id: 0xE2, direction: -1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-0.1745, 0.2094]}
 
   # === 德晟 DSPower 总线舵机 3 DoF (servo_bus · /dev/ds_ttl) —— 已对齐 V038 MJCF 关节名（舵机 ID 已由用户指定） ===
   - {real_idx: 20, name: "head_yaw",          mjcf_name: "head_yaw_joint",          group: "servo", bus: "servo_bus", actuator: "DSPOWER_SERVO", servo_id: 1, direction: 1, zero_offset_rad: 0.0, default_pos_rad: 0.0, soft_limit_rad: [-0.6981, 0.6981]}
