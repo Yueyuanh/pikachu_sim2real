@@ -62,10 +62,11 @@ def apply_real2twin_mapping(
             raise ValueError(f"real2twin_mapping.yaml 关节 {j.name} direction 必须为 +1 或 -1，收到 {direction}")
         motor_zero = float(entry.get("motor_zero_rad", j.calibration.motor_zero_rad))
         sim_off_rad = math.radians(float(entry.get("sim_zero_offset_deg", 0.0)))
-        # q_sim = direction * (q_motor - motor_zero) + sim_off_rad
-        #       = direction * (q_motor - (motor_zero - direction * sim_off_rad))
+        # q_sim = direction * (q_motor - motor_zero) / r + sim_off_rad
+        #       = direction * (q_motor - (motor_zero - direction * sim_off_rad * r)) / r
+        r = float(j.calibration.external_ratio)
         j.calibration.direction = direction
-        j.calibration.motor_zero_rad = motor_zero - direction * sim_off_rad
+        j.calibration.motor_zero_rad = motor_zero - direction * sim_off_rad * r
         if "verified_direction" in entry:
             j.calibration.verified_direction = bool(entry["verified_direction"])
         if "verified_zero" in entry:
@@ -192,7 +193,8 @@ class BaseHardwareMirror:
         direction = int(j.calibration.direction)
         offset_rad = math.radians(float(zero_offset_deg))
         # Effective motor_zero_rad so motor_to_robot(0.0) == offset_rad and robot_to_motor(offset_rad) == 0.0
-        eff_motor_zero = -float(direction) * offset_rad
+        r = float(j.calibration.external_ratio)
+        eff_motor_zero = -float(direction) * offset_rad * r
         with self._lock:
             j.calibration.motor_zero_rad = eff_motor_zero
             j.calibration.ref_urdf_rad = offset_rad
@@ -448,20 +450,23 @@ class DualUSB2CANFDMirror(BaseHardwareMirror):
             kp_c = max(0.0, min(lim["kp_max_real"], float(cmd.kp)))
             kd_min = lim["kd_min_real"] if kp_c > 0.0 else 0.0
             kd_c = max(kd_min, min(lim["kd_max_real"], float(cmd.kd)))
-            base_rng = j.xml_range_rad if cmd.use_xml_limits else j.safe_range_rad
-            margin_r = math.radians(1.5 if cmd.use_xml_limits else 3.0)
-            lo_r = float(base_rng[0]) + margin_r
-            hi_r = float(base_rng[1]) - margin_r
-            if cmd.role == "pose":
-                lo_r, hi_r = pose_command_bounds_rad(self.cfg, jname, use_xml_limits=cmd.use_xml_limits)
-                base_rng = (lo_r, hi_r)
-            elif cmd.role == "mirror_jog":
-                lo_r, hi_r = float(base_rng[0]), float(base_rng[1])
-            q_des_c = max(lo_r, min(hi_r, float(cmd.q_des_rad)))
             q_meas = float(snap["joint_pos"][idx])
-            lim_tag = "真实机械限位" if cmd.use_xml_limits else "安全范围"
-            if q_meas < float(base_rng[0]) - math.radians(4.0) or q_meas > float(base_rng[1]) + math.radians(4.0):
-                return False, f"关节 {j.id_label} {jname} 当前位置 ({math.degrees(q_meas):+.1f}°) 超出{lim_tag} [{math.degrees(base_rng[0]):.0f}°, {math.degrees(base_rng[1]):.0f}°]，拒绝使能"
+            if cmd.bypass_limits:
+                q_des_c = float(cmd.q_des_rad)
+            else:
+                base_rng = j.xml_range_rad if cmd.use_xml_limits else j.safe_range_rad
+                margin_r = math.radians(1.5 if cmd.use_xml_limits else 3.0)
+                lo_r = float(base_rng[0]) + margin_r
+                hi_r = float(base_rng[1]) - margin_r
+                if cmd.role == "pose":
+                    lo_r, hi_r = pose_command_bounds_rad(self.cfg, jname, use_xml_limits=cmd.use_xml_limits)
+                    base_rng = (lo_r, hi_r)
+                elif cmd.role == "mirror_jog":
+                    lo_r, hi_r = float(base_rng[0]), float(base_rng[1])
+                q_des_c = max(lo_r, min(hi_r, float(cmd.q_des_rad)))
+                lim_tag = "真实机械限位" if cmd.use_xml_limits else "安全范围"
+                if q_meas < float(base_rng[0]) - math.radians(4.0) or q_meas > float(base_rng[1]) + math.radians(4.0):
+                    return False, f"关节 {j.id_label} {jname} 当前位置 ({math.degrees(q_meas):+.1f}°) 超出{lim_tag} [{math.degrees(base_rng[0]):.0f}°, {math.degrees(base_rng[1]):.0f}°]，拒绝使能"
 
             q0_map[jname] = q_meas
             safe_cmds[jname] = JointPDCommand(
@@ -475,6 +480,7 @@ class DualUSB2CANFDMirror(BaseHardwareMirror):
                 tau_trip_nm=lim["tau_trip_nm"],
                 vel_trip_rad_s=lim["vel_trip_rad_s"],
                 use_xml_limits=bool(cmd.use_xml_limits),
+                bypass_limits=bool(cmd.bypass_limits),
             )
 
         # Send 0xFC enable ONLY to authorized joints (all others remain disabled!)
@@ -486,6 +492,7 @@ class DualUSB2CANFDMirror(BaseHardwareMirror):
                     j = self.cfg.by_name[jname]
                     q_m, _, _ = robot_to_motor(q0_map[jname], 0.0, 0.0, j.calibration)
                     cmd = safe_cmds[jname]
+                    # Digital Twin pd_tuning_profile real_kp/real_kd are tuned directly on the motor shaft.
                     ctrl.controlMIT(m, cmd.kp, cmd.kd, q_m, 0.0, 0.0)
                     ctrl.enable(m)
                 except Exception as exc:
@@ -519,15 +526,18 @@ class DualUSB2CANFDMirror(BaseHardwareMirror):
                 kp_c = max(0.0, min(lim["kp_max_real"], float(cmd.kp)))
                 kd_min = lim["kd_min_real"] if kp_c > 0.0 else 0.0
                 kd_c = max(kd_min, min(lim["kd_max_real"], float(cmd.kd)))
-                base_rng = j.xml_range_rad if cmd.use_xml_limits else j.safe_range_rad
-                margin_r = math.radians(1.5 if cmd.use_xml_limits else 3.0)
-                lo_r = float(base_rng[0]) + margin_r
-                hi_r = float(base_rng[1]) - margin_r
-                if cmd.role == "pose":
-                    lo_r, hi_r = pose_command_bounds_rad(self.cfg, jname, use_xml_limits=cmd.use_xml_limits)
-                elif cmd.role == "mirror_jog":
-                    lo_r, hi_r = float(base_rng[0]), float(base_rng[1])
-                q_des_c = max(lo_r, min(hi_r, float(cmd.q_des_rad)))
+                if cmd.bypass_limits:
+                    q_des_c = float(cmd.q_des_rad)
+                else:
+                    base_rng = j.xml_range_rad if cmd.use_xml_limits else j.safe_range_rad
+                    margin_r = math.radians(1.5 if cmd.use_xml_limits else 3.0)
+                    lo_r = float(base_rng[0]) + margin_r
+                    hi_r = float(base_rng[1]) - margin_r
+                    if cmd.role == "pose":
+                        lo_r, hi_r = pose_command_bounds_rad(self.cfg, jname, use_xml_limits=cmd.use_xml_limits)
+                    elif cmd.role == "mirror_jog":
+                        lo_r, hi_r = float(base_rng[0]), float(base_rng[1])
+                    q_des_c = max(lo_r, min(hi_r, float(cmd.q_des_rad)))
                 self._pd_commands[jname] = JointPDCommand(
                     name=cmd.name,
                     mjcf_name=cmd.mjcf_name,
@@ -539,6 +549,7 @@ class DualUSB2CANFDMirror(BaseHardwareMirror):
                     tau_trip_nm=lim["tau_trip_nm"],
                     vel_trip_rad_s=lim["vel_trip_rad_s"],
                     use_xml_limits=bool(cmd.use_xml_limits),
+                    bypass_limits=bool(cmd.bypass_limits),
                 )
             return True
 
@@ -595,6 +606,7 @@ class DualUSB2CANFDMirror(BaseHardwareMirror):
                                 ramped_targets[jname] = q_ramped
                                 q_m_des, _, _ = robot_to_motor(q_ramped, 0.0, 0.0, j.calibration)
                                 try:
+                                    # Digital Twin pd_tuning_profile real_kp/real_kd are motor-side tuned gains.
                                     ctrl.controlMIT(m, cmd.kp, cmd.kd, q_m_des, 0.0, 0.0)
                                 except Exception:
                                     pass
@@ -683,7 +695,7 @@ class DualUSB2CANFDMirror(BaseHardwareMirror):
                                     trip_reason = f"PD 保护触发: {j.id_label} {jname} 硬件故障 0x{err:X}"
                                 elif tm >= 65.0 or tr >= 75.0:
                                     trip_reason = f"PD 保护触发: {j.id_label} {jname} 过温 (MOS {tm:.0f}°C / 转子 {tr:.0f}°C)"
-                                elif qr < guard_rng[0] - math.radians(4.0) or qr > guard_rng[1] + math.radians(4.0):
+                                elif (not cmd.bypass_limits) and (qr < guard_rng[0] - math.radians(4.0) or qr > guard_rng[1] + math.radians(4.0)):
                                     lim_lbl = "真实机械限位" if cmd.use_xml_limits else "安全限位"
                                     trip_reason = f"PD 保护触发: {j.id_label} {jname} 越过{lim_lbl} ({math.degrees(qr):+.1f}°)"
                                 elif abs(dqr) > cmd.vel_trip_rad_s:

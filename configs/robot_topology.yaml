@@ -9,7 +9,7 @@ robot:
   dm_motor_count: 20
   servo_count: 3
   control_scope: "whole_body_23dof"  # 全身 23 DoF 统一由 ONNX 策略联合控制
-  external_gear_ratio: 1.0           # 全部 23 关节无外置减速比（直连执行器输出轴）
+  external_gear_ratio: 1.0           # 默认外置减速比 1.0（仅 head_pitch 为外置 1.5:1 传动，电机:关节=20:30，见下方关节表）
 
 # -----------------------------------------------------------------------------
 # 通信总线与传感器配置（见 docs/hardware/udev.md 与 05-real-deploy/launch/99-pikachu-usb.rules）
@@ -62,6 +62,7 @@ imu:
   port: "/dev/usb_imu"
   baudrate: 115200
   quaternion_convention: "wxyz"
+  coordinate_frame: "ROS_FLU"        # HI13M0N 1.3.7 已烧录 URFR 0,1,0,-1,0,0,0,0,1 (+X前 +Y左 +Z上)
 
 # -----------------------------------------------------------------------------
 # 23-DoF 完整执行器列表（全关节无外置减速比，external_ratio 均为 1.0）
@@ -106,7 +107,7 @@ joints:
   # 软限位按 V038 真实凹面 STL 净空扫描锁定（见 docs/v038_rom_and_interference.md）：
   #   - head_pitch: [-45°, +10°]（保留 -45° 兼容四足爬行抬头，悬空 PACE 进一步收紧至 [-35°, +10°]）
   #   - head_roll : [-10°, +12°]（封死 <-11° 撞颈座与 >+15° 撞右肩）
-  - {real_idx: 18, name: "head_pitch",        mjcf_name: "head_pitch_joint",        group: "head",  bus: "can_upper", channel: 1, actuator: "DM4310",  tx_id: 0x51, rx_id: 0xE1, direction: -1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-0.7854, 0.1745]}
+  - {real_idx: 18, name: "head_pitch",        mjcf_name: "head_pitch_joint",        group: "head",  bus: "can_upper", channel: 1, actuator: "DM4310",  tx_id: 0x51, rx_id: 0xE1, direction: -1, external_ratio: 1.5, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-0.7854, 0.1745]}
   - {real_idx: 19, name: "head_roll",         mjcf_name: "head_roll_joint",         group: "head",  bus: "can_upper", channel: 1, actuator: "DM4310",  tx_id: 0x52, rx_id: 0xE2, direction: -1, zero_offset_rad: 0.0, default_pos_rad:  0.0000, soft_limit_rad: [-0.1745, 0.2094]}
 
   # === 德晟 DSPower 总线舵机 3 DoF (servo_bus · /dev/ds_ttl) —— 已对齐 V038 MJCF 关节名（舵机 ID 已由用户指定） ===

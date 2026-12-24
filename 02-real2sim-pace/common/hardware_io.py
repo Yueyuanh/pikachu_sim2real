@@ -17,7 +17,7 @@ from typing import Mapping, Sequence
 import numpy as np
 
 from .config import JointRecord, PaceWorkspaceConfig, REPO_ROOT
-from .kinematics_map import motor_to_robot, robot_to_motor
+from .kinematics_map import joint_pd_to_motor_pd, motor_to_robot, robot_to_motor
 from .safety_guard import MotorFeedback
 
 # Make 01-motors/dmcan_fd and dm_control_python_v1 importable
@@ -342,9 +342,10 @@ class DMCanFDRig(BaseRigInterface):
         for name, (kp, kd, q_r, dq_r, tau_r) in commands.items():
             j = self.by_name[name]
             q_m, dq_m, tau_m = robot_to_motor(q_r, dq_r, tau_r, j.calibration)
+            kp_m, kd_m = joint_pd_to_motor_pd(kp, kd, j.calibration)
             ctrl = self._joint_ctrl[name]
             by_ctrl.setdefault(id(ctrl), (ctrl, []))[1].append(
-                (self._motors[name], float(kp), float(kd), q_m, dq_m, tau_m)
+                (self._motors[name], kp_m, kd_m, q_m, dq_m, tau_m)
             )
         for ctrl, batch in by_ctrl.values():
             ctrl.controlMIT_batch(batch)
@@ -434,9 +435,10 @@ class MockOfflineRig(BaseRigInterface):
         q_enc_robot = p.q_robot - p.encoder_bias
         if self.noise_std_rad > 0.0:
             q_enc_robot += float(self.rng.normal(0.0, self.noise_std_rad))
-        q_m = p.true_motor_zero_rad + p.true_direction * q_enc_robot
-        dq_m = p.true_direction * p.dq_robot
-        tau_m = p.true_direction * p.tau_robot
+        r = float(self.by_name[name].calibration.external_ratio)
+        q_m = p.true_motor_zero_rad + p.true_direction * q_enc_robot * r
+        dq_m = p.true_direction * p.dq_robot * r
+        tau_m = p.true_direction * p.tau_robot / r
         return q_m, dq_m, tau_m
 
     def _build_feedback(self) -> dict[str, MotorFeedback]:
@@ -495,7 +497,8 @@ class MockOfflineRig(BaseRigInterface):
         """Simulate Damiao 0xFE: set current physical position to motor raw angle = 0."""
         p = self.phys[joint_name]
         # After 0xFE, q_motor at current q_robot becomes 0 => true_motor_zero_rad = -s * q_robot
-        p.true_motor_zero_rad = -p.true_direction * (p.q_robot - p.encoder_bias)
+        r = float(self.by_name[joint_name].calibration.external_ratio)
+        p.true_motor_zero_rad = -p.true_direction * (p.q_robot - p.encoder_bias) * r
 
     def read_registers(self, joint_name: str) -> dict[str, float | int | None]:
         j = self.by_name[joint_name]
@@ -521,8 +524,9 @@ class MockOfflineRig(BaseRigInterface):
             p = self.phys[name]
             # Convert robot command to motor frame using software calibration, then physical motor receives it
             q_m_des, dq_m_des, tau_m_ff = robot_to_motor(q_r_des, dq_r_des, tau_r_ff, j.calibration)
+            kp_m, kd_m = joint_pd_to_motor_pd(kp, kd, j.calibration)
             queue = self._delay_queues[name]
-            queue.append((kp, kd, q_m_des, dq_m_des, tau_m_ff))
+            queue.append((kp_m, kd_m, q_m_des, dq_m_des, tau_m_ff))
             if len(queue) > self.delay_steps + 1:
                 kp_eff, kd_eff, qm_eff, dqm_eff, taum_eff = queue.popleft()
             else:
@@ -534,12 +538,13 @@ class MockOfflineRig(BaseRigInterface):
 
             # Integrate true motor-side PD + inertia + viscous + smooth Coulomb friction
             t_max = j.mit_limits.t_max if j.mit_limits else 5.0
+            r = float(j.calibration.external_ratio)
             for _ in range(substeps):
-                q_m_cur = p.true_motor_zero_rad + p.true_direction * (p.q_robot - p.encoder_bias)
-                dq_m_cur = p.true_direction * p.dq_robot
+                q_m_cur = p.true_motor_zero_rad + p.true_direction * (p.q_robot - p.encoder_bias) * r
+                dq_m_cur = p.true_direction * p.dq_robot * r
                 tau_m = kp_eff * (qm_eff - q_m_cur) + kd_eff * (dqm_eff - dq_m_cur) + taum_eff
                 tau_m = max(-t_max, min(t_max, tau_m))
-                tau_r = p.true_direction * tau_m
+                tau_r = p.true_direction * tau_m * r
                 # Effective joint dynamics (armature + link inertia proxy)
                 j_eff = p.armature + 0.008
                 coulomb = p.friction * math.tanh(p.dq_robot / 0.03)

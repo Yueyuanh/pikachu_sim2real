@@ -25,6 +25,7 @@ class JointCalibration:
     """Calibration state for one joint (direction + stop-based mechanical zero offset)."""
 
     direction: int = 1
+    external_ratio: float = 1.0
     calibration_mode: str = "fixture_zero"
     ref_stop_name: str = ""
     ref_urdf_rad: float = 0.0
@@ -43,6 +44,7 @@ class JointCalibration:
     def to_dict(self) -> dict[str, Any]:
         return {
             "direction": int(self.direction),
+            "external_ratio": float(self.external_ratio),
             "calibration_mode": str(self.calibration_mode),
             "ref_stop_name": str(self.ref_stop_name),
             "ref_urdf_rad": round(float(self.ref_urdf_rad), 6),
@@ -272,8 +274,15 @@ def load_pace_config(
         if direction not in (-1, 1):
             raise ValueError(f"关节 {name} 的 direction 必须为 +1 或 -1，收到 {direction}")
 
+        external_ratio = float(
+            item.get("external_ratio", topo.get("robot", {}).get("external_gear_ratio", 1.0))
+        )
+        if not math.isfinite(external_ratio) or external_ratio <= 0.0:
+            raise ValueError(f"关节 {name} 的 external_ratio 必须为正数，收到 {external_ratio}")
+
         cal = JointCalibration(
             direction=direction,
+            external_ratio=external_ratio,
             calibration_mode=str(cdict.get("calibration_mode", pj["recommended_cal_method"])),
             ref_stop_name=str(cdict.get("ref_stop_name", "")),
             ref_urdf_rad=float(

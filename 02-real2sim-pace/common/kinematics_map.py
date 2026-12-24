@@ -95,11 +95,18 @@ def motor_to_robot(
     tau_motor: float,
     cal: JointCalibration,
 ) -> tuple[float, float, float]:
-    """Convert raw motor feedback (q, dq, tau) to Robot URDF coordinates."""
+    """Convert raw motor feedback (q, dq, tau) to Robot URDF coordinates.
+
+    For external gear ratio N (e.g. head_pitch 1.5:1, motor:joint = 20:30):
+      q_robot   = dir * (q_motor - motor_zero) / N
+      dq_robot  = dir * dq_motor / N
+      tau_robot = dir * tau_motor * N
+    """
     s = float(cal.direction)
-    q_robot = s * (float(q_motor) - float(cal.motor_zero_rad))
-    dq_robot = s * float(dq_motor)
-    tau_robot = s * float(tau_motor)
+    r = float(getattr(cal, "external_ratio", 1.0))
+    q_robot = s * (float(q_motor) - float(cal.motor_zero_rad)) / r
+    dq_robot = s * float(dq_motor) / r
+    tau_robot = s * float(tau_motor) * r
     return q_robot, dq_robot, tau_robot
 
 
@@ -109,12 +116,35 @@ def robot_to_motor(
     tau_robot: float,
     cal: JointCalibration,
 ) -> tuple[float, float, float]:
-    """Convert Robot URDF command (q, dq, tau) to raw motor MIT coordinates."""
+    """Convert Robot URDF command (q, dq, tau) to raw motor MIT coordinates.
+
+    For external gear ratio N (e.g. head_pitch 1.5:1, motor:joint = 20:30):
+      q_motor   = motor_zero + dir * q_robot * N
+      dq_motor  = dir * dq_robot * N
+      tau_motor = dir * tau_robot / N
+    """
     s = float(cal.direction)
-    q_motor = float(cal.motor_zero_rad) + s * float(q_robot)
-    dq_motor = s * float(dq_robot)
-    tau_motor = s * float(tau_robot)
+    r = float(getattr(cal, "external_ratio", 1.0))
+    q_motor = float(cal.motor_zero_rad) + s * float(q_robot) * r
+    dq_motor = s * float(dq_robot) * r
+    tau_motor = s * float(tau_robot) / r
     return q_motor, dq_motor, tau_motor
+
+
+def joint_pd_to_motor_pd(
+    kp_joint: float,
+    kd_joint: float,
+    cal: JointCalibration,
+) -> tuple[float, float]:
+    """Convert joint-space MIT PD gains to motor shaft across external gear ratio N.
+
+    Since tau_joint = N * tau_motor and q_motor = N * q_joint:
+      tau_joint = N^2 * Kp_m * (q_des_j - q_j) + N^2 * Kd_m * (dq_des_j - dq_j)
+    so Kp_m = Kp_joint / N^2, Kd_m = Kd_joint / N^2.
+    """
+    r = float(getattr(cal, "external_ratio", 1.0))
+    r2 = r * r
+    return float(kp_joint) / r2, float(kd_joint) / r2
 
 
 def clamp_robot_position(q_robot: float, joint: JointRecord) -> tuple[float, bool]:

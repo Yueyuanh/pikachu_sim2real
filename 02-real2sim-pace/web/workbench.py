@@ -391,7 +391,9 @@ class PaceWebWorkbench:
             if name not in (cal_doc.get("joints") or {}):
                 continue
             d = int(m.get("direction", 1))
-            eff_zero = float(m.get("motor_zero_rad", 0.0)) - d * math.radians(float(m.get("sim_zero_offset_deg", 0.0)))
+            j_rec = self.cfg.by_name.get(name)
+            r = float(j_rec.calibration.external_ratio) if j_rec is not None else 1.0
+            eff_zero = float(m.get("motor_zero_rad", 0.0)) - d * math.radians(float(m.get("sim_zero_offset_deg", 0.0))) * r
             c = cal_doc["joints"][name]
             c["direction"] = d
             c["motor_zero_rad"] = round(eff_zero, 6)

@@ -42,8 +42,9 @@ def assert_mapping_matches(joints: list[JointRecord], mapping_path: Path = MAPPI
     mapping = yaml.safe_load(mapping_path.read_text())["joints"]
     for j in joints:
         m = mapping[j.name]
-        # q_robot = s*(q_motor-zero) + offset = s*(q_motor-effective_zero)
-        effective_zero = float(m["motor_zero_rad"]) - int(m["direction"]) * math.radians(float(m.get("sim_zero_offset_deg", 0)))
+        # q_robot = s*(q_motor-zero)/r + offset = s*(q_motor - (zero - s*offset*r))/r
+        r = float(getattr(j.calibration, "external_ratio", 1.0))
+        effective_zero = float(m["motor_zero_rad"]) - int(m["direction"]) * math.radians(float(m.get("sim_zero_offset_deg", 0))) * r
         if int(m["direction"]) != j.calibration.direction or not math.isclose(effective_zero, j.calibration.motor_zero_rad, abs_tol=2e-6):
             raise ValueError(f"PACE 与数字孪生标定不一致：{j.name}，请先同步方向和零点")
 
