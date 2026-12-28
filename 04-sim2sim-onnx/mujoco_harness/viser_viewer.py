@@ -1,4 +1,4 @@
-"""Viser viewer for standalone 04-sim2sim-onnx (PACE V2/V3 4-model switcher + right-sidebar gamepad)."""
+"""Viser viewer for standalone 04-sim2sim-onnx (PACE V2/V3/V4 4-model switcher + right-sidebar gamepad)."""
 
 from __future__ import annotations
 
@@ -328,7 +328,7 @@ def _mat_to_wxyz(mat9: np.ndarray) -> np.ndarray:
 
 
 class StandaloneViserViewer:
-    """Native MuJoCo + Viser viewer for strictly 4 PACE V2/V3 gated models."""
+    """Native MuJoCo + Viser viewer for strictly 4 PACE V2/V3/V4 gated models."""
 
     def __init__(
         self,
@@ -654,6 +654,8 @@ class StandaloneViserViewer:
         with s.gui.add_folder("仿真信息", expand_by_default=True):
             self._version_options: dict[str, str] = {}
             for key, label in (
+                ("v4h15", "V4 · R07 双足承重 (15 帧)"),
+                ("v4", "V4 · R08 双足承重 (单帧)"),
                 ("v3", "V3 · 纯本体可部署 (BAM head_yaw)"),
                 ("v2", "V2 · 含特权观测"),
             ):

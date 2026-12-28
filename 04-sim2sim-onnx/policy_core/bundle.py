@@ -13,6 +13,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 BUNDLE_DIRS: dict[str, Path] = {
     "v2": REPO_ROOT / "03-model-bridge/imported/v038_pace_v2",
     "v3": REPO_ROOT / "03-model-bridge/imported/v038_pace_v3",
+    "v4h15": REPO_ROOT / "03-model-bridge/imported/v038_pace_v4h15",
+    "v4": REPO_ROOT / "03-model-bridge/imported/v038_pace_v4",
 }
 DEFAULT_VERSION = "v3"
 DEFAULT_BUNDLE_DIR = BUNDLE_DIRS[DEFAULT_VERSION]
@@ -23,7 +25,7 @@ def resolve_bundle_dir(
     version: str | None = None,
     bundle: Path | str | None = None,
 ) -> Path:
-    """Resolve a bundle path from explicit ``bundle`` path or shorthand ``version`` (v2/v3)."""
+    """Resolve a bundle path from explicit ``bundle`` path or shorthand ``version`` (v2/v3/v4)."""
     if bundle:
         raw = str(bundle).strip()
         low = raw.lower()
@@ -92,6 +94,10 @@ class BundleMeta:
 
     @property
     def short_version(self) -> str:
+        if self.bundle_id == "v038_pace_v4h15":
+            return "v4h15"
+        if self.bundle_id == "v038_pace_v4":
+            return "v4"
         if self.pace_version.startswith("pace-v3") or self.bundle_id.endswith("_v3"):
             return "v3"
         if self.pace_version.startswith("pace-v2") or self.bundle_id.endswith("_v2"):
@@ -100,6 +106,10 @@ class BundleMeta:
 
     @property
     def display_label(self) -> str:
+        if self.short_version == "v4h15":
+            return "PACE V4 R07 (双足承重 · 15 帧)"
+        if self.short_version == "v4":
+            return "PACE V4 R08 (双足承重 · 单帧)"
         if self.short_version == "v3":
             return "PACE V3 Body01 (纯本体 · BAM)"
         if self.short_version == "v2":

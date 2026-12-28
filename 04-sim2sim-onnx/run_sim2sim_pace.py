@@ -53,7 +53,7 @@ from policy_core.bundle import BUNDLE_DIRS, DEFAULT_VERSION, resolve_bundle_dir 
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Pikachu V038 PACE V2/V3 Standalone Sim2Sim ONNX")
+    parser = argparse.ArgumentParser(description="Pikachu V038 PACE V2/V3/V4 Standalone Sim2Sim ONNX")
     parser.add_argument(
         "--version",
         default=DEFAULT_VERSION,
