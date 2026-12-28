@@ -1,0 +1,52 @@
+<section class="r2s-dock" data-r2s-dock aria-label="实机 vs 仿真短时推演数据对比">
+  <div class="r2s-bar">
+    <div class="r2s-title">
+      <span class="r2s-badge" data-r2s-badge>L1</span>
+      <b>Real2Sim 波形对比</b>
+      <span class="r2s-meta" data-r2s-meta>等待加载...</span>
+    </div>
+
+    <div class="r2s-tabs" data-r2s-tabs>
+      <button class="r2s-tab active" data-tab="q">角度 q (°)</button>
+      <button class="r2s-tab" data-tab="dq">速度 dq</button>
+      <button class="r2s-tab" data-tab="tau">力矩 τ (Nm)</button>
+      <button class="r2s-tab" data-tab="rpy">姿态 RPY</button>
+      <button class="r2s-tab" data-tab="pg">重力投影</button>
+      <button class="r2s-tab" data-tab="gyro">陀螺仪 ω</button>
+      <button class="r2s-tab" data-tab="l0">L0 策略核对</button>
+      <button class="r2s-tab" data-tab="bars">23 轴误差排行</button>
+    </div>
+
+    <div class="r2s-actions">
+      <button class="r2s-btn" data-r2s-play title="播放 / 暂停 (Space)">播放</button>
+      <button class="r2s-btn" data-r2s-joints-btn title="选择要对比的关节">关节 (Top-3)</button>
+      <label class="r2s-chk" title="叠加显示下发目标 q_des"><input type="checkbox" data-r2s-show-des checked /><span>q_des</span></label>
+      <button class="r2s-btn" data-r2s-tall title="切换面板高度">加高</button>
+      <button class="r2s-icon-btn" data-r2s-min title="收起数据面板">−</button>
+    </div>
+  </div>
+
+  <div class="r2s-drawer" data-r2s-drawer hidden>
+    <div class="r2s-drawer-quick" data-r2s-quick>
+      <span>快速选择：</span>
+      <button class="r2s-qbtn" data-group="top3">Top-3 误差</button>
+      <button class="r2s-qbtn" data-group="leg_l">左腿</button>
+      <button class="r2s-qbtn" data-group="leg_r">右腿</button>
+      <button class="r2s-qbtn" data-group="arm_l">左臂</button>
+      <button class="r2s-qbtn" data-group="arm_r">右臂</button>
+      <button class="r2s-qbtn" data-group="head">头部</button>
+      <button class="r2s-qbtn" data-group="tail">尾部</button>
+      <button class="r2s-qbtn" data-group="none">清空</button>
+    </div>
+    <div class="r2s-joint-grid" data-r2s-joint-grid></div>
+  </div>
+
+  <div class="r2s-legend" data-r2s-legend></div>
+
+  <div class="r2s-canvas-wrap" data-r2s-canvas-wrap>
+    <canvas data-r2s-canvas></canvas>
+    <div class="r2s-tooltip" data-r2s-tooltip hidden></div>
+  </div>
+</section>
+
+<button class="r2s-reopen" data-r2s-reopen hidden>展开 Real2Sim 数据对比面板</button>
