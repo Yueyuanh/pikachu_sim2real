@@ -55,9 +55,31 @@ class DeploySimRig:
         root = ET.parse(scene).getroot()
         compiler = root.find("compiler")
         compiler.set("meshdir", str(scene.parent / compiler.get("meshdir", ".")))
+        # Remove physical tail link geometry & mass (tail is not mounted) while keeping
+        # tail_pitch_joint / tail_yaw_joint as locked 0-rad policy stubs for 23-DoF compatibility.
+        for body_el in root.iter("body"):
+            if body_el.attrib.get("name", "").startswith("tail_"):
+                for geom_el in list(body_el.findall("geom")):
+                    body_el.remove(geom_el)
+                iner_el = body_el.find("inertial")
+                if iner_el is not None:
+                    iner_el.set("pos", "0 0 0")
+                    iner_el.set("quat", "1 0 0 0")
+                    iner_el.set("mass", "1e-05")
+                    iner_el.set("diaginertia", "1e-08 1e-08 1e-08")
         equality = root.find("equality")
         if equality is None:
             equality = ET.SubElement(root, "equality")
+        existing_eq_joints = {el.attrib.get("joint1") for el in equality.findall("joint")}
+        for tail_j in ("tail_pitch_joint", "tail_yaw_joint"):
+            if tail_j not in existing_eq_joints:
+                ET.SubElement(
+                    equality,
+                    "joint",
+                    name=f"{tail_j}_locked",
+                    joint1=tail_j,
+                    polycoef="0 0 0 0 0",
+                )
         self._supports = {}
         for key in ("biped", "crawl"):
             init = self.bundle.init_states[key]
@@ -156,7 +178,8 @@ class DeploySimRig:
     def reset(self, posture: str = "biped") -> dict[str, Any]:
         with self._lock:
             suspended = posture.endswith("_suspended")
-            key = "crawl" if posture.removesuffix("_suspended") in ("quad", "crawl") else "biped"
+            base_posture = posture.removesuffix("_suspended")
+            key = "crawl" if base_posture in ("quad", "crawl", "crawl_clamped") else "biped"
             init = self.bundle.init_states[key]
             mujoco.mj_resetData(self.model, self.data)
             self.model.actuator_gainprm[:] = self.orig_gainprm
@@ -168,6 +191,9 @@ class DeploySimRig:
                 self.data.qpos[:7] = self._supports[key]
                 self.data.eq_active[self.model.equality(f"support_{key}").id] = 1
             q_init = self.bundle.init_joint_pos_vec(key).astype(np.float64)
+            for tail_j in ("tail_pitch_joint", "tail_yaw_joint"):
+                if tail_j in self.mjcf_to_idx:
+                    q_init[self.mjcf_to_idx[tail_j]] = 0.0
             self.data.qpos[self.qpos_adr] = q_init
             self.data.qvel[:] = 0.0
             self.data.ctrl[self.act_ids] = 0.0
@@ -312,7 +338,7 @@ class DeploySimRig:
                         self.model.actuator_biasprm[aid, 2] = -kd
                         self.data.ctrl[aid] = q_cmd
 
-                # 3 DSPower servos (position ring or passive)
+                # 3 DSPower servos (position ring or passive; tail_pitch/tail_yaw are unmounted stubs pinned at 0)
                 for idx in self.servo_indices:
                     sn = self.short_names[idx]
                     sid = self.servo_id_by_idx[idx]
@@ -320,6 +346,13 @@ class DeploySimRig:
                     lim = float(self.effort_limits[idx])
                     self.model.actuator_forcerange[aid, 0] = -lim
                     self.model.actuator_forcerange[aid, 1] = lim
+                    if sn in ("tail_pitch", "tail_yaw"):
+                        self.model.actuator_gainprm[aid, 0] = 0.0
+                        self.model.actuator_biasprm[aid, :] = 0.0
+                        self.data.ctrl[aid] = 0.0
+                        self.data.qpos[self.qpos_adr[idx]] = 0.0
+                        self.data.qvel[self.dof_adr[idx]] = 0.0
+                        continue
                     if self.servo_mode == "full" and self.servo_torque_enabled.get(sid, False):
                         kp_s = float(self.orig_gainprm[aid, 0])
                         kd_s = float(-self.orig_biasprm[aid, 2])
@@ -344,6 +377,11 @@ class DeploySimRig:
                         self.data.ctrl[aid] = 0.0
 
                 mujoco.mj_step(self.model, self.data)
+                for tail_j in ("tail_pitch_joint", "tail_yaw_joint"):
+                    tidx = self.mjcf_to_idx.get(tail_j)
+                    if tidx is not None:
+                        self.data.qpos[self.qpos_adr[tidx]] = 0.0
+                        self.data.qvel[self.dof_adr[tidx]] = 0.0
             self.step_count += 1
             return self.get_hardware_state()
 

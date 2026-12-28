@@ -246,11 +246,11 @@ class TestDigitalTwinOffline(unittest.TestCase):
             self.assertTrue(bool(app.backend.mj_model.light_castshadow[0]))
             self.assertGreater(len(app.skybox.ground_planes), 0)
 
-            # Verify real2twin_mapping.yaml direction alignment (only left_elbow=+1, other 19 DM motors=-1)
+            # Verify real2twin_mapping.yaml direction alignment (only left_arm_yaw=+1, other 19 DM motors=-1)
             dm_joints = [j for j in app.hw_mirror.cfg.joints if j.is_dm_motor]
             self.assertEqual(len(dm_joints), 20)
             for j in dm_joints:
-                expected_dir = 1 if j.name == "left_elbow" else -1
+                expected_dir = 1 if j.name == "left_arm_yaw" else -1
                 self.assertEqual(
                     j.calibration.direction,
                     expected_dir,

@@ -175,6 +175,20 @@ def build_v038_twin_mj_model(
         ),
     )
 
+    # Remove physical tail link geometry & mass (tail is not mounted on current sim/real robot)
+    # while keeping tail_pitch_joint / tail_yaw_joint as locked 0-rad policy stubs for 23-DoF compatibility.
+    for body_el in root.iter("body"):
+        bname = body_el.attrib.get("name", "")
+        if bname.startswith("tail_"):
+            for geom_el in list(body_el.findall("geom")):
+                body_el.remove(geom_el)
+            iner_el = body_el.find("inertial")
+            if iner_el is not None:
+                iner_el.set("pos", "0 0 0")
+                iner_el.set("quat", "1 0 0 0")
+                iner_el.set("mass", "1e-05")
+                iner_el.set("diaginertia", "1e-08 1e-08 1e-08")
+
     # Restore distinct multi-color Pikachu V038 limb coding while keeping mjlab/sim2sim lighting & ground,
     # and disable non-foot concave-hull self-contacts to keep ground physics clean.
     limb_rgba = {
@@ -244,6 +258,16 @@ def build_v038_twin_mj_model(
     eq_el = root.find("equality")
     if eq_el is None:
         eq_el = ET.SubElement(root, "equality")
+    existing_eq_joints = {el.attrib.get("joint1") for el in eq_el.findall("joint")}
+    for tail_j in ("tail_pitch_joint", "tail_yaw_joint"):
+        if tail_j not in existing_eq_joints:
+            ET.SubElement(
+                eq_el,
+                "joint",
+                name=f"{tail_j}_locked",
+                joint1=tail_j,
+                polycoef="0 0 0 0 0",
+            )
     ET.SubElement(
         eq_el,
         "weld",

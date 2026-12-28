@@ -2,3 +2,11 @@ head_yaw:
   anchor_ticks: 1290
   id: 1
   offset_deg: 0.0
+tail_pitch:
+  anchor_ticks: 2770
+  id: 2
+  offset_deg: 0.0
+tail_yaw:
+  anchor_ticks: 1128
+  id: 3
+  offset_deg: 0.0
