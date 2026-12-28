@@ -20,14 +20,14 @@
      - **Stage 04 独立 MuJoCo Sim2Sim**（零 `mjlab`/`torch`，默认开启头部 `1.0°` 背隙）：`biped → transition_down → crawl → transition_up → biped` 四模型连续门控串联 1000 步（20 s），**零摔倒、零安全触发**。
    - 因此 **`05-real-deploy/` 不再需要 `state_estimator.py` 速度/位置估计器**，直接用确定性的轻量化 `obs_adapter.py` 将实机传感器打包为 `RobotState`。
 2. **20 颗达妙电机方向真源统一**
-   - 已将实机手掰对齐的 20 颗达妙电机 `direction`（仅 `left_elbow = +1`，其余 19 颗 `-1`）同步写回 [`configs/robot_topology.yaml`](../configs/robot_topology.yaml)，与 [`joint_calibration.yaml`](../02-real2sim-pace/configs/joint_calibration.yaml) 及 [`real2twin_mapping.yaml`](../digital_twin/configs/real2twin_mapping.yaml) **三源完全一致**（3 颗 DSPower 舵机仍保持待标定状态）。
+   - 已将实机确认的 20 颗达妙电机 `direction`（仅 `left_arm_yaw = +1`，其余 19 颗 `-1`）同步写回 [`configs/robot_topology.yaml`](../configs/robot_topology.yaml)，与 [`joint_calibration.yaml`](../02-real2sim-pace/configs/joint_calibration.yaml) 及 [`real2twin_mapping.yaml`](../digital_twin/configs/real2twin_mapping.yaml) **三源完全一致**（3 颗 DSPower 舵机仍保持待标定状态）。
 
 ### 上机前核查
 
 1. **3 颗 DSPower 舵机尚未闭环标定（[BUG-077](../docs/handover/bug_tracker.md)）**
-   - `head_yaw / tail_pitch / tail_yaw` 的 `verified_direction` 均为 `false`；[`dspower_calibration.yaml`](../digital_twin/configs/dspower_calibration.yaml) 仅录入了 `head_yaw`；
+   - [舵机标定文件](../digital_twin/configs/dspower_calibration.yaml) 有三轴锚点，方向和比例仍待确认。
    - 本地 DS-R003E 规格书标称操作角度 `270° ± 10°`，而当前代码按 `4096 counts / 360°` 换算（若实装确为 270°，角度比例偏差约 33.3%）。
-   - 实机只开放 `hold_zero`，舵机关闭扭矩，策略输入取默认角。其他模式仅供仿真。
+   - 实机舵机保持无力矩，尾部未安装，头偏航观测随模式选择。详见[工作台手册](README.md)。
 2. **部署参数与现场反馈**
    - [部署配置](../configs/deploy/deploy_safety.yaml)指定底层 200 Hz、策略 50 Hz。失能反馈与从机 ID 重叠时停止验收，见 BUG-017。
    - 实际硬件为 **2 × 双路 `USB2CANFD_D`（4 通道，目标 `200~500 Hz`）**；实际训练增益与限幅**必须以 [`policy_meta.yaml`](../03-model-bridge/imported/v038_pace_v3/policy_meta.yaml) 为唯一真源**：
@@ -54,7 +54,7 @@
 | **`transition_up.onnx`** | `R01 model_1500` / **`124D`** *(备选 `1999`)* | 同 `transition_down` | 本地 `.npz`（252 帧）+ 启动瞬间 IMU yaw 重锚定 + 本体反馈 | 名义/DR `20/20`；保持高 `0.2223/0.2222 m`（`1999` 为 `0.2250 m`） |
 
 **两处容易踩坑的实机坐标细节**：
-1. **`crawl` 前向轴不是 `+X`**：四足爬行时 `base_link` 俯仰约 `80°`，机体系 **`+Z` 朝前**，`projected_gravity ≈ [-0.985, 0, -0.174]`；必须通过 `policy_core/observations.py` 的 `crawl_heading_quat` 投影到水平面构建 heading 系角速度与指令。
+1. **`crawl` 前向轴不是 `+X`**：四足爬行时 `base_link` 俯仰约 `80°`，机体系 **`+Z` 朝前**，`projected_gravity ≈ [+0.985, 0, -0.170]`；必须通过 `policy_core/observations.py` 的 `crawl_heading_quat` 投影到水平面构建 heading 系角速度与指令。
 2. **`transition` 无需世界位置**：`motion_anchor_ori_b` 仅使用**动作启动瞬间的 IMU yaw** 对参考轨迹做相对偏航重锚定，完全不依赖 `root_pos_w` 或外部动捕。
 
 ---
@@ -75,7 +75,7 @@
 - **20 颗达妙电机**（复用 [`dmcan_bus.py`](../01-motors/dmcan_fd/dmcan_bus.py) 与 [`verify_calibration.py`](../02-real2sim-pace/calibration/verify_calibration.py)）：
   - 4 通道并发扫描：20/20 在线、回包延迟与刷新率、错误码（兼容 [BUG-017](../docs/handover/bug_tracker.md) 高半字节 ID 叠加解码）、MOS/线圈温度；
   - 逐颗回读 MIT 模式、量程和 TIMEOUT，绑定本电机 SN、固件版本、单位及现场断链记录；换算值和实测停止时间均须 ≤100 ms，缺证据保持失能。
-  - **开机零位防绕圈检查**：换算后的 `q_robot` 全部落在 `scene.xml` 物理限位 ±8° 内且无头部/臂/髋耦合干涉。
+  - 连接和刷新时只记录当前关节角度，取消按静止姿态判定零位异常。机械零位可在 L2 手动核对。
 - **3 颗 DSPower 舵机**（复用 [`ds_bus.py`](../01-motors/dspower/ds_bus.py)）：
   - 按拓扑核对三个 ID、在线反馈、温度、电压、状态和扭矩关闭回读。
 - **HiPNUC HI13 IMU 坐标系对齐**（复用 [`imu_driver.py`](../digital_twin/core/imu_driver.py)）：
@@ -172,8 +172,8 @@ IDLE (0xFD只读) -> ZERO_CHECK (签章+开机姿态核验) -> DAMPING (kp=0, �
           [硬故障 / CAN断链 / 急停键 / 松开 RB] ----------------------> +-> E_STOP (立即 3×0xFD + 关舵机扭矩, 锁存)
 ```
 - **关键启动开关**：
-  - `--mode biped-only`（首测默认，屏蔽四足与过渡切换直至 [BUG-055](../docs/handover/bug_tracker.md) 修复）；
-  - 实机与实机配置孪生锁定 `hold_zero`，三颗舵机保持失能。后退指令限制见 `runtime.biped_reverse_mps`。自动演练包含前进、后退、高速前进和三次停车。
+  - 双足演练使用 `biped-only`。工作台默认值取自部署配置，先选模式再保持姿态。
+  - 实机与实机配置孪生的三颗舵机保持失能。后退指令限制见 `runtime.biped_reverse_mps`。自动演练包含前进、后退、高速前进和三次停车。
   - 低刚度只用于 L3 吊装静态测试。RL 模型 Kp、Kd 与额定力矩范围固定 1.0 倍。
 - 策略软保护先切 `DAMPING_LATCHED`，通信断链、硬件故障或人工急停直接进入 `E_STOP`。
 

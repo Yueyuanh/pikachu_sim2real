@@ -1,27 +1,27 @@
-# AGENTS.md — Pikachu Sim2Real 仓库 Agent 协作与持续记录规范
+# AGENTS.md — Pikachu Sim2Real 仓库 Agent 协作规范
 
 本文件为 `pikachu_sim2real` 仓库的常驻工作区规则，所有在本仓库内工作的 AI Agent 须自动遵守。
 
-## 1. 会话启动与上下文同步
+## 1. 上下文同步（按需最小读取）
 
-- 开发、调试、联调或汇报前，交接资料默认只读 [交接首页](docs/HANDOVER.md)。按任务选相关文件，用编号、日期、任务名或关键词定位，再读取命中片段。禁止例行全读归档。无变化的定时巡检无需重读历史或重复落盘。
-- 例如查四足停车问题用 `rg -n 'BUG-075' docs/handover/bug_tracker.md`。实时状态查队列和实际日志，历史快照中的指令、配置和优先级仅供追溯。
-- 涉及关节编号、CAN ID、舵机、IMU 或限幅参数时，一律以 [`configs/robot_topology.yaml`](configs/robot_topology.yaml) 和 [`configs/actuators/nominal_actuators.yaml`](configs/actuators/nominal_actuators.yaml) 为唯一真源（SSOT），禁止凭记忆硬编码。
+- 启动时默认**只读 [交接首页](docs/HANDOVER.md)**；需要细节时按关键词/编号定点检索，禁止例行通读历史归档（`docs/handover/archive/`、`changelog/`、`reviews/`）。
+- 涉及关节编号、CAN ID、减速比（如 `head_pitch` `external_ratio: 1.5`）、舵机、IMU 或限幅参数时，一律以 [`configs/robot_topology.yaml`](configs/robot_topology.yaml) 和 [`configs/actuators/nominal_actuators.yaml`](configs/actuators/nominal_actuators.yaml) 为唯一真源（SSOT），禁止凭记忆硬编码。
 
-## 2. 按需记录与归档
+## 2. 轻量记录规则（避免多处重复落盘）
 
-完成测试、仿真或工具验证，收到实机数据或硬件变更，发现或修复问题，推进里程碑、重大配置或目录调整，或用户要求记录时，本轮收尾前主动落盘。只写相关条目，详细数据保留一份，其他位置引用编号或路径。
+- **日常排查、小修或单次调试**：不需要每轮同步修改多个交接文档，直接答复即可。
+- **仅在推进里程碑、硬件/拓扑/核心配置变更、发现长期阻塞问题或用户要求记录时**，才更新对应文档，且**只改最直接的 1~2 处**，不在多处重复抄写：
+  - **首页** [docs/HANDOVER.md](docs/HANDOVER.md)：精简展示当前阶段、活跃问题与索引（上限 80 行）。
+  - **活跃问题** [docs/handover/bug_tracker.md](docs/handover/bug_tracker.md)：**只留当前未解决且影响实机/部署的问题**；修复/关闭后移入 [历史归档](docs/handover/archive/bug_archive.md)（编号顺延不复用，当前从 `BUG-103` 起）。
+  - **里程碑/实验/测试**：按需写入 [test_matrix.md](docs/handover/test_matrix.md)、[training.md](docs/handover/training.md) 或 [月度日志](docs/handover/changelog/)。
 
-- **首页** [docs/HANDOVER.md](docs/HANDOVER.md) 只放阶段状态、重点未解决问题、最新实验、下一步和索引。内容变化时刷新北京时间和状态采样时间。上限 150 行，避免用长行堆积历史。替换前先确保旧信息已入档。
-- **阶段** [pipeline.md](docs/handover/pipeline.md) 按阶段记录里程碑、阻塞与下一步。保留原始快照。
-- **测试** [test_matrix.md](docs/handover/test_matrix.md) 按日期记录命令、对象、环境、核心指标与结论。电机刷新率、延迟或 MIT 跟踪基准详细数据仍同步至 [bench_log.md](01-motors/bench_id/bench_log.md)。
-- **问题** [bug_tracker.md](docs/handover/bug_tracker.md) 按已有最大编号顺延。保留现象、原因或待验证假设、修复方案、提交、验证状态和复测数据。关闭时保留完整记录，移出首页。后续训练评估加入相关回归指标。
-- **训练** [training.md](docs/handover/training.md) 按实验编号记录起点、配置差异、指标、结论和日志位置。每轮详细评估放对应实验日志，按任务记录问题和基线对照。
-- **变更** [月度日志](docs/handover/changelog/) 按北京时间写入 `YYYY-MM.md`，日期倒序，同日新记录在前。跨月新建文件并更新首页链接。简记变化、结论和相关编号。历史接手清单和 Git 基线保存在 [history.md](docs/handover/history.md)。
+## 3. 硬件红线 vs 调试告警（避免过度拦截）
 
-## 3. 硬件安全与工程红线
+### 4 条不可逾越的物理红线
+1. **严禁未经用户确认自动给物理电机上电或使能**：只读检查与离线仿真可直接执行；实机使能/运动由用户在现场确认安全后操作。
+2. **严禁混用 MIT 量程**：`DM3507`（左右 `arm_yaw`：`12.566 / 50 / 5`）与 `DM4310/P`（`12.5 / 30 / 10`）严格隔离，外置减速比以 `robot_topology.yaml` 为准。
+3. **真实硬件故障与急停始终生效**：达妙 `err >= 0x8`、过温、断联超时或急停指令必须立即失能。
+4. **Git 轻量化规范**：遵循 [`docs/git_workflow.md`](docs/git_workflow.md)，禁止提交大体积原始录包、PDF 或第三方大仓库。
 
-1. **严禁未经用户确认自动给物理电机上电或使能**：只读检查或离线模拟串口测试可直接运行；涉及真机使能/运动控制的脚本由用户在现场确认安全后手动执行。
-2. **严禁混用 MIT 量程**：左右 `arm_yaw`（`0x33/0xC3`, `0x43/0xD3`）为 `DM3507`（`12.566 / 50 / 5`，减速比 `7:1`），其余 18 颗为 `DM4310 / DM4310P`（`12.5 / 30 / 10`，减速比 `10:1`）；全机 23 关节无外置减速比（`external_ratio = 1.0`）。
-3. **严格遵守 Git 轻量化与分支规范**：遵循 [`docs/git_workflow.md`](docs/git_workflow.md) 的分支命名（`feat/`, `sysid/`, `deploy/`, `fix/`, `docs/`, `chore/`, `exp/`）与 Conventional Commits；禁止将大体积原始录包、PDF、第三方厂商大仓库提交入 Git。
-4. **文档与配图保持同步**：若硬件总线拓扑或阶段流程发生变化，同步更新 `configs/`、`README.md` 及 [`scripts/generate_docs_images.py`](scripts/generate_docs_images.py) 重新生成 `docs/images/` 配图。
+### 调试告警项（提示而不盲目锁死现场调试）
+- 尚未完善的兼容/标定项（如达妙 BUG-017 奇数高半字节状态位重叠、未安装尾部舵机、舵机标定比例待确认、离线仿真审查建议）应按**明确告警**处理，并与 `digital_twin` 保持一致；除非用户明确要求，不要将其机械做成阻断只读连接或现场调试的硬门禁。
