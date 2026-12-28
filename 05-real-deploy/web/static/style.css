@@ -420,3 +420,43 @@ button:disabled { opacity: .48; cursor: not-allowed; }
 #imu-status { flex: 1 1 240px; font-size: 14px; }
 #root-banner { margin-bottom: 12px; }
 #root-banner[hidden] { display: none; }
+
+/* Keep the primary actions in one reading order at every window width. */
+.flow-card { padding: 0 22px; }
+.flow-step {
+  display: grid; grid-template-columns: 158px minmax(0, 1fr);
+  gap: 16px; padding: 18px 0; align-items: start;
+}
+.flow-step + .flow-step { border-top: 1px solid var(--line); }
+.flow-step h3 { display: flex; align-items: center; gap: 10px; margin: 4px 0; }
+.flow-step h3 span {
+  display: grid; place-items: center; width: 28px; height: 28px;
+  font: 700 15px var(--mono); border-radius: 50%; color: #1559a6; background: #dfedff;
+}
+.flow-step .hint { margin: 7px 0 0; }
+.flow-step .form-row label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.flow-step select { max-width: 100%; }
+.flow-step .note-box { margin-top: 10px; overflow-wrap: anywhere; }
+#l4-safe { margin-top: 10px; font-weight: 600; color: #854309; }
+#pose-limits { font-weight: 600; }
+.report-metrics { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 10px; }
+.report-metrics b { font-family: var(--mono); color: var(--ink); }
+details > summary { cursor: pointer; font-weight: 650; color: #165798; }
+.flow-step details { margin-top: 10px; }
+.flow-step .table-wrap { margin-top: 8px; }
+.btn:focus-visible, summary:focus-visible, .stepper li:focus-visible {
+  outline: 3px solid #1769bc; outline-offset: 3px;
+}
+@media (max-width: 860px) {
+  .flow-step { grid-template-columns: minmax(0,1fr); gap: 10px; padding: 14px 0; }
+  .flow-card { padding: 0 14px; }
+  .top-actions, .conn-bar, .msg-right { flex-wrap: wrap; max-width: 100%; }
+  #sel-target { max-width: 100%; }
+}
+
+#l1-shadow .flow-step { display: block; padding-bottom: 0; }
+#l1-shadow .flow-step h3 { display: none; }
+@media (max-width: 1200px) {
+  .layout, .grid-2, .grid-l2, .gp-wrap, .render-trio { grid-template-columns: minmax(0, 1fr); }
+  .main, .glass-card, .sidebar { min-width: 0; }
+}

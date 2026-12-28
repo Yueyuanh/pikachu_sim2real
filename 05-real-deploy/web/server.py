@@ -172,6 +172,9 @@ class RealDeployWebServer:
                     ctype, _ = mimetypes.guess_type(str(fpath))
                     self._send_bytes(200, fpath.read_bytes(), (ctype or "application/octet-stream") + "; charset=utf-8")
                 except Exception as exc:
+                    if wb.runtime is not None:
+                        wb.runtime.blackbox.log_event("ERROR", "web_get", f"GET {path}: {exc}", exc=exc)
+                        wb.runtime.blackbox.flush_software_log_async()
                     self._send_json(500, {"ok": False, "error": str(exc)})
 
             def do_POST(self) -> None:  # noqa: N802
@@ -197,6 +200,9 @@ class RealDeployWebServer:
                     finally:
                         srv._commands.release()
                 except Exception as exc:
+                    if wb.runtime is not None:
+                        wb.runtime.blackbox.log_event("ERROR", "web_post", f"POST {path}: {exc}", exc=exc)
+                        wb.runtime.blackbox.flush_software_log_async()
                     self._send_json(400, {"ok": False, "error": str(exc)})
 
             def _dispatch(self, path, data, client):

@@ -69,16 +69,18 @@ def test_web_workbench_l0_to_l4_flows(tmp_path):
             assert img_bytes[:3] == b"\xff\xd8\xff" and len(img_bytes) > 4000, f"Invalid JPEG from {rpath}"
 
         code, rehearsal = _http(port, "POST", "/api/l0/rehearsal", {})
-        # BUG-097: unpowered tail motion must block real deployment rehearsal.
-        assert code == 200 and not rehearsal["passed"], rehearsal
-        assert "tail_pitch" in rehearsal["reason"] and "软限位" in rehearsal["reason"]
-        assert rehearsal["phase"] == "原地平衡" and not rehearsal["walks"]
+        assert code == 200 and rehearsal["passed"], rehearsal
         assert rehearsal["static_err_deg"] <= 5
 
         # Connect local sim backend
         code, res = _http(port, "POST", "/api/connect", {"target": "sim", "servo_mode": "hold_zero"})
         assert code == 200 and res["ok"] is True
 
+        code, shadow = _http(port, "POST", "/api/runtime/action", {"action": "shadow_eval", "duration_s": .3})
+        assert code == 200 and shadow["shadow_eval"]["valid_frames"] == 15, shadow
+        code, state = _http(port, "GET", "/api/state")
+        assert state["shadow_eval"]["safety_trips"] == 0
+        assert state["telemetry"]["fsm"]["state"] == "IDLE"
         # Device status is populated by connect, with no manual scan.
         code, state = _http(port, "GET", "/api/state")
         l1 = state["l1"]
@@ -108,11 +110,11 @@ def test_web_workbench_l0_to_l4_flows(tmp_path):
         assert code == 200
         assert "270" in sc["detail"]["record"]["servo_scale"]["best_match"]
 
-        # L3 static biped / crawl_clamped pose
+        # L3 static biped / crawl pose
         code, _ = _http(port, "POST", "/api/stage", {"stage": "L3"})
         assert code == 200
-        code, st_up = _http(port, "POST", "/api/runtime/action", {"action": "stand_up", "pose_name": "crawl_clamped", "duration_s": 1.0})
-        assert code == 200 and st_up["pose_name"] == "crawl_clamped" and len(st_up["overflows"]) == 5
+        code, st_up = _http(port, "POST", "/api/runtime/action", {"action": "stand_up", "pose_name": "crawl", "duration_s": 1.0})
+        assert code == 200 and st_up["pose_name"] == "crawl" and len(st_up["overflows"]) == 0
 
         # E-STOP from anywhere
         code, estop = _http(port, "POST", "/api/estop", {"reason": "web test"})

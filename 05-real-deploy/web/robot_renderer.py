@@ -186,6 +186,12 @@ class RobotXmlRenderer:
         headlight.set("ambient", "0.42 0.44 0.48")
         headlight.set("specular", "0.18 0.18 0.22")
 
+        # Remove physical tail geometry so rendered previews match the tailless model
+        for body_el in root.iter("body"):
+            if body_el.attrib.get("name", "").startswith("tail_"):
+                for geom_el in list(body_el.findall("geom")):
+                    body_el.remove(geom_el)
+
         # Apply Pikachu limb colors directly to visual geoms
         for geom in root.iter("geom"):
             gname = geom.attrib.get("name", "")
@@ -305,7 +311,7 @@ class RobotXmlRenderer:
             # Override the target joint angle for low / pos / high reference poses
             adr_t = qpos_adr.get(jname)
             if adr_t is not None and pose != "live":
-                lo, hi = j.soft_limit_rad
+                lo, hi = j.jnt_range_rad
                 if pose == "low":
                     data.qpos[adr_t] = lo
                 elif pose in ("pos", "high"):
@@ -324,9 +330,12 @@ class RobotXmlRenderer:
                 if model.body_parentid[child] in scope:
                     scope.add(child)
             moving = [gid for body in scope for gid in body_geoms.get(body, [])]
-            # tail_yaw_policy_stub has an axis but no separate mesh.
-            if not selected:
-                moving = body_geoms[model.body_parentid[bid]]
+            # Stub bodies (e.g. tailless tail_pitch_link / tail_yaw_policy_stub) have no mesh.
+            if not moving:
+                anc = model.body_parentid[bid]
+                while anc > 0 and not body_geoms.get(anc):
+                    anc = model.body_parentid[anc]
+                moving = body_geoms.get(anc, list(ids))
             model.geom_rgba[ids, :3] = [0.46, 0.56, 0.68]
             model.geom_rgba[ids, 3] = 0.16
             model.geom_rgba[moving] = [0.16, 0.44, 0.76, 0.65]
@@ -342,8 +351,8 @@ class RobotXmlRenderer:
 
         elif kind == "pose":
             pname = str(params.get("pose_name", "biped"))
-            if pname == "crawl_clamped":
-                q_vec, _ = self.cfg.compute_crawl_pose(clamped=True)
+            if pname in ("crawl", "crawl_clamped"):
+                q_vec, _ = self.cfg.compute_crawl_pose()
                 data.qpos[0:3] = [0.0, 0.0, 0.226]
                 data.qpos[3:7] = [0.76484219, 0.0, 0.64421769, 0.0]
             elif pname == "live" and params.get("q_policy") is not None:

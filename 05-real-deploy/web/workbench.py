@@ -18,7 +18,7 @@ from preflight.rehearsal import run_rehearsal  # noqa: E402
 from preflight.stamp import verify_stamp, write_stamp  # noqa: E402
 from runtime.config import DeployConfig, load_deploy_config  # noqa: E402
 from runtime.control_loop import DeployRuntime  # noqa: E402
-from runtime.hardware_io import push_twin_mirror_frame  # noqa: E402
+from runtime.hardware_io import RealHardwareTransport, push_twin_mirror_frame  # noqa: E402
 from telemetry.replay_compare import summarize_recording  # noqa: E402
 
 
@@ -61,7 +61,7 @@ class RealDeployWorkbench:
         self._last_stamp_check: tuple[bool, dict[str, Any]] | None = None
 
         if root:
-            self.last_message = "管理员直达 L4 · 未运行分级验收 · 请手动选择并连接目标"
+            self.last_message = "直达 L4 · 请手动选择并连接目标"
         elif run_initial_l0:
             try:
                 self.l0_result = run_l0_audit(self.cfg, run_contract_script=False)
@@ -73,6 +73,7 @@ class RealDeployWorkbench:
     # ------------------------------------------------------------------
     def _reset_checks(self) -> None:
         self.l1_scan = None
+        self.last_shadow_eval = None
         self.imu_align.reset()
         self.joint_align = JointAlignmentWizard(self.cfg)
         self.l3_safety_confirmed = False
@@ -115,12 +116,14 @@ class RealDeployWorkbench:
             raise RuntimeError("实机仅在 L3/L4 允许现场操作")
         if self.root and self.active_stage == "L4":
             if action not in ("damping", "stand_up", "rl_policy") or not self.l3_safety_confirmed:
-                raise RuntimeError("管理员模式只允许现场确认后的双足接管")
+                raise RuntimeError("直达模式请先确认现场防护，仅开放阻尼、静态和手动接管")
             if not self.l1_scan:
                 raise RuntimeError("请重新连接实机读取设备状态")
             self._check_live_devices(self.l1_scan)
             return
         self._check_before_motion()
+        if self.active_stage == "L4" and not (self._last_stamp_check and self._last_stamp_check[0]):
+            raise RuntimeError("请先在本次连接中完成 L3 静态验收")
         if not self.l3_safety_confirmed:
             raise RuntimeError("请先确认吊装和物理急停")
         if (action == "stand_up" and self.active_stage == "L3") or (action == "static_test" and self.active_stage != "L3"):
@@ -137,13 +140,6 @@ class RealDeployWorkbench:
                 raise RuntimeError("请在 L3 纯阻尼下测急停，失能反馈需小于 20 ms")
             if action != "micro_step" and len(rt.micro_passed) != len(self.cfg.dm_joints):
                 raise RuntimeError("请先完成 L3 全部电机单轴微动")
-        if self.active_stage == "L4":
-            if not self._last_stamp_check or not self._last_stamp_check[0]:
-                raise RuntimeError("请先完成本次连接的 L3 验收")
-            ok, info = verify_stamp(self.cfg)
-            if not ok:
-                self._last_stamp_check = (ok, info)
-                raise RuntimeError(info["reason"])
 
     def close(self) -> None:
         with self._lock:
@@ -203,8 +199,8 @@ class RealDeployWorkbench:
         try:
             rt.open()
             scan = run_l1_health_scan(self.cfg, rt.transport, read_registers=True)
-            if target == "real" and self.root:
-                self._check_live_devices(scan)
+            if target == "real" and self.root and scan["hardware_issues"]:
+                raise RuntimeError("设备异常，保持失能 · " + " · ".join(scan["hardware_issues"][:3]))
             self.l1_scan = scan
             if start_loops:
                 rt.start_loops()
@@ -237,6 +233,7 @@ class RealDeployWorkbench:
                    and rt.fsm.state.value == "DAMPING" and rt.fsm.micro_step is None
                    and self.l3_safety_confirmed)
         self.l3_safety_confirmed = False
+        self.last_shadow_eval = None
         self._last_stamp_check = None
         lat_ms = rt.emergency_stop(reason)
         if rt.disable_error:
@@ -270,10 +267,10 @@ class RealDeployWorkbench:
             if rt.transport.is_real_hardware:
                 if self.root:
                     raise RuntimeError("管理员实机连接仅开放 L4，切换向导请先断开")
-                if stage == "L4" and not (self._last_stamp_check and self._last_stamp_check[0]):
-                    raise RuntimeError("请先完成本次 L3 验收")
                 if stage == "L3":
                     self._check_before_motion()
+                if stage == "L4" and not (self._last_stamp_check and self._last_stamp_check[0]):
+                    raise RuntimeError("请先完成本次连接的 L3 静态验收")
                 if stage == "L0":
                     raise RuntimeError("请先断开实机再进行 L0 演练")
             if rt.fsm.state.is_armed and (stage in ("L1", "L2") or rt.transport.is_real_hardware):
@@ -289,6 +286,8 @@ class RealDeployWorkbench:
                 self.l3_safety_confirmed = False
                 self.l3_estop_test_ms = None
                 rt.micro_passed.clear()
+        if self.active_stage != stage:
+            self.last_shadow_eval = None
         self.active_stage = stage
         return {"ok": True, "stage": stage}
 
@@ -327,7 +326,7 @@ class RealDeployWorkbench:
         return rt
 
     def run_l1_scan(self) -> dict[str, Any]:
-        rt = self._readonly("L1")
+        rt = self._readonly("L4" if self.root else "L1")
         self.l1_scan = None
         res = run_l1_health_scan(self.cfg, rt.transport, read_registers=True)
         self.l1_scan = res
@@ -453,6 +452,9 @@ class RealDeployWorkbench:
                 self._last_stamp_check = None
             if act == "rl_policy" and self.active_stage != "L4":
                 raise RuntimeError("实机策略仅在 L4 手动接入")
+        if act in ("damping", "stand_up", "shadow_eval", "micro_step", "rl_policy") or (
+                act == "set_options" and ("servo_mode" in payload or "deploy_mode" in payload)):
+            self.last_shadow_eval = None
         if act == "set_options":
             if rt.fsm.state.is_armed and any(k in payload for k in ("torque_scale","servo_mode","deploy_mode")):
                 raise RuntimeError("请先失能再修改参数")
@@ -464,6 +466,8 @@ class RealDeployWorkbench:
                 raise ValueError("策略固定全增益，静态测试自动使用低刚度")
             if "mirror_twin" in payload:
                 rt.set_mirror_twin(bool(payload["mirror_twin"]))
+            if "bypass_policy_guard" in payload:
+                rt.set_bypass_policy_guard(bool(payload["bypass_policy_guard"]))
             return {"ok": True}
         if act == "damping":
             if rt.transport.is_real_hardware and not self.l3_safety_confirmed:
@@ -479,16 +483,28 @@ class RealDeployWorkbench:
             auto_rl = bool(payload.get("auto_enter_rl", False))
             tol_deg = float(payload.get("pose_tol_deg", 5.0))
             slow_pd = bool(payload.get("slow_pd_mode", False))
-            if auto_rl and self.cfg.auto_record_in_l4 and self.active_stage == "L4" and not rt.blackbox.is_recording:
-                rt.blackbox.start(target=rt.target, mode=rt.deploy_mode, servo_mode=rt.servo_mode, tag="l4_auto")
-            res = rt.enter_stand_up(
-                pose_name=pose,
-                duration_s=dur,
-                auto_enter_rl=auto_rl,
-                pose_tol_deg=tol_deg,
-                static_test=self.active_stage == "L3",
-                slow_pd_mode=slow_pd,
-            )
+            should_auto_rec = self.cfg.auto_record_in_l4 and (auto_rl or slow_pd or pose.startswith("crawl"))
+            started_here = False
+            if should_auto_rec and not rt.blackbox.is_recording:
+                tag = (
+                    "l4_auto" if auto_rl
+                    else ("l4_crawl_hold" if pose.startswith("crawl") else ("l4_biped_hold" if slow_pd else "l4_stand"))
+                )
+                rt.blackbox.start(target=rt.target, mode=rt.deploy_mode, servo_mode=rt.servo_mode, tag=tag)
+                started_here = True
+            try:
+                res = rt.enter_stand_up(
+                    pose_name=pose,
+                    duration_s=dur,
+                    auto_enter_rl=auto_rl,
+                    pose_tol_deg=tol_deg,
+                    static_test=self.active_stage == "L3",
+                    slow_pd_mode=slow_pd,
+                )
+            except Exception:
+                if started_here:
+                    rt.blackbox.request_flush(flush_reason="stand_up_aborted")
+                raise
             self.last_message = (
                 f"正在缓慢进入 {res['pose_name']} ({res.get('duration_s', '--')}s)，到位(±{tol_deg:.0f}°)后将自动切入 RL 控制"
                 if auto_rl
@@ -499,6 +515,8 @@ class RealDeployWorkbench:
             posture = str(payload.get("posture", "biped"))
             dur_s = float(payload.get("duration_s", 2.0))
             res_sh = rt.run_shadow_inference_eval(posture=posture, duration_s=dur_s)
+            if self.runtime is not rt or rt.fsm.state.value in ("E_STOP", "DAMPING_LATCHED"):
+                raise RuntimeError("状态变化，已丢弃过期的评估结果")
             self.last_shadow_eval = res_sh
             self.last_message = f"开环影子推理 [{res_sh['verdict']}]：{res_sh['headline']}"
             return {"ok": True, "shadow_eval": res_sh}
@@ -510,9 +528,9 @@ class RealDeployWorkbench:
             self.last_message = f"L3 单轴微动测试: {jname} (±{res['amp_deg']:.1f}°)"
             return {"ok": True, **res}
         if act == "rl_policy":
-            if self.cfg.auto_record_in_l4 and self.active_stage == "L4" and not rt.blackbox.is_recording:
+            if self.cfg.auto_record_in_l4 and not rt.blackbox.is_recording:
                 rt.blackbox.start(target=rt.target, mode=rt.deploy_mode, servo_mode=rt.servo_mode, tag="l4_auto")
-            res_rl = rt.enter_rl_policy(require_static_pose=True)
+            res_rl = rt.enter_rl_policy(require_static_pose=True, posture=payload.get("posture"))
             self.last_message = f"RL 策略已接管 (posture={res_rl['start_posture']}, mode={rt.deploy_mode}, servo={rt.servo_mode}, scale={rt.torque_scale})"
             return {"ok": True, **res_rl}
         if act in ("gamepad_refresh", "gamepad_tuning") and rt.transport.is_real_hardware and rt.fsm.state.value == "RL_POLICY":
@@ -582,6 +600,8 @@ class RealDeployWorkbench:
         stages["L3"].update(estop_latency_ms=self.l3_estop_test_ms, micro_passed=sorted(rt.micro_passed))
         doc = write_stamp(self.cfg, stages=stages, notes=str(payload.get("notes", "")))
         self._last_stamp_check = verify_stamp(self.cfg)
+        if not self._last_stamp_check[0]:
+            raise RuntimeError(self._last_stamp_check[1]["reason"])
         self.last_message = f"已生成 preflight_pass.json（all_required_passed={doc['all_required_passed']}）"
         return {"ok": True, "stamp": doc}
 
@@ -633,7 +653,7 @@ class RealDeployWorkbench:
 
         if tel and self.active_stage == "L1" and tel["imu"]["online"]:
             tel["imu"]["relative_deg"] = _quat_to_rpy_deg(self.imu_align.relative_quat(tel["imu"]["quat_wxyz"]))
-        _, crawl_overflows = self.cfg.compute_crawl_pose(clamped=True)
+        _, crawl_overflows = self.cfg.compute_crawl_pose()
         return {
             "stage": self.active_stage,
             "connected": rt is not None,
@@ -647,6 +667,7 @@ class RealDeployWorkbench:
             "bundle_id": self.cfg.bundle_id,
             "pace_version": self.cfg.pace_version,
             "low_level_freq_hz": self.cfg.low_level_freq_hz,
+            "servo_stop_wait_ms": round(1000 * RealHardwareTransport.SERVO_WRITE_ACK_WAIT_S * len(self.cfg.servo_joints), 2),
             "policy_freq_hz": self.cfg.policy_freq_hz,
             "stamp": {"ok": stamp_ok, "reason": stamp_info.get("reason", "")},
             "l0": self.l0_result,
