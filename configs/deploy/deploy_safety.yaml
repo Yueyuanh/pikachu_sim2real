@@ -2,7 +2,7 @@
 # Pikachu V038 真机部署安全与看门狗参数配置（Stage 05 · Real Deploy SSOT）
 # -----------------------------------------------------------------------------
 # 【重要】各关节 kp / kd / default_joint_pos / action_scale / effort_limit_nm
-# 唯一真源为：03-model-bridge/imported/v038_pace_v3/policy_meta.yaml
+# 唯一真源为：03-model-bridge/imported/v038_pace_v4/policy_meta.yaml（双足 V4 R08，四足/过渡复用 V3）
 #   - DM4310 / DM4310P (18颗): kp=8.709,  kd=0.554, effort_limit=10.0 N·m (MIT 12.5/30/10)
 #   - DM3507 (2颗, arm_yaw) : kp=11.650, kd=0.742, effort_limit=5.0  N·m (MIT 12.566/50/5)
 #   - head_yaw (DSPower BAM): kp=80.0,   kd=0.40,  effort_limit=2.0  N·m (内部位置环)
@@ -10,9 +10,9 @@
 # =============================================================================
 
 policy:
-  bundle_id: "v038_pace_v3"
-  bundle_dir: "03-model-bridge/imported/v038_pace_v3"
-  policy_meta_ssot: "03-model-bridge/imported/v038_pace_v3/policy_meta.yaml"
+  bundle_id: "v038_pace_v4"
+  bundle_dir: "03-model-bridge/imported/v038_pace_v4"
+  policy_meta_ssot: "03-model-bridge/imported/v038_pace_v4/policy_meta.yaml"
   gains_source: "policy_meta"        # 禁止在本文件重复硬编码 RL PD 增益 / action_scale
 
 runtime:

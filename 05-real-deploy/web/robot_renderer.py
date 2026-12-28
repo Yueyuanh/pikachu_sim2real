@@ -141,12 +141,18 @@ class RobotXmlRenderer:
 
     def _build_bright_model(self):
         import mujoco
+        import yaml
 
-        scene_xml = (self.cfg.bundle_dir / "scene.xml").resolve()
+        meta_path = self.cfg.bundle_dir / "policy_meta.yaml"
+        scene_rel = "scene.xml"
+        if meta_path.is_file():
+            meta = yaml.safe_load(meta_path.read_text(encoding="utf-8")) or {}
+            scene_rel = str(meta.get("scene_xml", "scene.xml"))
+        scene_xml = (self.cfg.bundle_dir / scene_rel).resolve()
         root = ET.fromstring(scene_xml.read_text(encoding="utf-8"))
         compiler = root.find("compiler")
         if compiler is not None:
-            compiler.set("meshdir", str((self.cfg.bundle_dir / "meshes").resolve()))
+            compiler.set("meshdir", str((scene_xml.parent / "meshes").resolve()))
 
         # Bright Apple studio skybox & crisp lighting
         asset = root.find("asset")

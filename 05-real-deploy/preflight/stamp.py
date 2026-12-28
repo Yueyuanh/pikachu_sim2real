@@ -12,6 +12,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from runtime._paths import DEPLOY_DIR, REPO_ROOT
 from runtime.config import DeployConfig, load_deploy_config
 
@@ -27,18 +29,31 @@ def _sha256(path: Path) -> str:
 
 
 def compute_tracked_hashes(cfg: DeployConfig) -> dict[str, str]:
+    meta_path = cfg.bundle_dir / "policy_meta.yaml"
+    meta: dict[str, Any] = (
+        yaml.safe_load(meta_path.read_text(encoding="utf-8")) or {}
+        if meta_path.is_file()
+        else {}
+    )
+    scene_rel = meta.get("scene_xml", "scene.xml")
+    ctrls = meta.get("controllers", {}) if isinstance(meta.get("controllers"), dict) else {}
+
+    def _ctrl_path(name: str) -> Path:
+        rel = ctrls.get(name, {}).get("onnx_path", f"models/{name}.onnx")
+        return (cfg.bundle_dir / rel).resolve()
+
     tracked = [
         REPO_ROOT / "configs" / "robot_topology.yaml",
         REPO_ROOT / "configs" / "actuators" / "nominal_actuators.yaml",
         REPO_ROOT / "configs" / "deploy" / "deploy_safety.yaml",
         REPO_ROOT / "02-real2sim-pace" / "configs" / "joint_calibration.yaml",
         REPO_ROOT / "digital_twin" / "configs" / "real2twin_mapping.yaml",
-        cfg.bundle_dir / "policy_meta.yaml",
-        cfg.bundle_dir / "scene.xml",
-        cfg.bundle_dir / "models" / "biped.onnx",
-        cfg.bundle_dir / "models" / "crawl.onnx",
-        cfg.bundle_dir / "models" / "transition_down.onnx",
-        cfg.bundle_dir / "models" / "transition_up.onnx",
+        meta_path,
+        (cfg.bundle_dir / scene_rel).resolve(),
+        _ctrl_path("biped"),
+        _ctrl_path("crawl"),
+        _ctrl_path("transition_down"),
+        _ctrl_path("transition_up"),
     ]
     hashes: dict[str, str] = {}
     for p in tracked:

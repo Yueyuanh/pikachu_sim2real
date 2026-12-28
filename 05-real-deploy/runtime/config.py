@@ -6,8 +6,8 @@ Merges:
   - 02-real2sim-pace/configs/joint_calibration.yaml
   - digital_twin/configs/real2twin_mapping.yaml
   - digital_twin/configs/dspower_calibration.yaml
-  - 03-model-bridge/imported/v038_pace_v3/policy_meta.yaml   (SSOT for RL kp/kd/scale/effort)
-  - 03-model-bridge/imported/v038_pace_v3/scene.xml          (jnt_range & axis)
+  - 03-model-bridge/imported/v038_pace_v4/policy_meta.yaml   (SSOT for RL kp/kd/scale/effort; V4 R08 biped + V3 crawl/transitions)
+  - 03-model-bridge/imported/v038_pace_v3/scene.xml          (jnt_range & axis, referenced by policy_meta.yaml)
   - configs/deploy/deploy_safety.yaml                        (freq, watchdog, arbiter rules)
 """
 
@@ -32,7 +32,7 @@ JOINT_CAL_PATH = REPO_ROOT / "02-real2sim-pace" / "configs" / "joint_calibration
 REAL2TWIN_MAPPING_PATH = REPO_ROOT / "digital_twin" / "configs" / "real2twin_mapping.yaml"
 DSPOWER_CAL_PATH = REPO_ROOT / "digital_twin" / "configs" / "dspower_calibration.yaml"
 DEPLOY_SAFETY_PATH = REPO_ROOT / "configs" / "deploy" / "deploy_safety.yaml"
-DEFAULT_BUNDLE_DIR = REPO_ROOT / "03-model-bridge" / "imported" / "v038_pace_v3"
+DEFAULT_BUNDLE_DIR = REPO_ROOT / "03-model-bridge" / "imported" / "v038_pace_v4"
 
 ZH_NAMES: dict[str, str] = {
     "left_hip_pitch": "左髋俯仰",
@@ -286,7 +286,7 @@ def load_deploy_config(
     )
 
     if bundle_dir is None:
-        rel = deploy_raw.get("policy", {}).get("bundle_dir", "03-model-bridge/imported/v038_pace_v3")
+        rel = deploy_raw.get("policy", {}).get("bundle_dir", "03-model-bridge/imported/v038_pace_v4")
         bdir = (REPO_ROOT / rel).resolve()
     else:
         bdir = Path(bundle_dir).resolve()
