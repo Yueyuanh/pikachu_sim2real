@@ -1,10 +1,11 @@
-"""Tests for ObsAdapter parity, hold_zero masking, and V3 ONNX inference across all 4 models."""
+"""Tests for ObsAdapter parity, hold_zero masking, and V3/V4 ONNX inference across all 4 models."""
 
 from __future__ import annotations
 
 from pathlib import Path
 import sys
 import numpy as np
+import pytest
 
 DEPLOY_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(DEPLOY_DIR))
@@ -12,7 +13,7 @@ from runtime._paths import bootstrap_paths
 
 bootstrap_paths()
 
-from policy_core.bundle import load_bundle
+from policy_core.bundle import BUNDLE_DIRS, load_bundle
 from policy_core.math_utils import quat_apply
 from policy_core.observations import ObservationBuilder
 from policy_core.onnx_runner import OnnxPolicySession
@@ -21,9 +22,22 @@ from runtime.hardware_io import LocalSimTransport
 from runtime.obs_adapter import ObsAdapter
 
 
-def test_obs_adapter_and_all_four_v3_onnx_models():
-    cfg = load_deploy_config()
+@pytest.mark.parametrize("version", ["v3", "v4", "v4h15"])
+def test_obs_adapter_and_all_four_onnx_models(version):
+    cfg = load_deploy_config(bundle_dir=BUNDLE_DIRS[version])
     bundle = load_bundle(cfg.bundle_dir)
+    assert bundle.short_version == version
+    h = 15 if version == "v4h15" else 1
+    assert bundle.controllers["biped"].history_length == h
+    if version in ("v4", "v4h15"):
+        baseline = load_bundle(BUNDLE_DIRS["v3"])
+        assert bundle.controllers["biped"].onnx_path != baseline.controllers["biped"].onnx_path
+        assert bundle.controllers["biped"].experiment == ("V4-R08-extend1" if h == 1 else "V4-R07-extend15")
+        for mode in ("crawl", "transition_down", "transition_up"):
+            assert bundle.controllers[mode].onnx_path == baseline.controllers[mode].onnx_path
+        np.testing.assert_array_equal(
+            bundle.controllers["biped"].action_scale, baseline.controllers["biped"].action_scale
+        )
     adapter = ObsAdapter(cfg)
     builder = ObservationBuilder(bundle)
     sessions = {n: OnnxPolicySession(m.onnx_path, expected_action_dim=23) for n, m in bundle.controllers.items()}
@@ -49,18 +63,30 @@ def test_obs_adapter_and_all_four_v3_onnx_models():
             assert state_hz.joint_pos[j.policy_idx] == 0.0
             assert state_hz.joint_vel[j.policy_idx] == 0.0
 
-        # Verify all 4 V3 ONNX models run with finite 23-D output
+        # Verify all 4 ONNX models run with finite 23-D output
         cmd = np.zeros(3, dtype=np.float32)
         prev = np.zeros(23, dtype=np.float32)
         builder.motion_down.start(state, 0)
         builder.motion_up.start(state, 0)
-        for name, expected_dim in (("biped", 78), ("crawl", 80), ("transition_down", 124), ("transition_up", 124)):
+        for name, expected_dim in (("biped", 78 * h), ("crawl", 80), ("transition_down", 124), ("transition_up", 124)):
             obs = builder.build(name, state, cmd, prev)
             assert obs.shape == (expected_dim,)
             assert np.isfinite(obs).all()
             out = sessions[name](obs)
             assert out.shape == (23,)
             assert np.isfinite(out).all()
+        if h == 15:
+            # Only the newest command slot changes. Reset must drop the earlier episode.
+            cmd[0] = .15
+            obs = builder.build("biped", state, cmd, prev)
+            np.testing.assert_array_equal(obs[-45:-3], np.zeros(42))
+            np.testing.assert_array_equal(obs[-3:], cmd)
+            builder.reset()
+            initial = builder.build("biped", state, cmd, prev)
+            np.testing.assert_array_equal(initial[-45:], np.tile(cmd, 15))
+            single = ObservationBuilder(baseline).build("biped", state, cmd, prev)
+            blocks = np.split(single, [3, 6, 29, 52, 75])
+            np.testing.assert_array_equal(initial, np.concatenate([np.tile(x, 15) for x in blocks]))
     finally:
         transport.close()
 
