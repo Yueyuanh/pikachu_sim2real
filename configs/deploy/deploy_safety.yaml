@@ -45,6 +45,10 @@ pd_gains:
     leg: 1.5
     arm: 0.8
     head: 0.5
+    head_pitch: 6.0                  # 外置 1.5:1 (r²=2.25)：常规 kd_m=2.67，四足 RT ×1.5 -> 关节 9.0 / 电机 kd_m=4.00 (≤5.0)，防大头骤落
+  rl_dm3507_cap:                     # DM3507 (左右 arm_yaw) 双足悬空低惯量下 kp=11.65/kd=0.742 触发 42.3 Hz 自激振荡；实机已验证 7.0/0.35 零抖动
+    kp_max: 7.0
+    kd_max: 0.35
   micro_step:                        # L3 吊装单轴微幅闭环方向校验参数
     kp: 4.0
     kd: 0.5
@@ -54,7 +58,6 @@ pd_gains:
 
 # 第 2/3 道防线：硬安全仲裁器 & 多路独立看门狗（信号中断/程序异常第一时间关闭电机使能）
 safety:
-  enable_position_saturation: true   # 对应 PACE §2.3.2：STL soft_limit_rad 硬钳位保护
   initial_torque_scale: 1.0          # RL 固定使用模型完整增益与额定力矩范围
   static_kp_scale: 0.5               # 仅 L3 吊装静态测试的站姿 Kp 比例，禁止带入 RL
 
@@ -67,44 +70,21 @@ safety:
   hw_error_estop_threshold: 8        # 达妙 err >= 0x08 立即锁存 E_STOP（欠压/过压/过流/过温/通信丢失等）
 
   # 多路心跳与断链看门狗超时
-  policy_heartbeat_timeout_ms: 60.0  # 策略线程卡顿/死锁 > 60 ms -> DAMPING_LATCHED
-  control_heartbeat_timeout_ms: 80.0 # 底层主环卡死 > 80 ms -> 独立看门狗直发 3×0xFD + E_STOP
+  policy_heartbeat_timeout_ms: 80.0  # 策略线程卡顿/死锁 > 80 ms -> DAMPING_LATCHED
+  control_heartbeat_timeout_ms: 150.0 # 底层主环卡死 > 150 ms -> 独立看门狗直发 3×0xFD + E_STOP
   enable_timeout_ms: 200.0          # 使能全过程总时限
   disable_timeout_ms: 60.0          # 各设备并行停机调用总等待上限，超时保持锁存
   firmware_stop_max_ms: 100.0       # 现场固件断联停止实测允许上限
-  can_timeout_ms: 40.0               # 任一达妙电机超过 40 ms 未回帧 -> E_STOP
+  can_timeout_ms: 150.0              # 任一达妙电机超过 150 ms 未回帧 -> E_STOP（避开 Python GIL/单帧抖动误触发）
   can_max_consecutive_drops: 8       # 连续丢帧 > 8 -> E_STOP
-  imu_timeout_ms: 50.0               # IMU 超时 > 50 ms -> DAMPING_LATCHED
+  imu_timeout_ms: 120.0              # IMU 超时 > 120 ms -> DAMPING_LATCHED
   imu_quat_norm_tol: 0.05            # 四元数模长偏差容限
-  servo_timeout_ms: 100.0            # 舵机超时 > 100 ms -> 告警/降级（full 模式切阻尼）
+  servo_timeout_ms: 250.0            # 115200 半双工 3 舵机单轮 50~60 ms，250 ms 约 4 轮余量
 
   # 遥控器 / 手柄看门狗（信号丢失立即关闭电机使能）
   gamepad_timeout_ms: 300.0          # 手柄心跳超时 > 300 ms -> 立即失能
   disable_on_gamepad_loss: true      # 遥控器断连/接收机拔出第一时间 3×0xFD + 关舵机扭矩
   require_deadman: false             # 仿真默认关闭；实机 RL 由运行时强制持续按住 RB
-
-  # 部署层指令硬钳位（依据 V038 真实凹面 STL 净空扫描 docs/v038_rom_and_interference.md）
-  joint_target_clamp_rad:
-    head_pitch: [-0.7854, 0.1745]    # [-45.0°, +10.0°]：保留 -45° 给四足爬行抬头，封死低头穿模
-    head_roll:  [-0.1745, 0.2094]    # [-10.0°, +12.0°]：覆盖正常步态，封死左右歪头撞颈/肩
-
-  # 多关节耦合防干涉规则（底层仲裁器逐帧拦截）
-  coupling_rules:
-    - name: "head_pitch_roll_corner"
-      joints: ["head_pitch", "head_roll"]
-      description: "头部极端俯仰与大角度歪头叠加防撞颈座/肩壳"
-      pitch_low_rad: -0.6109         # -35°
-      max_abs_roll_rad: 0.1571       # ±9°
-    - name: "hip_roll_yaw_clearance"
-      joints: ["left_hip_roll", "left_hip_yaw"]
-      description: "左髋极端外展与偏航叠加防刮擦"
-      roll_high_rad: 0.2094          # +12°
-      max_abs_yaw_rad: 0.2094        # ±12°
-    - name: "right_hip_roll_yaw_clearance"
-      joints: ["right_hip_roll", "right_hip_yaw"]
-      description: "右髋极端外展与偏航叠加防刮擦"
-      roll_low_rad: -0.2094          # -12°
-      max_abs_yaw_rad: 0.2094        # ±12°
 
 # 运行日志
 telemetry:

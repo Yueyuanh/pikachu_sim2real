@@ -85,7 +85,29 @@ def test_hold_zero_inputs_for_each_actor_and_active_feedback():
             for term in terms[:terms.index("joint_pos")]:
                 offset += widths[term]
             for term in ("joint_pos", "joint_vel", "actions"):
-                assert np.all(obs[offset:offset + meta.action_dim][indices] == 0), (name, term)
+                if name in ("transition_down", "transition_up"):
+                    player = (
+                        rt.gated.obs_builder.motion_down
+                        if name == "transition_down"
+                        else rt.gated.obs_builder.motion_up
+                    )
+                    ref_q = player.joint_pos[player.frame]
+                    ref_dq = player.joint_vel[player.frame]
+                    if term == "joint_pos":
+                        expected = (ref_q - meta.default_joint_pos)[indices]
+                    elif term == "joint_vel":
+                        expected = ref_dq[indices]
+                    else:
+                        scale = meta.action_scale[indices]
+                        safe_scale = np.where(scale != 0.0, scale, 1.0)
+                        expected = np.where(
+                            scale != 0.0,
+                            (ref_q[indices] - meta.default_joint_pos[indices]) / safe_scale,
+                            0.0,
+                        )
+                    np.testing.assert_allclose(obs[offset:offset + meta.action_dim][indices], expected, atol=1e-5)
+                else:
+                    assert np.all(obs[offset:offset + meta.action_dim][indices] == 0), (name, term)
                 offset += meta.action_dim
             seen.add(name)
             return run(obs)
@@ -113,5 +135,146 @@ def test_hold_zero_inputs_for_each_actor_and_active_feedback():
             rt.step_policy_once()
             rt.step_policy_once()
         assert seen == set(rt.gated.sessions)
+    finally:
+        rt.stop()
+
+
+def test_real_hardware_unmounted_tail_neutral_and_shadow_crawl(tmp_path):
+    """Regression test for BUG-098 (unmounted tail OOD/tracking trip) and BUG-099 (crawl gravity sign & jitter)."""
+    from dataclasses import replace
+    from runtime.control_loop import DeployRuntime
+    from runtime.hardware_io import (
+        DmMotorState,
+        HardwareSnapshot,
+        ImuState,
+        RobotHardwareInterface,
+        ServoState,
+    )
+
+    cfg = replace(load_deploy_config(), recordings_dir=tmp_path)
+    bundle = load_bundle(cfg.bundle_dir)
+    crawl_def = bundle.controllers["crawl"].default_joint_pos
+
+    # Build a realistic real-hardware crawl snapshot: tail_pitch/tail_yaw hardcoded 0.0, head_yaw live (-0.10 rad)
+    q_real = crawl_def.astype(np.float32).copy()
+    head_yaw_idx = cfg.by_name["head_yaw"].policy_idx
+    tail_pitch_idx = cfg.by_name["tail_pitch"].policy_idx
+    tail_yaw_idx = cfg.by_name["tail_yaw"].policy_idx
+    q_real[head_yaw_idx] = -0.10
+    q_real[tail_pitch_idx] = 0.0
+    q_real[tail_yaw_idx] = 0.0
+    crawl_quat = np.array([0.7477, 0.0027, 0.6638, 0.0174], dtype=np.float64)
+    crawl_quat /= np.linalg.norm(crawl_quat)
+
+    def make_real_snap(ts: float) -> HardwareSnapshot:
+        return HardwareSnapshot(
+            timestamp_s=ts,
+            sim_time_s=ts,
+            q_policy=q_real.copy(),
+            dq_policy=np.zeros(23, dtype=np.float32),
+            tau_policy=np.zeros(23, dtype=np.float32),
+            t_mos_policy=np.full(23, 30.0, dtype=np.float32),
+            t_rotor_policy=np.full(23, 30.0, dtype=np.float32),
+            err_policy=np.zeros(23, dtype=np.int32),
+            online_policy=np.ones(23, dtype=bool),
+            dm_motors={j.name: DmMotorState(name=j.name, q=float(q_real[j.policy_idx]), online=True, age_ms=2.0) for j in cfg.dm_joints},
+            servos={j.name: ServoState(name=j.name, servo_id=int(j.servo_id or 0), q=float(q_real[j.policy_idx]), online=True, age_ms=5.0) for j in cfg.servo_joints},
+            imu=ImuState(quat_wxyz=crawl_quat.copy(), gyro_rad_s=np.zeros(3), acc_m_s2=np.array([-9.65, 0.25, 1.15]), rate_hz=100.0, online=True, age_ms=2.0),
+            source="real_hardware",
+        )
+
+    # 1) ObsAdapter: mask_unmounted_tail=True masks tail_pitch/tail_yaw, while full real_hardware
+    # with mask_unmounted_tail=False passes all 3 servos' live feedback.
+    adapter = ObsAdapter(cfg)
+    rstate_masked = adapter.build_robot_state(
+        make_real_snap(0.0),
+        step_index=0,
+        servo_mode="full",
+        active_default_pos=crawl_def,
+        mask_unmounted_tail=True,
+    )
+    assert set(rstate_masked.neutral_joint_indices) == {tail_pitch_idx, tail_yaw_idx}
+    assert np.isclose(rstate_masked.joint_pos[tail_pitch_idx], crawl_def[tail_pitch_idx])
+    assert np.isclose(rstate_masked.joint_pos[head_yaw_idx], -0.10)
+
+    rstate_live = adapter.build_robot_state(
+        make_real_snap(0.0),
+        step_index=0,
+        servo_mode="full",
+        active_default_pos=crawl_def,
+        mask_unmounted_tail=False,
+    )
+    assert rstate_live.neutral_joint_indices == ()
+    assert np.isclose(rstate_live.joint_pos[tail_pitch_idx], 0.0)
+    assert np.isclose(rstate_live.joint_pos[head_yaw_idx], -0.10)
+
+    # Non-real snapshot in full mode must NOT mask tail_pitch/tail_yaw
+    sim_snap = make_real_snap(0.0)
+    sim_snap.source = "local_sim"
+    sim_state = adapter.build_robot_state(
+        sim_snap, step_index=0, servo_mode="full", active_default_pos=crawl_def
+    )
+    assert sim_state.neutral_joint_indices == ()
+    assert sim_state.joint_pos[tail_pitch_idx] == 0.0
+
+    # Set tail_pitch to its crawl nominal pose for live all-3-servo shadow & policy parity check
+    q_real[tail_pitch_idx] = crawl_def[tail_pitch_idx]
+
+    # 2) DeployRuntime shadow crawl + live _step_policy on real_hardware transport in servo_mode="full"
+    class FakeRealTransport(RobotHardwareInterface):
+        backend_name = "real_hardware"
+        is_real_hardware = True
+
+        def __init__(self, c):
+            super().__init__(c)
+            self._t = 0.0
+
+        def open(self) -> None:
+            self._is_open = True
+
+        def close(self) -> None:
+            self._is_open = False
+
+        def read_snapshot(self) -> HardwareSnapshot:
+            self._t += 0.02
+            return make_real_snap(self._t)
+
+        def enable_motors(self, joint_names=None):
+            return []
+
+        def disable_all(self, repeats: int = 3) -> HardwareSnapshot:
+            return self.read_snapshot()
+
+    rt = DeployRuntime(
+        cfg,
+        transport=FakeRealTransport(cfg),
+        target="real",
+        deploy_mode="crawl-only",
+        servo_mode="full",
+        enable_gamepad=False,
+        install_process_hooks=False,
+    )
+    try:
+        rt.open()
+        # Shadow eval (BUG-098 + BUG-099)
+        res = rt.run_shadow_inference_eval(posture="crawl", duration_s=0.3, sample_hz=50.0)
+        assert res["all_finite"] is True
+        assert res["safety_trips"] == 0, res
+        assert res["imu_align_err_deg"] < 5.0, res
+        assert res["max_jitter_deg"] < 2.0, res
+        # Raw training crawl pose is within scene.xml joint limits (zero measured violations)
+        assert not res["measured_violations"], res
+        assert res["verdict"] in ("PASS", "WARN"), res
+        assert res["protected_frames"] == 0 and res["valid_frames"] == res["num_frames"]
+        assert res["startup_deg"] > res["max_jitter_deg"] and res["measured_step_deg"] == 0
+
+        # Live _step_policy in crawl mode must also stay unlatched across multiple frames
+        rt.gated._start_posture = "quad"
+        rt.safety_policy.restart()
+        for _ in range(10):
+            target, kp_s, _ = rt.step_policy_once()
+            assert kp_s == 1.0
+            assert not rt.safety_policy.monitor.latched, rt.safety_policy.monitor.reason
+            assert np.isfinite(target[tail_pitch_idx])
     finally:
         rt.stop()

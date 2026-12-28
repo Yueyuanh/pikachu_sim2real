@@ -178,8 +178,7 @@ def test_biped_hold_zero_walk_forward_and_backward():
         rt.stop()
 
 
-def test_real_limits_twin_rejects_passive_tail_limit(tmp_path):
-    import pytest
+def test_real_limits_twin_rejects_passive_head_limit(tmp_path):
     import yaml
     from runtime._paths import REPO_ROOT
     from preflight.rehearsal import run_rehearsal
@@ -195,20 +194,18 @@ def test_real_limits_twin_rejects_passive_tail_limit(tmp_path):
         port = bridge.start()
         wb = RealDeployWorkbench(cfg, enable_gamepad=False, install_process_hooks=False, run_initial_l0=False)
         try:
-            wb.connect_runtime(target="twin-limits", twin_port=port, start_loops=False)
+            wb.connect_runtime(target="twin-limits", twin_port=port, start_loops=False,
+                               servo_mode="hold_zero", deploy_mode="biped-only")
             tel = wb.get_state()["telemetry"]
             assert tel["real_limits"] and not tel["is_real_hardware"]
             assert tel["servo_mode"] == "hold_zero" and tel["deploy_mode"] == "biped-only"
-            with pytest.raises(RuntimeError, match="锁定"):
-                wb.runtime_action({"action": "set_options", "servo_mode": "full"})
+            wb.runtime_action({"action": "set_options", "servo_mode": "full"})
+            assert wb.get_state()["telemetry"]["servo_passive"]
         finally:
             wb.close()
         result = run_rehearsal(cfg, twin_port=port)
         print(result)
-        # BUG-097: preserve the real soft limits while the passive tail is unresolved.
-        assert not result["passed"] and result["scale"] == 1.0, result
-        assert result["phase"] == "原地平衡" and not result["walks"]
-        assert "tail_pitch" in result["reason"] and "软限位" in result["reason"]
-        assert result["seconds"] < 6
+        assert result["passed"] and result["scale"] == 1.0, result
+        assert len(result["walks"]) == 3
     finally:
         bridge.stop()

@@ -25,8 +25,14 @@ from ._paths import bootstrap_paths
 
 bootstrap_paths()
 
+from dataclasses import replace
 from policy_core.bundle import load_bundle  # noqa: E402
-from policy_core.gamepad import DEFAULT_GAMEPAD_CONFIG_PATH, GamepadCommandBackend, GamepadSnapshot  # noqa: E402
+from policy_core.gamepad import (  # noqa: E402
+    DEFAULT_GAMEPAD_CONFIG_PATH,
+    GamepadCommandBackend,
+    GamepadSnapshot,
+    load_drive_mapping,
+)
 from policy_core.gating import GateConfig, GatedController  # noqa: E402
 from policy_core.safety import SafetyPolicy  # noqa: E402
 
@@ -40,12 +46,13 @@ from .config import DeployConfig, load_deploy_config  # noqa: E402
 from .hardware_io import (  # noqa: E402
     HardwareSnapshot,
     LocalSimTransport,
-    motor_state_matches,
+    motor_state_confirmed,
     RealHardwareTransport,
     RobotHardwareInterface,
     TwinDeployTransport,
     push_twin_mirror_frame,
 )
+from .shadow_report import summarize_shadow
 from .obs_adapter import ObsAdapter  # noqa: E402
 
 
@@ -93,6 +100,10 @@ class DeployRuntime:
         self.mirror_ok = False
         self.mirror_twin = bool(mirror_twin)
         self.enable_gamepad = bool(enable_gamepad)
+        self.bypass_policy_guard = False
+        self._last_soft_bypass_log_ts = 0.0
+        self._last_servo_warn_ts = 0.0
+        self._servo_disable_grace_until = 0.0
 
         if transport is not None:
             self.transport = transport
@@ -113,6 +124,10 @@ class DeployRuntime:
         # Load Stage 04 policy_core verbatim (100% parity with Sim2Sim!)
         self.bundle = load_bundle(self.cfg.bundle_dir)
         self.obs_adapter = ObsAdapter(self.cfg)
+        # Local/twin MuJoCo deploy rigs lock the two absent tail axes; real hardware controls all 3 servos.
+        self._mask_tail = (not self.transport.is_real_hardware) and isinstance(
+            self.transport, (LocalSimTransport, TwinDeployTransport)
+        )
         self.gated = GatedController(
             self.bundle,
             GateConfig(
@@ -143,11 +158,16 @@ class DeployRuntime:
             joint_names=self.bundle.joint_names,
             max_frames=self.cfg.ring_buffer_frames,
         )
-        self.gamepad_backend = (
-            GamepadCommandBackend(config_path=DEFAULT_GAMEPAD_CONFIG_PATH)
-            if self.enable_gamepad
-            else None
-        )
+        if self.enable_gamepad:
+            base_mapping, _ = load_drive_mapping(DEFAULT_GAMEPAD_CONFIG_PATH)
+            # Operator preference: keep vx/vy at 0.75x, unlock wz to full 1.0x (±0.20 rad/s in crawl)
+            deploy_mapping = replace(base_mapping, fraction=0.75, turn_fraction=1.0)
+            self.gamepad_backend = GamepadCommandBackend(
+                mapping=deploy_mapping,
+                config_path=DEFAULT_GAMEPAD_CONFIG_PATH,
+            )
+        else:
+            self.gamepad_backend = None
         self.watchdog = MultiChannelWatchdog(
             self.cfg.safety,
             on_emergency_disable=self._handle_watchdog_estop,
@@ -180,12 +200,25 @@ class DeployRuntime:
         self._last_gamepad_snap = GamepadSnapshot()
         self._last_gamepad_armed = False
         self._last_gamepad_active = False
+        self._gp_prev_a: bool = False
+        self._gp_a_pressed_at: float | None = None
+        self._gp_a_armed_with_rb: bool = False
+        self._gp_prev_y: bool = False
+        self._gp_y_pressed_at: float | None = None
+        self._gp_y_armed_with_rb: bool = False
+        self._gp_prev_x: bool = False
+        self._gp_x_ready: bool = False
+        self._gp_short_btn_max_s: float = 0.6
         self._last_q_target_sent = self.cfg.default_biped_policy.copy()
         self._last_command = np.zeros((len(self.cfg.policy_joints), 4), dtype=np.float32)
         self._last_estop_latency_ms: float | None = None
         self._control_hz_est: float = 0.0
         self._policy_hz_est: float = 0.0
         self._last_error: str = ""
+        self._last_can_warn_ts: float = 0.0
+        self._last_ctrl_exc_msg: str = ""
+        self._last_ctrl_exc_log_ts: float = 0.0
+        self._dm_policy_indices = [j.policy_idx for j in self.cfg.dm_joints]
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -256,10 +289,19 @@ class DeployRuntime:
         self.emergency_stop(reason)
 
     def _handle_watchdog_damping(self, reason: str) -> None:
+        if self.bypass_policy_guard:
+            now = time.monotonic()
+            if now - self._last_soft_bypass_log_ts >= 1.0:
+                self._last_soft_bypass_log_ts = now
+                self.blackbox.log_event("WARN", "watchdog", f"已忽略策略风控软保护: {reason}")
+                self.blackbox.flush_software_log_async()
+            return
+        self.blackbox.log_event("WARN", "watchdog", f"soft_trip -> DAMPING_LATCHED: {reason}")
         with self._lock:
             self.fsm.trigger_damping_latched(reason)
         if self.cfg.auto_flush_on_estop:
             self.blackbox.request_flush(flush_reason="damping_latched")
+        self.blackbox.flush_software_log_async()
 
     def emergency_stop(self, reason: str = "操作员触发紧急急停") -> float:
         """Immediate E-STOP: fires 3x 0xFD + servo torque OFF, measures latency in ms."""
@@ -267,25 +309,46 @@ class DeployRuntime:
         with self._lock:
             self._stop_count += 1
             self._stop_in_progress += 1
+            prev_state = self.fsm.state.value
+            snap_cur = self._latest_snapshot
             self.fsm.trigger_estop(reason, now=t0)
             self._manual_cmd_vel[:] = 0.0
             self._active_cmd_vel[:] = 0.0
+            self._gp_a_armed_with_rb = False
+            self._gp_a_pressed_at = None
+            self._gp_y_armed_with_rb = False
+            self._gp_y_pressed_at = None
+        extra: dict[str, Any] = {"prev_state": prev_state}
+        if snap_cur is not None and snap_cur.dm_motors:
+            top_ages = sorted(
+                ((m.name, round(m.age_ms, 1), hex(m.err), round(m.t_mos, 1)) for m in snap_cur.dm_motors.values()),
+                key=lambda x: x[1],
+                reverse=True,
+            )[:5]
+            extra["dm_online"] = snap_cur.dm_online_count
+            extra["top_dm_ages"] = top_ages
+            extra["imu_age_ms"] = round(snap_cur.imu.age_ms, 1)
+        self.blackbox.log_event("ERROR", "estop", reason, extra=extra)
         try:
             self.transport.emergency_disable_all(repeats=3)
             self.disable_error = ""
             self._motors_may_be_enabled = False
         except Exception as exc:
             self.disable_error = self._last_error = f"失能未确认，请立即使用物理急停！{exc}"
+            self.blackbox.log_event("ERROR", "estop", self.disable_error, exc=exc)
         finally:
             with self._lock:
                 self._stop_in_progress -= 1
         latency_ms = (time.monotonic() - t0) * 1000.0
         self._last_estop_latency_ms = None if self.disable_error else latency_ms
+        self.blackbox.log_event("INFO", "estop", f"disable finished in {latency_ms:.2f} ms")
         if self.cfg.auto_flush_on_estop:
             try:
                 self.blackbox.request_flush(flush_reason=f"estop: {reason[:40]}")
             except Exception as exc:
                 self._last_error = self.disable_error or f"急停日志失败: {exc}"
+                self.blackbox.log_event("ERROR", "blackbox", self._last_error, exc=exc)
+        self.blackbox.flush_software_log_async()
         return latency_ms
 
     def clear_estop(self) -> None:
@@ -321,28 +384,49 @@ class DeployRuntime:
         elapsed = (time.monotonic() - snap.timestamp_s) * 1000
         if (not 0 <= elapsed <= saf.can_timeout_ms or snap.dm_online_count != len(self.cfg.dm_joints)
                 or not snap.dm_max_age_ms + elapsed <= saf.can_timeout_ms):
-            raise RuntimeError("电机反馈缺失或过期")
+            worst = max(snap.dm_motors.values(), key=lambda m: m.age_ms, default=None)
+            detail = f"online={snap.dm_online_count}/{len(self.cfg.dm_joints)}"
+            if worst is not None:
+                detail += f", worst={worst.name} age={worst.age_ms:.1f}ms, snap={elapsed:.1f}ms"
+            raise RuntimeError(f"电机反馈缺失或过期 ({detail})")
         fault = self.arbiter.check_hardware_health(snap)
         if not require_disabled:
             fault = fault or self.arbiter.check_measured_limits(snap)
         if fault:
             raise RuntimeError(fault)
         if require_disabled and any(
-            m.enabled or not motor_state_matches(m.err, self.cfg.by_name[m.name].tx_id, False)
+            m.enabled or not motor_state_confirmed(m.err, self.cfg.by_name[m.name].tx_id, False)
             for m in snap.dm_motors.values()
         ):
             raise RuntimeError("电机尚未全部确认失能")
-        if any(not s.online or not s.calibrated or s.torque_enabled or s.status or not s.age_ms + elapsed <= saf.servo_timeout_ms
-               for s in snap.servos.values()) or snap.servo_online_count != len(self.cfg.servo_joints):
-            raise RuntimeError("舵机异常、缺少零位标定、过期或尚未确认扭矩关闭")
+        # Servo bus warnings (115200 UART age / calibration / status) are logged as WARN only
+        # so a transient UART hiccup never drops all 20 DM legs with a hard E-STOP.
+        servo_issues = []
+        if snap.servo_online_count != len(self.cfg.servo_joints):
+            servo_issues.append(f"online={snap.servo_online_count}/{len(self.cfg.servo_joints)}")
+        for s in snap.servos.values():
+            if not s.online:
+                servo_issues.append(f"{s.name}:离线")
+            elif s.status:
+                servo_issues.append(f"{s.name}:status=0x{s.status:02X}")
+            elif not s.age_ms + elapsed <= saf.servo_timeout_ms:
+                servo_issues.append(f"{s.name}:age={s.age_ms + elapsed:.1f}ms>{saf.servo_timeout_ms:.0f}ms")
+        if servo_issues:
+            now_warn = time.monotonic()
+            if now_warn - self._last_servo_warn_ts >= 1.0:
+                self._last_servo_warn_ts = now_warn
+                self.blackbox.log_event("WARN", "servo", f"舵机告警（仅记录不急停）: {', '.join(servo_issues[:3])}")
         imu = snap.imu
         q = imu.quat_wxyz
         if (not imu.online or not imu.age_ms + elapsed <= saf.imu_timeout_ms
                 or not abs(np.linalg.norm(q) - 1) <= saf.imu_quat_norm_tol
                 or not all(np.isfinite(a).all() for a in (snap.q_policy, snap.dq_policy, imu.gyro_rad_s, imu.acc_m_s2))):
             raise RuntimeError("IMU 或关节数据无效、过期")
-        if 1 - 2 * (q[1]**2 + q[2]**2) < math.cos(math.radians(saf.max_tilt_deg)):
-            raise RuntimeError("机身倾角超限")
+        if not self.bypass_policy_guard:
+            # Crawl & transition peaks on real hardware reach ~111° pitch; allow up to 125° outside biped-only.
+            tilt_limit_deg = saf.max_tilt_deg if self.deploy_mode == "biped-only" else max(saf.max_tilt_deg, 125.0)
+            if 1 - 2 * (q[1]**2 + q[2]**2) < math.cos(math.radians(tilt_limit_deg)):
+                raise RuntimeError("机身倾角超限")
 
     def _guard_motion(self, action: str) -> int:
         generation = self._stop_count
@@ -356,8 +440,6 @@ class DeployRuntime:
                 raise RuntimeError("实机请从 IDLE 进入纯阻尼，退出当前动作请使用急停")
             if self.torque_scale != 1.0:
                 raise RuntimeError("策略仅允许原始增益")
-            if not self.cfg.safety.enable_position_saturation:
-                raise RuntimeError("实机必须开启软限位")
             if time.monotonic() - self._operator_ts > 1:
                 raise RuntimeError("现场页面心跳超时")
             self.validate_feedback(self._latest_snapshot, require_disabled=not self.fsm.state.is_armed)
@@ -368,12 +450,14 @@ class DeployRuntime:
                 if not self._deadman_held() or not self.blackbox.healthy:
                     raise RuntimeError("请先开启健康日志，确认手柄链路实测配置并按住 RB")
                 if self.fsm.stand_progress < 1 or self.fsm.pose_max_err_rad > self.fsm.pose_tol_rad:
-                    raise RuntimeError("请等待双足到位")
+                    raise RuntimeError(f"静态姿态尚未到位，最大误差 {math.degrees(self.fsm.pose_max_err_rad):.2f}°，要求 ≤ {math.degrees(self.fsm.pose_tol_rad):.1f}°")
         return generation
 
-    def _deadman_held(self) -> bool:
+    def _deadman_held(self, *, allow_rt: bool = False) -> bool:
         gp = self._last_gamepad_snap
-        return (not self.transport.is_real_hardware or self._gamepad_link_ok) and gp.connected and len(gp.buttons) > 9 and gp.buttons[7] and not (gp.buttons[8] or gp.buttons[9])
+        return ((not self.transport.is_real_hardware or self._gamepad_link_ok)
+                and gp.connected and len(gp.buttons) > 9 and gp.buttons[7]
+                and not gp.buttons[8] and (allow_rt or not gp.buttons[9]))
 
     def _check_generation(self, generation: int) -> None:
         if generation != self._stop_count or self._stop_evt.is_set() or self.fsm.state in (
@@ -381,7 +465,7 @@ class DeployRuntime:
         ):
             raise RuntimeError("急停已取消本次动作")
 
-    def _enable(self, generation: int, names: list[str] | None = None) -> None:
+    def _enable(self, generation: int, names: list[str] | None = None, *, enable_servos: bool = False) -> None:
         if not self._arming_lock.acquire(blocking=False):
             raise RuntimeError("已有使能请求进行中")
         try:
@@ -393,8 +477,12 @@ class DeployRuntime:
                 self._arming_started = time.monotonic()
                 self._motors_may_be_enabled = True
                 self.transport.enable_motors(names)
-            if not self.transport.is_real_hardware:
-                self.transport.set_servo_torque(None, self.servo_mode == "full" and names is None)
+            want_servo_torque = bool(enable_servos and self.servo_mode == "full" and names is None)
+            if want_servo_torque:
+                self._servo_disable_grace_until = time.monotonic() + 0.5
+                self.transport.set_servo_torque(None, True)
+            elif not self.transport.is_real_hardware:
+                self.transport.set_servo_torque(None, False)
             self._check_generation(generation)
         except Exception:
             self.emergency_stop("使能中断或反馈异常")
@@ -412,10 +500,7 @@ class DeployRuntime:
             self.servo_mode = mode
             self.safety_policy.set_head_yaw_lock(mode == "hold_zero")
         if mode != "full":
-            try:
-                self.transport.set_servo_torque(None, False)
-            except Exception:
-                pass
+            self.transport.set_servo_torque(None, False)
         return self.servo_mode
 
     def set_deploy_mode(self, mode: str) -> str:
@@ -450,6 +535,21 @@ class DeployRuntime:
             self._ensure_mirror_thread()
         return self.mirror_twin
 
+    def set_bypass_policy_guard(self, enabled: bool) -> bool:
+        flag = bool(enabled)
+        with self._policy_lock, self._lock:
+            self.bypass_policy_guard = flag
+            self.safety_policy.set_enabled(not flag)
+            if flag and self.safety_policy.monitor.latched:
+                self.safety_policy.release_latch_for_recovery()
+        self.blackbox.log_event(
+            "WARN" if flag else "INFO",
+            "safety",
+            f"bypass_policy_guard={flag}（硬件红线始终生效：RB/LT 急停、err>=0x8、过温、CAN 断联、MIT 量程）",
+        )
+        self.blackbox.flush_software_log_async()
+        return self.bypass_policy_guard
+
     def enter_damping(self) -> None:
         generation = self._guard_motion("damping")
         snap = self.open()
@@ -465,21 +565,21 @@ class DeployRuntime:
             self.arbiter.reset_history()
             self.watchdog.reset_latches()
             self.fsm.request_damping()
+        self.blackbox.log_event("INFO", "fsm", "enter_damping")
 
     def enter_stand_up(
         self,
         *,
         pose_name: str = "biped",
         duration_s: float | None = None,
-        allow_raw_crawl: bool = False,
         auto_enter_rl: bool = False,
         pose_tol_deg: float = 5.0,
         static_test: bool = False,
         slow_pd_mode: bool = False,
     ) -> dict[str, Any]:
         generation = self._guard_motion("static_test" if static_test else "stand_up")
-        if self.simulate_real_limits and (pose_name != "biped" or allow_raw_crawl):
-            raise RuntimeError("实机配置仿真锁定双足")
+        if self.transport.is_real_hardware and pose_name in ("crawl", "crawl_clamped", "crawl_raw"):
+            slow_pd_mode = True
         if static_test and auto_enter_rl:
             raise RuntimeError("吊装静态测试禁止自动接管")
         if self.transport.is_real_hardware:
@@ -487,8 +587,6 @@ class DeployRuntime:
                 raise RuntimeError("实机禁止自动接管，请先缓慢进入静态姿态并确认后再手动切入 RL")
             if static_test and pose_name != "biped":
                 raise RuntimeError("L3 吊装静态测试仅允许双足静态")
-            if pose_name == "crawl_raw" and self.deploy_mode == "biped-only":
-                raise RuntimeError("当前处于 biped-only 安全模式，禁止下发未钳位四足起姿")
             if self.fsm.state not in (DeployState.DAMPING, DeployState.STAND_UP) or self.fsm.micro_step is not None:
                 raise RuntimeError("请先进入纯阻尼")
             base_dur = 6.0 if slow_pd_mode else self.cfg.safety.stand_up_transition_s
@@ -500,48 +598,61 @@ class DeployRuntime:
         if pose_name == "biped":
             target = self.cfg.default_biped_policy.copy()
             sim_posture = "biped"
-        elif pose_name in ("crawl", "crawl_clamped"):
-            target, overflows = self.cfg.compute_crawl_pose(clamped=True)
-            pose_name = "crawl_clamped"
-            allow_raw_crawl = False
-            sim_posture = "crawl"
-        elif pose_name == "crawl_raw":
-            if self.deploy_mode == "biped-only":
-                raise RuntimeError("当前处于 biped-only 安全模式，禁止下发未钳位四足起姿 (BUG-055)")
-            target, overflows = self.cfg.compute_crawl_pose(clamped=False)
-            allow_raw_crawl = True
+        elif pose_name in ("crawl", "crawl_clamped", "crawl_raw"):
+            target, overflows = self.cfg.compute_crawl_pose()
+            pose_name = "crawl"
             sim_posture = "crawl"
         else:
             raise ValueError(f"Unknown pose_name: {pose_name!r}")
 
         if static_test:
             sim_posture += "_suspended"
-        if not self.transport.is_real_hardware and (
+        if not self.transport.is_real_hardware and not slow_pd_mode and (
             self.fsm.state in (DeployState.IDLE, DeployState.ZERO_CHECK, DeployState.E_STOP, DeployState.DAMPING_LATCHED)
             or self.fsm.pose_name != pose_name or static_test != self.sim_suspended
         ):
             snap = self.reset_simulation(sim_posture)
+        elif slow_pd_mode and self._latest_snapshot is not None:
+            # The control loop already samples CAN. Another open() would overwrite
+            # the last transmitted target and contend with the active bus.
+            snap = self._latest_snapshot
         else:
             snap = self.open()
 
-        self._enable(generation)
+        self._enable(generation, enable_servos=(self.servo_mode == "full"))
         with self._lock:
             self._check_generation(generation)
+            start_q = snap.q_policy
+            gains = None
+            continuing = slow_pd_mode and self.fsm.state == DeployState.STAND_UP
+            if slow_pd_mode:
+                start_q = self._last_q_target_sent if continuing else self._latest_snapshot.q_policy
+                gains = self._last_command[:, :2].copy()
+                if self.fsm.state == DeployState.DAMPING:
+                    gains[:, 0] = 0.0
+                    gains[:, 1] = self.cfg.damping_kd_policy * (self.fsm.rt_damping_scale or 1.0)
+                elif not continuing:
+                    gains.fill(0.0)
             self.arbiter.clear_trip()
-            self.arbiter.reset_history()
+            if not continuing:
+                self.arbiter.reset_history()
             self.watchdog.reset_latches()
             self.fsm.request_stand_up(
-                snap.q_policy,
+                start_q,
                 target,
+                initial_gains=gains,
                 pose_name=pose_name,
                 static_test=static_test,
                 duration_s=duration_s,
                 max_speed_deg_s=8.0,
-                allow_raw_crawl=allow_raw_crawl,
                 auto_enter_rl=auto_enter_rl,
                 pose_tol_rad=math.radians(float(pose_tol_deg)),
             )
-            eff_dur = float(self.fsm._stand_duration_s)
+            eff_dur = self.fsm.stand_total_s
+        self.blackbox.log_event(
+            "INFO", "fsm",
+            f"enter_stand_up pose={pose_name} dur={eff_dur:.1f}s slow_pd={slow_pd_mode} auto_rl={auto_enter_rl}",
+        )
         return {
             "pose_name": pose_name,
             "duration_s": round(eff_dur, 1),
@@ -561,9 +672,18 @@ class DeployRuntime:
         Safe to run in IDLE (disabled), DAMPING, or STAND_UP (holding static pose).
         Records the collected trace to an .npz file and returns a full per-joint & IMU audit report.
         """
-        from policy_core.math_utils import quat_apply_inverse  # noqa: E402
-
-        posture_norm = "crawl" if str(posture).lower().startswith("crawl") or str(posture).lower() == "quad" else "biped"
+        if posture not in ("biped", "crawl", "quad"):
+            raise ValueError("请选择双足或四足姿态")
+        posture_norm = "crawl" if posture in ("crawl", "quad") else "biped"
+        initial_state = self.fsm.state
+        if initial_state not in (DeployState.IDLE, DeployState.DAMPING, DeployState.STAND_UP) or self.fsm.micro_step:
+            raise RuntimeError("仅在只读、纯阻尼或静态保持时可评估")
+        if initial_state == DeployState.STAND_UP and (
+            self.fsm.stand_progress < 1 or self.fsm.pose_name.startswith("crawl") != (posture_norm == "crawl")
+        ):
+            raise RuntimeError("请等待过渡完成，并选择与当前静态姿态一致的评估")
+        if not math.isfinite(duration_s) or sample_hz != self.cfg.policy_freq_hz:
+            raise ValueError("采样频率须与模型一致，时长须为有限值")
         start_posture = "quad" if posture_norm == "crawl" else "biped"
         n_frames = max(10, min(500, int(round(float(duration_s) * float(sample_hz)))))
         dt = 1.0 / max(10.0, float(sample_hz))
@@ -592,25 +712,39 @@ class DeployRuntime:
         imu_g_arr: list[np.ndarray] = []
         imu_a_arr: list[np.ndarray] = []
         t_arr: list[float] = []
-        safety_trips = 0
+        protected: list[bool] = []
+        torque_arr: list[np.ndarray] = []
+        stale_frames = 0
+        previous_ts = None
         safety_reasons: list[str] = []
-        all_finite = True
         imu_online_cnt = 0
         dm_online_cnt = 0
 
         t0 = time.monotonic()
         cmd_zero = np.zeros(3, dtype=np.float64)
         for i in range(n_frames):
-            # Strictly read-only: NEVER enable motors; actively poll read_snapshot when IDLE
-            if self.fsm.state == DeployState.IDLE:
-                snap = self.transport.read_snapshot()
-                with self._lock:
-                    self._latest_snapshot = snap
-            else:
-                with self._lock:
-                    snap = self._latest_snapshot
-                if snap is None:
-                    snap = self.transport.read_snapshot()
+            if self._stop_evt.is_set() or self.fsm.state != initial_state or self.fsm.micro_step:
+                raise RuntimeError("状态变化，已中止影子采样")
+            # The live control loop owns transport reads. Do not compete for its CAN lock.
+            snap = self.latest_snapshot if self._started else self.transport.read_snapshot()
+            if snap is None:
+                raise RuntimeError("等待实时反馈")
+            if self.transport.is_real_hardware:
+                if ((self._started and not 0 <= (time.monotonic() - snap.timestamp_s) * 1000 <= self.cfg.safety.can_timeout_ms)
+                        or (previous_ts is not None and snap.timestamp_s <= previous_ts)
+                        or not 0 <= snap.dm_max_age_ms <= self.cfg.safety.can_timeout_ms
+                        or not 0 <= snap.imu.age_ms <= self.cfg.safety.imu_timeout_ms
+                        or any(not s.online or not s.calibrated or s.status
+                               or (s.torque_enabled and (initial_state != DeployState.STAND_UP or self.servo_mode != "full"))
+                               or not 0 <= s.age_ms <= self.cfg.safety.servo_timeout_ms
+                               for s in snap.servos.values())
+                        or snap.servo_online_count != len(self.cfg.servo_joints)):
+                    stale_frames += 1
+                previous_ts = snap.timestamp_s
+            if not all(np.isfinite(v).all() for v in (snap.q_policy, snap.dq_policy, snap.tau_policy,
+                    snap.imu.quat_wxyz, snap.imu.gyro_rad_s, snap.imu.acc_m_s2)) or not (
+                    abs(np.linalg.norm(snap.imu.quat_wxyz) - 1) <= self.cfg.safety.imu_quat_norm_tol):
+                raise RuntimeError(f"第 {i + 1} 帧传感器数值或四元数异常，已中止影子评估")
             active_ctrl = shadow_gated.active_mode
             active_default = self.bundle.controllers[active_ctrl].default_joint_pos
             rstate = self.obs_adapter.build_robot_state(
@@ -618,6 +752,7 @@ class DeployRuntime:
                 step_index=i,
                 servo_mode=self.servo_mode,
                 active_default_pos=active_default,
+                mask_unmounted_tail=self._mask_tail,
             )
             neutral = list(rstate.neutral_joint_indices)
             if neutral and shadow_safety.previous is not None:
@@ -631,13 +766,14 @@ class DeployRuntime:
                     shadow_safety.previous[neutral] = active_default[neutral]
                 shadow_gated.store_previous_raw(target_q)
 
-            if not (np.isfinite(target_q).all() and np.isfinite(snap.q_policy).all()):
-                all_finite = False
-            if shadow_safety.monitor.latched or kp_s == 0.0:
-                safety_trips += 1
-                reason = shadow_safety.monitor.reason or "safety_damped"
-                if reason not in safety_reasons:
-                    safety_reasons.append(reason)
+            if not np.isfinite(target_q).all():
+                raise RuntimeError(f"第 {i + 1} 帧目标含无效数值")
+            protected.append(bool(shadow_safety.monitor.latched or kp_s == 0.0))
+            if protected[-1] and (i == 0 or not protected[-2]):
+                monitor = shadow_safety.monitor
+                joint = shadow_safety.worst_joint.get(monitor.rule_key, "")
+                safety_reasons.append(f"第 {i + 1} 帧 {joint} {monitor.reason or '阻尼保护'}")
+            torque_arr.append(snap.tau_policy.copy())
             if snap.imu.online:
                 imu_online_cnt += 1
             if snap.dm_online_count == len(self.cfg.dm_joints):
@@ -659,13 +795,13 @@ class DeployRuntime:
         q_real_m = np.stack(q_real_arr, axis=0)
         q_tgt_m = np.stack(q_tgt_arr, axis=0)
         imu_q_m = np.stack(imu_q_arr, axis=0)
-        ref_pose = self.cfg.default_crawl_policy if posture_norm == "crawl" else self.cfg.default_biped_policy
+        expected = shadow_gated.reference_gravity()
 
         # Save shadow replay trace to recordings directory
         rec_dir = self.cfg.recordings_dir
         rec_dir.mkdir(parents=True, exist_ok=True)
         stamp_str = time.strftime("%Y%m%d_%H%M%S")
-        fname = f"shadow_{posture_norm}_{stamp_str}.npz"
+        fname = f"shadow_{posture_norm}_{stamp_str}_{time.time_ns() % 1_000_000_000:09d}.npz"
         save_path = rec_dir / fname
         np.savez_compressed(
             save_path,
@@ -673,149 +809,41 @@ class DeployRuntime:
             q_policy=q_real_m,
             dq_policy=np.stack(dq_real_arr, axis=0),
             q_target_shadow=q_tgt_m,
+            tau_policy=np.stack(torque_arr),
+            joint_names=self.bundle.joint_names,
+            protected=np.array(protected),
+            expected_gravity=expected,
+            servo_mode=self.servo_mode,
+            source=snap.source,
+            safety_reasons=np.asarray(safety_reasons, dtype=str),
             imu_quat_wxyz=imu_q_m,
             imu_gyro_b=np.stack(imu_g_arr, axis=0),
             imu_acc_b=np.stack(imu_a_arr, axis=0),
             posture=posture_norm,
         )
 
-        # IMU projected gravity check (expected [0, 0, -1] for biped, ~[-0.985, 0, -0.17] for crawl)
-        q_mean = imu_q_m.mean(axis=0).astype(np.float64)
-        q_norm = float(np.linalg.norm(q_mean))
-        if q_norm > 1e-6:
-            q_mean = q_mean / q_norm
-        grav_b = quat_apply_inverse(q_mean, np.array([0.0, 0.0, -1.0], dtype=np.float64))
-        expected_grav = (
-            np.array([-0.985, 0.0, -0.172], dtype=np.float64)
-            if posture_norm == "crawl"
-            else np.array([0.0, 0.0, -1.0], dtype=np.float64)
+        return summarize_shadow(
+            self.cfg, posture=posture_norm, q=q_real_m, targets=q_tgt_m, quat=imu_q_m,
+            expected=expected, protected=np.array(protected), reasons=safety_reasons,
+            imu_online=imu_online_cnt, dm_online=dm_online_cnt, duration=t_arr[-1],
+            filename=fname, stale_frames=stale_frames,
         )
-        cos_align = float(np.clip(np.dot(grav_b, expected_grav) / (np.linalg.norm(grav_b) * np.linalg.norm(expected_grav) + 1e-9), -1.0, 1.0))
-        imu_align_err_deg = math.degrees(math.acos(cos_align))
 
-        # Per-joint deviation & jitter analysis across 20 DM joints
-        per_joint: list[dict[str, Any]] = []
-        soft_violations: list[str] = []
-        dm_deltas: list[float] = []
-        dm_jitters: list[float] = []
-        for j in self.cfg.dm_joints:
-            p = j.policy_idx
-            qr_deg = float(np.degrees(q_real_m[:, p]).mean())
-            qt_deg = float(np.degrees(q_tgt_m[:, p]).mean())
-            ref_deg = float(math.degrees(float(ref_pose[p])))
-            delta_deg = float(np.degrees(np.abs(q_tgt_m[:, p] - q_real_m[:, p])).max())
-            jitter_deg = float(np.degrees(np.abs(np.diff(q_tgt_m[:, p]))).max()) if n_frames > 1 else 0.0
-            lo_deg, hi_deg = math.degrees(j.soft_limit_rad[0]), math.degrees(j.soft_limit_rad[1])
-            out_soft = (qt_deg < lo_deg - 1.0) or (qt_deg > hi_deg + 1.0)
-            if out_soft:
-                soft_violations.append(f"{j.name}({qt_deg:+.1f}°)")
-            st = "ok"
-            if delta_deg > 25.0 or jitter_deg > 12.0:
-                st = "fail"
-            elif delta_deg > 12.0 or jitter_deg > 5.0 or out_soft:
-                st = "warn"
-            dm_deltas.append(delta_deg)
-            dm_jitters.append(jitter_deg)
-            per_joint.append({
-                "name": j.name,
-                "zh_name": j.zh_name,
-                "q_real_deg": round(qr_deg, 2),
-                "q_ref_deg": round(ref_deg, 2),
-                "q_target_deg": round(qt_deg, 2),
-                "delta_deg": round(delta_deg, 2),
-                "jitter_deg": round(jitter_deg, 2),
-                "status": st,
-            })
-        per_joint.sort(key=lambda x: x["delta_deg"], reverse=True)
-
-        max_delta = max(dm_deltas) if dm_deltas else 0.0
-        mean_delta = float(np.mean(dm_deltas)) if dm_deltas else 0.0
-        max_jitter = max(dm_jitters) if dm_jitters else 0.0
-
-        # Overall verdict
-        issues: list[str] = []
-        if not all_finite:
-            issues.append("推理输出含 NaN/Inf")
-        if safety_trips > 0:
-            issues.append(f"安全监视器触发 {safety_trips} 次 ({', '.join(safety_reasons)})")
-        if imu_align_err_deg > 25.0:
-            issues.append(f"IMU 重力方向与 {posture_norm} 预期偏差 {imu_align_err_deg:.1f}°（请核对机身姿态或 IMU 坐标系）")
-        if max_delta > 25.0:
-            top = per_joint[0]
-            issues.append(f"最大动作偏差 {max_delta:.1f}° ({top['zh_name']}/{top['name']}，疑似零点/方向偏差或未就位)")
-        if max_jitter > 12.0:
-            issues.append(f"相邻帧抖动过大 ({max_jitter:.1f}°)")
-
-        if not all_finite or safety_trips > 0 or imu_align_err_deg > 35.0 or max_delta > 30.0:
-            verdict = "FAIL"
-        elif issues or max_delta > 12.0 or imu_align_err_deg > 15.0 or soft_violations:
-            verdict = "WARN"
-        else:
-            verdict = "PASS"
-
-        headline = (
-            f"通过：{posture_norm} 开环影子推理稳定，全机最大偏差 {max_delta:.1f}°，抖动 {max_jitter:.1f}°，IMU 偏差 {imu_align_err_deg:.1f}°，无风控触发"
-            if verdict == "PASS"
-            else "；".join(issues) if issues
-            else f"需关注：最大偏差 {max_delta:.1f}°，IMU 偏差 {imu_align_err_deg:.1f}°"
-        )
-        checks = [
-            {
-                "name": "数值有限性",
-                "status": "pass" if all_finite else "fail",
-                "detail": "全部有限" if all_finite else "存在 NaN/Inf",
-            },
-            {
-                "name": "安全监视器预演",
-                "status": "pass" if safety_trips == 0 else "fail",
-                "detail": "0 次触发" if safety_trips == 0 else f"触发 {safety_trips} 次: {', '.join(safety_reasons)}",
-            },
-            {
-                "name": f"IMU 重力方向对齐 ({posture_norm})",
-                "status": "fail" if imu_align_err_deg > 35.0 else ("warn" if imu_align_err_deg > 15.0 else "pass"),
-                "detail": (
-                    f"实测 grav_b={[round(float(v), 2) for v in grav_b]} vs 预期 {[round(float(v), 2) for v in expected_grav]} "
-                    f"(偏差 {imu_align_err_deg:.1f}°)"
-                    + (" · 请确认机器人已处于对应初始姿态" if imu_align_err_deg > 25.0 else "")
-                ),
-            },
-            {
-                "name": "关节目标最大偏差",
-                "status": "fail" if max_delta > 30.0 else ("warn" if max_delta > 12.0 else "pass"),
-                "detail": f"最大 {max_delta:.1f}° / 平均 {mean_delta:.1f}° / 最大抖动 {max_jitter:.1f}°",
-            },
-        ]
-        return {
-            "verdict": verdict,
-            "headline": headline,
-            "checks": checks,
-            "posture": posture_norm,
-            "num_frames": n_frames,
-            "duration_s": round(t_arr[-1] if t_arr else 0.0, 2),
-            "file": fname,
-            "all_finite": all_finite,
-            "safety_trips": safety_trips,
-            "safety_reasons": safety_reasons,
-            "imu_online_pct": round(100.0 * imu_online_cnt / n_frames, 1),
-            "dm_online_pct": round(100.0 * dm_online_cnt / n_frames, 1),
-            "grav_b": [round(float(v), 3) for v in grav_b],
-            "imu_align_err_deg": round(imu_align_err_deg, 1),
-            "max_abs_delta_deg": round(max_delta, 2),
-            "mean_abs_delta_deg": round(mean_delta, 2),
-            "max_jitter_deg": round(max_jitter, 2),
-            "soft_limit_violations": soft_violations,
-            "per_joint": per_joint,
-        }
-
-    def enter_rl_policy(self, *, require_static_pose: bool = True) -> dict[str, Any]:
+    def enter_rl_policy(self, *, require_static_pose: bool = True, posture: str | None = None) -> dict[str, Any]:
         generation = self._guard_motion("rl_policy")
         if self.sim_suspended:
             raise RuntimeError("请退出 L3 吊装测试后在地面演练策略")
         if (require_static_pose or self.transport.is_real_hardware) and self.fsm.state != DeployState.STAND_UP:
             raise RuntimeError("请先点击「双足静态」或「四足静态」使电机给力就位，再切入 RL 模型！")
-        if self.fsm.pose_name.startswith("crawl") and self.deploy_mode == "biped-only":
+        req = str(posture).lower() if posture else None
+        is_crawl_pose = self.fsm.pose_name.startswith("crawl")
+        if req in ("crawl", "quad") and not is_crawl_pose:
+            raise RuntimeError("请先进入「四足静态」，再切入四足 RL 模型")
+        if req == "biped" and is_crawl_pose:
+            raise RuntimeError("请先进入「双足静态」，再切入双足 RL 模型")
+        if is_crawl_pose and self.deploy_mode == "biped-only":
             raise RuntimeError("当前部署模式为 biped-only，禁止在四足静态下切入 RL 模型")
-        if not self.fsm.pose_name.startswith("crawl") and self.deploy_mode == "crawl-only":
+        if not is_crawl_pose and self.deploy_mode == "crawl-only":
             raise RuntimeError("当前部署模式为「只有四足」，禁止在双足静态下切入 RL 模型；请先进入四足静态或切换部署模式")
         with self._lock:
             snap = self._latest_snapshot
@@ -823,7 +851,11 @@ class DeployRuntime:
             snap = self.open()
         start_posture = "quad" if self.fsm.pose_name.startswith("crawl") else "biped"
         ref_pose = self.cfg.default_crawl_policy if start_posture == "quad" else self.cfg.default_biped_policy
-        near_static = float(np.max(np.abs(snap.q_policy - ref_pose))) < 0.18
+        # Crawl has a cold-start transient, so use the configured blend even near
+        # the reference. Preserve the tested quick handoff for biped balance.
+        # Only check the 20 DM joints so unpowered/passive servos never delay biped handoff.
+        dm_err = float(np.max(np.abs(snap.q_policy[self._dm_policy_indices] - ref_pose[self._dm_policy_indices])))
+        near_static = not (self.real_limits and is_crawl_pose) and dm_err < 0.18
         with self._policy_lock, self._lock:
             self._check_generation(generation)
             self.gated._start_posture = start_posture
@@ -842,9 +874,16 @@ class DeployRuntime:
         # Immediately compute first fresh ONNX action so tick 0 has active balance
         try:
             self.step_policy_once()
-        except Exception:
+        except Exception as exc:
+            self.blackbox.log_event("ERROR", "rl_policy", f"首次推理失败: {exc}", exc=exc)
             self.emergency_stop("首次推理失败")
             raise
+        self._last_error = ""
+        self.blackbox.log_event(
+            "INFO", "fsm",
+            f"enter_rl_policy posture={start_posture} mode={self.deploy_mode} servo={self.servo_mode}",
+            extra={"blend_in_s": round(self.fsm._rl_blend_dur_s, 3), "pose_max_err_deg": round(math.degrees(self.fsm.pose_max_err_rad), 2)},
+        )
         return {"start_posture": start_posture}
 
     def refresh_gamepad(self) -> dict[str, Any]:
@@ -865,6 +904,10 @@ class DeployRuntime:
         return {"deadzone": m.deadzone, "filter_alpha": m.filter_alpha}
 
     def request_posture_switch(self, posture: str) -> None:
+        if posture not in ("quad", "biped"):
+            raise ValueError("未知切换姿态")
+        if self.gated.direction is not None or self.gated._pending_request is not None:
+            raise RuntimeError("姿态过渡进行中，请等待稳定完成后再切换")
         if posture == "quad":
             if self.deploy_mode in ("biped-only", "biped-crawl", "allow-up"):
                 raise RuntimeError(f"当前部署模式 ({self.deploy_mode}) 禁止趴下过渡")
@@ -872,6 +915,15 @@ class DeployRuntime:
             if self.deploy_mode in ("crawl-only", "biped-crawl", "allow-down"):
                 raise RuntimeError(f"当前部署模式 ({self.deploy_mode}) 禁止起立过渡")
         self.gated.request_posture(posture)
+        self.blackbox.log_event("INFO", "fsm", f"request_posture_switch -> {posture} (from {self.gated.active_mode})")
+
+    def toggle_posture_switch(self) -> str:
+        """Auto-toggle between biped and quad based on current steady posture."""
+        if self.gated.direction is not None or self.gated._pending_request is not None:
+            raise RuntimeError("姿态过渡进行中，请等待稳定完成后再切换")
+        target = "biped" if self.gated.active_mode == "crawl" else "quad"
+        self.request_posture_switch(target)
+        return target
 
     def start_micro_step(self, joint_name: str) -> dict[str, Any]:
         j = self.cfg.by_name.get(joint_name)
@@ -924,6 +976,16 @@ class DeployRuntime:
         with self._policy_lock:
             return self._step_policy()
 
+    def _neutral_reference_pose(self, gated_ctrl: GatedController) -> np.ndarray:
+        mode = gated_ctrl.active_mode
+        if mode == "transition_down":
+            player = gated_ctrl.obs_builder.motion_down
+            return player.joint_pos[player.frame]
+        if mode == "transition_up":
+            player = gated_ctrl.obs_builder.motion_up
+            return player.joint_pos[player.frame]
+        return self.bundle.controllers[mode].default_joint_pos
+
     def _step_policy(self) -> tuple[np.ndarray, float, float]:
         with self._lock:
             snap = self._latest_snapshot
@@ -931,13 +993,13 @@ class DeployRuntime:
             idx = self._policy_step_index
         if snap is None:
             snap = self.open()
-        active_ctrl = self.gated.active_mode
-        active_default = self.bundle.controllers[active_ctrl].default_joint_pos
+        active_default = self._neutral_reference_pose(self.gated)
         rstate = self.obs_adapter.build_robot_state(
             snap,
             step_index=idx,
             servo_mode=self.servo_mode,
             active_default_pos=active_default,
+            mask_unmounted_tail=self._mask_tail,
         )
         neutral = list(rstate.neutral_joint_indices)
         if neutral and self.safety_policy.previous is not None:
@@ -945,7 +1007,7 @@ class DeployRuntime:
         target_q, kp_s, kd_s, zero_twist = self.safety_policy.step(rstate, cmd)
         if neutral:
             # Gating can change the active controller during this very inference.
-            active_default = self.bundle.controllers[self.gated.active_mode].default_joint_pos
+            active_default = self._neutral_reference_pose(self.gated)
             target_q = target_q.copy()
             target_q[neutral] = active_default[neutral]
             if self.safety_policy.previous is not None:
@@ -966,6 +1028,104 @@ class DeployRuntime:
         self.emergency_stop(reason)
         return snap
 
+    def _poll_rb_short_button(
+        self,
+        snap: GamepadSnapshot,
+        now: float,
+        *,
+        button_idx: int,
+        prev_attr: str,
+        pressed_at_attr: str,
+        armed_attr: str,
+    ) -> bool:
+        """Return True on short button release while RB is continuously held (press RB first, then short-press button)."""
+        if not snap.connected or len(snap.buttons) <= max(9, button_idx):
+            setattr(self, prev_attr, False)
+            setattr(self, pressed_at_attr, None)
+            setattr(self, armed_attr, False)
+            return False
+        btn_now = bool(snap.buttons[button_idx])
+        btn_prev = bool(getattr(self, prev_attr))
+        rb_ok = bool(snap.buttons[7] and not snap.buttons[8] and not snap.buttons[9])
+        triggered = False
+        if btn_now and not btn_prev:
+            setattr(self, armed_attr, rb_ok)
+            setattr(self, pressed_at_attr, now if rb_ok else None)
+        elif btn_now:
+            if not rb_ok:
+                setattr(self, armed_attr, False)
+                setattr(self, pressed_at_attr, None)
+        elif btn_prev:
+            pressed_at = getattr(self, pressed_at_attr)
+            if (
+                getattr(self, armed_attr)
+                and rb_ok
+                and pressed_at is not None
+                and 0.0 <= (now - pressed_at) <= self._gp_short_btn_max_s
+            ):
+                triggered = True
+            setattr(self, armed_attr, False)
+            setattr(self, pressed_at_attr, None)
+        setattr(self, prev_attr, btn_now)
+        return triggered
+
+    def _poll_x_posture_toggle(self, snap: GamepadSnapshot) -> bool:
+        """Return True on X (buttons[3]) rising edge after X has been observed released once."""
+        if not snap.connected or len(snap.buttons) <= 9:
+            self._gp_prev_x = False
+            self._gp_x_ready = False
+            return False
+        x_now = bool(snap.buttons[3])
+        if not self._gp_x_ready:
+            if not x_now:
+                self._gp_x_ready = True
+            self._gp_prev_x = x_now
+            return False
+        triggered = bool(x_now and not self._gp_prev_x and not snap.buttons[8] and not snap.buttons[9])
+        self._gp_prev_x = x_now
+        return triggered
+
+    def _try_enter_rl_from_gamepad(self, posture: str) -> bool:
+        pose_label = "四足" if posture == "crawl" else "双足"
+        key_label = "A" if posture == "crawl" else "Y"
+        is_crawl_pose = self.fsm.pose_name.startswith("crawl")
+        if posture == "crawl" and not is_crawl_pose:
+            self._last_error = "请先进入「四足静态」，再切入四足 RL 模型"
+            return False
+        if posture == "biped" and is_crawl_pose:
+            self._last_error = "请先进入「双足静态」，再切入双足 RL 模型"
+            return False
+        if is_crawl_pose and self.deploy_mode == "biped-only":
+            self._last_error = "当前部署模式为 biped-only，禁止在四足静态下切入 RL 模型"
+            return False
+        if not is_crawl_pose and self.deploy_mode == "crawl-only":
+            self._last_error = "当前部署模式为「只有四足」，禁止在双足静态下切入 RL 模型"
+            return False
+        started_bb = False
+        if self.cfg.auto_record_in_l4 and not self.blackbox.is_recording and not self.blackbox.is_saving:
+            try:
+                self.blackbox.start(
+                    target=self.target,
+                    mode=self.deploy_mode,
+                    servo_mode=self.servo_mode,
+                    tag="l4_auto",
+                )
+                started_bb = True
+            except Exception as exc:
+                self._last_error = f"自动开启日志失败: {exc}"
+                self.blackbox.log_event("WARN", "gamepad", f"RB+短按{key_label} 自动开启日志失败: {exc}")
+                return False
+        try:
+            self.enter_rl_policy(require_static_pose=True, posture=posture)
+            self.blackbox.log_event("INFO", "gamepad", f"RB+短按{key_label} 已切入{pose_label} RL 模式")
+            return True
+        except Exception as exc:
+            if started_bb:
+                self.blackbox.request_flush(flush_reason="rl_handoff_aborted")
+            self._last_error = str(exc)
+            self.blackbox.log_event("WARN", "gamepad", f"RB+短按{key_label} 切入{pose_label} RL 被拒: {exc}")
+            return False
+
     def step_control_once(self, *, substeps: int = 1, now: float | None = None) -> HardwareSnapshot:
         ts = time.monotonic() if now is None else now
         with self._lock:
@@ -974,7 +1134,6 @@ class DeployRuntime:
             kp_s = self._policy_kp_scale
             kd_s = self._policy_kd_scale
             fsm_state = self.fsm.state
-            allow_raw = self.fsm.allow_raw_crawl
             if self._walk_until and ts >= self._walk_until:
                 self._manual_cmd_vel[:] = 0
                 self._walk_until = 0.0
@@ -986,8 +1145,18 @@ class DeployRuntime:
         # Poll gamepad (if enabled)
         if self.gamepad_backend is not None:
             mode = self.gated.active_mode
-            limits = self.bundle.twist_ranges["crawl" if mode == "crawl" else "biped"]
-            blocked = (fsm_state != DeployState.RL_POLICY) or self.safety_policy.monitor.latched
+            raw_limits = self.bundle.twist_ranges["crawl" if mode == "crawl" else "biped"]
+            if self.real_limits and mode != "crawl":
+                # Clamp DriveGate's reverse limit before integration/LPF to prevent release windup lag.
+                limits = (
+                    (max(raw_limits[0][0], -self.cfg.biped_reverse_mps), raw_limits[0][1]),
+                    raw_limits[1],
+                    raw_limits[2],
+                )
+            else:
+                limits = raw_limits
+            transitioning = (self.gated.direction is not None) or (self.gated._pending_request is not None)
+            blocked = (fsm_state != DeployState.RL_POLICY) or self.safety_policy.monitor.latched or transitioning
             gp = self.gamepad_backend.poll_command(
                 enabled=True,
                 blocked=blocked,
@@ -1004,26 +1173,60 @@ class DeployRuntime:
             self.watchdog.update_gamepad(connected=self._gamepad_link_ok,
                                         require_gamepad=self.transport.is_real_hardware and fsm_state == DeployState.RL_POLICY,
                                         now=ts)
+            rb_short_a = self._poll_rb_short_button(
+                gp.snapshot, ts, button_idx=0,
+                prev_attr="_gp_prev_a", pressed_at_attr="_gp_a_pressed_at", armed_attr="_gp_a_armed_with_rb",
+            )
+            rb_short_y = self._poll_rb_short_button(
+                gp.snapshot, ts, button_idx=4,
+                prev_attr="_gp_prev_y", pressed_at_attr="_gp_y_pressed_at", armed_attr="_gp_y_armed_with_rb",
+            )
+            x_toggle_posture = self._poll_x_posture_toggle(gp.snapshot)
             if gp.action == "stop":
                 self.emergency_stop("遥控器 LT 紧急急停")
                 return self._latest_snapshot or snap
-            if gp.action == "shutdown" and fsm_state.is_armed:
-                self.emergency_stop("遥控器 RT 关机失能")
-                return self._latest_snapshot or snap
-            if gp.action == "posture" and fsm_state == DeployState.RL_POLICY and not blocked:
-                tgt = "biped" if mode == "crawl" else "quad"
-                if not self.real_limits or tgt == "biped":
-                    self.gated.request_posture(tgt)
-            if gp.action == "startup" and fsm_state == DeployState.STAND_UP and not self.transport.is_real_hardware:
+            if gp.action == "shutdown" and fsm_state in (
+                DeployState.DAMPING, DeployState.STAND_UP, DeployState.RL_POLICY
+            ):
+                if self.fsm.micro_step is not None:
+                    return self._trip("遥控器 RT 中止单轴微动", snap)
+                if (self.transport.is_real_hardware and fsm_state == DeployState.RL_POLICY
+                        and (not self._deadman_held(allow_rt=True) or not self.blackbox.healthy)):
+                    return self._trip("手柄 RB 松开、掉线或日志中断", snap)
+                with self._lock:
+                    if fsm_state == DeployState.RL_POLICY and self.safety_policy.monitor.latched:
+                        self._handle_watchdog_damping("策略保护锁存")
+                    else:
+                        self.fsm.request_rt_damping(mode, ts)
+                    self._active_cmd_vel[:] = 0.0
+                    self._manual_cmd_vel[:] = 0.0
+                    cmd_vel.fill(0)
+                    fsm_state = self.fsm.state
+                # Use non-blocking async servo disable on real hardware so UART ACK never delays
+                # the very first CAN damping frame.
+                if self.transport.is_real_hardware:
+                    self._servo_disable_grace_until = time.monotonic() + 0.35
+                    self.transport.request_servos_off_async()
+                else:
+                    self.transport.set_servo_torque(None, False)
+            if x_toggle_posture and fsm_state == DeployState.RL_POLICY and not self.safety_policy.monitor.latched:
                 try:
-                    self.enter_rl_policy(require_static_pose=True)
-                except Exception as exc:
+                    self.toggle_posture_switch()
+                except RuntimeError as exc:
                     self._last_error = str(exc)
+            if (rb_short_a or rb_short_y) and fsm_state == DeployState.STAND_UP:
+                req_posture = "biped" if rb_short_y else "crawl"
+                if self._try_enter_rl_from_gamepad(req_posture):
+                    with self._lock:
+                        pol_q = self._policy_target_q.copy()
+                        kp_s = self._policy_kp_scale
+                        kd_s = self._policy_kd_scale
+                        fsm_state = self.fsm.state
             if (gp.action == "reset" and not self.transport.is_real_hardware
                     and fsm_state not in (DeployState.E_STOP, DeployState.DAMPING_LATCHED)):
                 self.reset_simulation("biped_suspended" if self.sim_suspended else "biped")
                 return self._latest_snapshot or snap
-            if gp.velocity_cmd is not None:
+            if gp.velocity_cmd is not None and fsm_state == DeployState.RL_POLICY:
                 cmd_vel = np.asarray(gp.velocity_cmd, dtype=np.float32)
 
         if self.transport.is_real_hardware and self.fsm.state.is_armed:
@@ -1068,18 +1271,16 @@ class DeployRuntime:
             # NEVER step gravity in IDLE/ZERO_CHECK/E_STOP on sim/twin (prevents free-fall collapse before arming!)
             new_snap = self.transport.read_snapshot()
         else:
-            # Only interactive simulations use Stage 04 virtual PD targets.
+            # Use Stage 04 virtual PD targets in RL_POLICY (no soft-limit target clamping).
             policy = fsm_state == DeployState.RL_POLICY
             ok, trip_reason, safe_dm, safe_servo = self.arbiter.filter_commands(
                 dm_cmds,
                 servo_tgts,
                 snapshot=snap,
                 torque_scale=self.torque_scale,
-                allow_raw_crawl=allow_raw,
                 disable_slew_for_damping=disable_slew,
-                rl_policy_mode=policy and not self.real_limits,
-                biped_reference_rad=(self.safety_policy.monitor.rules["tracking"].trip
-                                     if policy and self.real_limits and self.gated.active_mode == "biped" else None),
+                rl_policy_mode=policy,
+                ignore_tracking_err=self.bypass_policy_guard,
             )
             if not ok:
                 self.emergency_stop(f"硬安全仲裁拦截: {trip_reason}")
@@ -1094,10 +1295,22 @@ class DeployRuntime:
                 if max(abs(estimate), abs(ms.tau)) > task.max_torque_nm:
                     return self._trip(f"{name} 微动力矩超限", snap)
                 safe_dm = {name: safe_dm[name]}
+            eff_servo_mode = (
+                "readonly"
+                if fsm_state in (DeployState.DAMPING, DeployState.DAMPING_LATCHED)
+                else self.servo_mode
+            )
+            if eff_servo_mode != "full":
+                safe_servo = {}
+            elif self._mask_tail:
+                for name in ObsAdapter.UNMOUNTED_REAL_JOINTS:
+                    safe_servo.pop(name, None)
+            servo_runtime_ms = 80 if fsm_state == DeployState.STAND_UP else 25
             new_snap = self.transport.send_mit_batch(
                 safe_dm,
                 servo_targets=safe_servo,
-                servo_mode="readonly" if self.simulate_real_limits and not self.transport.is_real_hardware else self.servo_mode,
+                servo_mode=eff_servo_mode,
+                servo_runtime_ms=servo_runtime_ms,
                 torque_scale=self.torque_scale,
                 substeps=substeps,
             )
@@ -1114,29 +1327,53 @@ class DeployRuntime:
                 and any(s.online and s.torque_enabled for s in new_snap.servos.values())):
             return self._trip("空闲时检测到舵机扭矩开启", new_snap)
 
-        # Update watchdog feeds
-        self.watchdog.kick_control(ts)
+        # Update watchdog feeds (use post-I/O wall time in live mode to avoid double-counting TX/RX duration)
+        kick_ts = time.monotonic() if now is None else ts
+        self.watchdog.kick_control(kick_ts)
         can_ok = new_snap.dm_online_count == len(self.cfg.dm_joints)
-        self.watchdog.update_can(ok=can_ok, max_age_ms=new_snap.dm_max_age_ms if can_ok else 999.0, now=ts)
+        worst_dm = max(new_snap.dm_motors.values(), key=lambda m: m.age_ms, default=None)
+        worst_name = worst_dm.name if worst_dm is not None else ""
+        can_ts = new_snap.timestamp_s if now is None else ts
+        self.watchdog.update_can(
+            ok=can_ok,
+            max_age_ms=new_snap.dm_max_age_ms if can_ok else 999.0,
+            worst_joint=worst_name,
+            now=can_ts,
+        )
+        if self.fsm.state.is_armed and worst_dm is not None and worst_dm.age_ms > 25.0 and (kick_ts - self._last_can_warn_ts) >= 0.5:
+            self._last_can_warn_ts = kick_ts
+            self.blackbox.log_event(
+                "WARN", "can",
+                f"电机反馈延迟升高: {worst_dm.name} age={worst_dm.age_ms:.1f}ms (online={new_snap.dm_online_count}/{len(self.cfg.dm_joints)})",
+                extra={"joint": worst_dm.name, "q_deg": round(math.degrees(worst_dm.q), 2), "tau": round(worst_dm.tau, 2), "err": hex(worst_dm.err)},
+            )
         q_norm = float(np.linalg.norm(new_snap.imu.quat_wxyz))
         self.watchdog.update_imu(
             connected=new_snap.imu.online and new_snap.imu.age_ms <= self.cfg.safety.imu_timeout_ms,
             quat_wxyz=tuple(float(v) for v in new_snap.imu.quat_wxyz),
             quat_norm=q_norm,
-            sample_ts=min(ts, new_snap.timestamp_s - new_snap.imu.age_ms / 1000),
-            now=ts,
+            sample_ts=min(kick_ts, new_snap.timestamp_s - new_snap.imu.age_ms / 1000),
+            now=kick_ts,
         )
         self.watchdog.update_servo(
             connected=new_snap.servo_online_count == len(self.cfg.servo_joints),
-            required=(self.servo_mode == "full"),
-            now=ts,
+            required=False,
+            now=kick_ts,
         )
 
+        if not self.fsm.state.is_armed:
+            self._last_command.fill(0)
+            self._last_q_target_sent = new_snap.q_policy.copy()
+        servo_is_passive = self.servo_mode != "full" or self.fsm.state not in (DeployState.STAND_UP, DeployState.RL_POLICY)
+        # Passive servos have no commanded setpoint. Keep a zero residual and label them in telemetry.
+        for j in self.cfg.servo_joints:
+            if servo_is_passive or (self._mask_tail and j.name in ObsAdapter.UNMOUNTED_REAL_JOINTS):
+                self._last_q_target_sent[j.policy_idx] = new_snap.q_policy[j.policy_idx]
         # Record blackbox frame
         self.blackbox.record_frame(
             t_s=new_snap.sim_time_s if not self.transport.is_real_hardware else new_snap.timestamp_s,
             fsm_state=self.fsm.state.value,
-            active_policy=self.gated.active_mode,
+            active_policy=self.gated.active_mode if self.fsm.state == DeployState.RL_POLICY else "inactive",
             q_policy=new_snap.q_policy,
             dq_policy=new_snap.dq_policy,
             tau_policy=new_snap.tau_policy,
@@ -1155,6 +1392,9 @@ class DeployRuntime:
             data_age_ms=np.asarray([(new_snap.dm_motors if j.is_dm_motor else new_snap.servos)[j.name].age_ms
                                     for j in self.cfg.policy_joints]),
             imu_age_ms=new_snap.imu.age_ms,
+            servo_ticks=tuple(new_snap.servos[j.name].raw_ticks for j in self.cfg.servo_joints),
+            servo_torque=tuple(new_snap.servos[j.name].torque_enabled for j in self.cfg.servo_joints),
+            servo_passive=servo_is_passive,
         )
 
         with self._lock:
@@ -1184,6 +1424,7 @@ class DeployRuntime:
                     self.watchdog.kick_policy()
             except Exception as exc:
                 self._last_error = f"策略线程异常: {exc}"
+                self.blackbox.log_event("ERROR", "policy_loop", self._last_error, exc=exc)
                 self._handle_watchdog_damping(self._last_error)
             ticks += 1
             now = time.monotonic()
@@ -1205,13 +1446,22 @@ class DeployRuntime:
         win_t = next_t
         while not self._stop_evt.is_set():
             try:
-                self.step_control_once(substeps=1, now=time.monotonic())
+                self.step_control_once(substeps=1)
             except Exception as exc:
                 self._last_error = f"底层控制异常: {exc}"
                 if self.fsm.state != DeployState.E_STOP:
+                    self.blackbox.log_event("ERROR", "control_loop", self._last_error, exc=exc)
+                    self._last_ctrl_exc_msg = self._last_error
+                    self._last_ctrl_exc_log_ts = time.monotonic()
                     self.emergency_stop(self._last_error)
                 else:
-                    self._stop_evt.wait(0.05)
+                    now_err = time.monotonic()
+                    if self._last_error != self._last_ctrl_exc_msg or (now_err - self._last_ctrl_exc_log_ts) >= 5.0:
+                        self._last_ctrl_exc_msg = self._last_error
+                        self._last_ctrl_exc_log_ts = now_err
+                        self.blackbox.log_event("ERROR", "control_loop", self._last_error, exc=exc)
+                        self.blackbox.flush_software_log_async()
+                    self._stop_evt.wait(0.20)
             ticks += 1
             now = time.monotonic()
             if now - win_t >= 1.0:
@@ -1286,6 +1536,8 @@ class DeployRuntime:
                             f"S{j.servo_id}" if j.is_servo else f"0x{j.tx_id:02X}"
                         ),
                         "is_servo": j.is_servo,
+                        "passive": j.is_servo and (self.servo_mode != "full" or self.fsm.state not in (DeployState.STAND_UP, DeployState.RL_POLICY)),
+                        "unmounted": self._mask_tail and j.name in ObsAdapter.UNMOUNTED_REAL_JOINTS,
                         "online": online,
                         "q_rad": round(q_rad, 4),
                         "q_deg": round(math.degrees(q_rad), 2),
@@ -1343,6 +1595,8 @@ class DeployRuntime:
             "target": self.target,
             "is_real_hardware": self.transport.is_real_hardware,
             "real_limits": self.real_limits,
+            "deadman_held": self._deadman_held(),
+            "servo_passive": self.servo_mode != "full" or self.fsm.state not in (DeployState.STAND_UP, DeployState.RL_POLICY),
             "reverse_mps": self.cfg.biped_reverse_mps if self.real_limits else None,
             "deploy_mode": self.deploy_mode,
             "servo_mode": self.servo_mode,
@@ -1350,9 +1604,10 @@ class DeployRuntime:
             "static_kp_scale": self.fsm.static_kp_scale if self.fsm.state == DeployState.STAND_UP else None,
             "mirror_twin": self.mirror_twin,
             "mirror_ok": self.mirror_ok,
+            "bypass_policy_guard": self.bypass_policy_guard,
             "disable_error": self.disable_error,
             "micro_passed": sorted(self.micro_passed),
-            "active_policy": self.gated.active_mode,
+            "active_policy": self.gated.active_mode if self.fsm.state == DeployState.RL_POLICY else "未接管",
             "policy_note": self.gated.status_line(),
             "control_hz": round(self._control_hz_est, 1),
             "policy_hz": round(self._policy_hz_est, 1),

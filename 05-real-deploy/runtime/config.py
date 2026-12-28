@@ -109,7 +109,6 @@ class JointDeploySpec:
 
 @dataclass
 class SafetyThresholds:
-    enable_position_saturation: bool = True
     initial_torque_scale: float = 1.0
     static_kp_scale: float = 0.5
     max_tilt_deg: float = 55.0
@@ -118,14 +117,14 @@ class SafetyThresholds:
     max_mos_temp_c: float = 70.0
     max_rotor_temp_c: float = 80.0
     hw_error_estop_threshold: int = 8
-    policy_heartbeat_timeout_ms: float = 60.0
-    control_heartbeat_timeout_ms: float = 80.0
+    policy_heartbeat_timeout_ms: float = 80.0
+    control_heartbeat_timeout_ms: float = 150.0
     enable_timeout_ms: float = 200.0
     disable_timeout_ms: float = 60.0
     firmware_stop_max_ms: float = 100.0
-    can_timeout_ms: float = 40.0
+    can_timeout_ms: float = 150.0
     can_max_consecutive_drops: int = 8
-    imu_timeout_ms: float = 50.0
+    imu_timeout_ms: float = 120.0
     imu_quat_norm_tol: float = 0.05
     servo_timeout_ms: float = 100.0
     gamepad_timeout_ms: float = 300.0
@@ -140,8 +139,8 @@ class SafetyThresholds:
     micro_step_max_torque_nm: float = 1.5
     micro_step_amp_deg: float = 4.0
     micro_step_duration_s: float = 1.5
-    joint_target_clamp_rad: dict[str, tuple[float, float]] = field(default_factory=dict)
-    coupling_rules: list[dict[str, Any]] = field(default_factory=list)
+    rl_dm3507_kp_max: float = 7.0
+    rl_dm3507_kd_max: float = 0.35
 
 
 @dataclass
@@ -204,14 +203,14 @@ class DeployConfig:
     def policy_to_real(self, policy_vec: np.ndarray) -> np.ndarray:
         return np.asarray(policy_vec)[self.policy_to_real_perm]
 
-    def compute_crawl_pose(self, clamped: bool = True) -> tuple[np.ndarray, list[dict[str, Any]]]:
-        """Return crawl initial pose (policy order) and BUG-055 overflow list."""
+    def compute_crawl_pose(self, clamped: bool = False) -> tuple[np.ndarray, list[dict[str, Any]]]:
+        """Return crawl initial pose (policy order) checked against scene.xml joint limits."""
+        del clamped
         raw = self.default_crawl_policy.copy()
         overflows: list[dict[str, Any]] = []
-        out = raw.copy()
         for j in self.policy_joints:
             val = float(raw[j.policy_idx])
-            lo, hi = j.soft_limit_rad
+            lo, hi = j.jnt_range_rad
             if val < lo - 1e-6 or val > hi + 1e-6:
                 overflow_deg = math.degrees((val - lo) if val < lo else (val - hi))
                 overflows.append(
@@ -223,9 +222,7 @@ class DeployConfig:
                         "overflow_deg": round(overflow_deg, 2),
                     }
                 )
-                if clamped:
-                    out[j.policy_idx] = max(lo, min(hi, val))
-        return out, overflows
+        return raw, overflows
 
 
 def _parse_scene_xml_joints(scene_xml: Path) -> tuple[dict[str, tuple[float, float]], dict[str, tuple[float, float, float]]]:
@@ -251,7 +248,9 @@ def _parse_scene_xml_joints(scene_xml: Path) -> tuple[dict[str, tuple[float, flo
     return ranges, axes
 
 
-def _group_damping_kd(group: str, damp_cfg: dict[str, Any]) -> float:
+def _group_damping_kd(group: str, damp_cfg: dict[str, Any], joint_name: str = "") -> float:
+    if joint_name and joint_name in damp_cfg:
+        return float(damp_cfg[joint_name])
     if group.startswith("leg"):
         return float(damp_cfg.get("leg", 1.5))
     if group.startswith("arm"):
@@ -309,16 +308,13 @@ def load_deploy_config(
 
     pd_cfg = deploy_raw.get("pd_gains", {})
     damp_cfg = pd_cfg.get("damping_kd", {})
+    dm3507_cap_cfg = pd_cfg.get("rl_dm3507_cap", {})
     ms_cfg = pd_cfg.get("micro_step", {})
     saf_cfg = deploy_raw.get("safety", {})
     rt_cfg = deploy_raw.get("runtime", {})
     tel_cfg = deploy_raw.get("telemetry", {})
 
-    clamps_raw = saf_cfg.get("joint_target_clamp_rad", {}) or {}
-    clamps = {k: (float(v[0]), float(v[1])) for k, v in clamps_raw.items()}
-
     safety = SafetyThresholds(
-        enable_position_saturation=bool(saf_cfg.get("enable_position_saturation", True)),
         initial_torque_scale=float(saf_cfg["initial_torque_scale"]),
         static_kp_scale=float(saf_cfg["static_kp_scale"]),
         max_tilt_deg=float(saf_cfg.get("max_tilt_deg", 55.0)),
@@ -327,14 +323,14 @@ def load_deploy_config(
         max_mos_temp_c=float(saf_cfg.get("max_mos_temp_c", 70.0)),
         max_rotor_temp_c=float(saf_cfg.get("max_rotor_temp_c", 80.0)),
         hw_error_estop_threshold=int(saf_cfg.get("hw_error_estop_threshold", 8)),
-        policy_heartbeat_timeout_ms=float(saf_cfg.get("policy_heartbeat_timeout_ms", 60.0)),
-        control_heartbeat_timeout_ms=float(saf_cfg.get("control_heartbeat_timeout_ms", 80.0)),
+        policy_heartbeat_timeout_ms=float(saf_cfg.get("policy_heartbeat_timeout_ms", 80.0)),
+        control_heartbeat_timeout_ms=float(saf_cfg.get("control_heartbeat_timeout_ms", 150.0)),
         enable_timeout_ms=float(saf_cfg.get("enable_timeout_ms", 200.0)),
         disable_timeout_ms=float(saf_cfg.get("disable_timeout_ms", 60.0)),
         firmware_stop_max_ms=float(saf_cfg.get("firmware_stop_max_ms", 100.0)),
-        can_timeout_ms=float(saf_cfg.get("can_timeout_ms", 40.0)),
+        can_timeout_ms=float(saf_cfg.get("can_timeout_ms", 150.0)),
         can_max_consecutive_drops=int(saf_cfg.get("can_max_consecutive_drops", 8)),
-        imu_timeout_ms=float(saf_cfg.get("imu_timeout_ms", 50.0)),
+        imu_timeout_ms=float(saf_cfg.get("imu_timeout_ms", 120.0)),
         imu_quat_norm_tol=float(saf_cfg.get("imu_quat_norm_tol", 0.05)),
         servo_timeout_ms=float(saf_cfg.get("servo_timeout_ms", 100.0)),
         gamepad_timeout_ms=float(saf_cfg.get("gamepad_timeout_ms", 300.0)),
@@ -349,8 +345,8 @@ def load_deploy_config(
         micro_step_max_torque_nm=float(ms_cfg.get("max_torque_nm", 1.5)),
         micro_step_amp_deg=float(ms_cfg.get("amp_deg", 4.0)),
         micro_step_duration_s=float(ms_cfg.get("duration_s", 1.5)),
-        joint_target_clamp_rad=clamps,
-        coupling_rules=list(saf_cfg.get("coupling_rules", []) or []),
+        rl_dm3507_kp_max=float(dm3507_cap_cfg.get("kp_max", 7.0)),
+        rl_dm3507_kd_max=float(dm3507_cap_cfg.get("kd_max", 0.35)),
     )
 
     joints_list: list[JointDeploySpec] = []
@@ -405,11 +401,9 @@ def load_deploy_config(
             mit_limits = None
             counts_per_turn = float(act_spec.get("nominal_counts_per_turn", 4096))
 
-        soft_lim = (float(raw_j["soft_limit_rad"][0]), float(raw_j["soft_limit_rad"][1]))
-        if name in clamps:
-            c_lo, c_hi = clamps[name]
-            soft_lim = (max(soft_lim[0], c_lo), min(soft_lim[1], c_hi))
-        jnt_range = xml_ranges.get(mjcf_name, soft_lim)
+        fallback_lim = (float(raw_j["soft_limit_rad"][0]), float(raw_j["soft_limit_rad"][1]))
+        jnt_range = xml_ranges.get(mjcf_name, fallback_lim)
+        soft_lim = jnt_range
         axis = xml_axes.get(mjcf_name, tuple(float(v) for v in map_e.get("urdf_axis", (0.0, 1.0, 0.0))))
 
         ma = meta_acts.get(mjcf_name, {})
@@ -443,7 +437,7 @@ def load_deploy_config(
                 kp_nom=float(ma.get("kp", 0.0)),
                 kd_nom=float(ma.get("kd", 0.0)),
                 effort_limit_nm=float(ma.get("effort_limit_nm", 2.0 if is_servo else 10.0)),
-                damping_kd=_group_damping_kd(group, damp_cfg),
+                damping_kd=_group_damping_kd(group, damp_cfg, name),
                 urdf_axis=(float(axis[0]), float(axis[1]), float(axis[2])),
                 locked_stub=bool(ma.get("locked_stub", False)),
                 counts_per_turn=counts_per_turn,

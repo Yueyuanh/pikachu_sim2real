@@ -25,7 +25,7 @@ POSITIVE_DIRECTION_HINTS: dict[str, str] = {
     "left_arm_pitch": "左臂向后/向上摆动（按箭头方向）",
     "left_arm_roll": "左臂向上/内抬（URDF 0°为侧平举）",
     "left_arm_yaw": "左大臂绕轴旋转（DM3507，按箭头方向）",
-    "left_elbow": "左小臂向正向弯折（全机唯一 direction=+1）",
+    "left_elbow": "左小臂向正向弯折（direction=-1）",
     "right_arm_pitch": "右臂按箭头方向摆动（与左臂镜像相反）",
     "right_arm_roll": "右臂向外/下压（URDF 0°为侧平举）",
     "right_arm_yaw": "右大臂绕轴旋转（DM3507，按箭头方向）",

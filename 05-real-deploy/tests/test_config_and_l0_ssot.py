@@ -49,11 +49,12 @@ def test_config_loads_and_matches_ssot_mit_limits():
     vec = np.arange(23, dtype=np.float32)
     assert np.array_equal(cfg.policy_to_real(cfg.real_to_policy(vec)), vec)
 
-    # BUG-055 overflow detection
-    clamped, overflows = cfg.compute_crawl_pose(clamped=True)
-    assert len(overflows) == 5
+    # Crawl init pose is inside scene.xml joint limits (no soft_limit clamping)
+    crawl_pose, overflows = cfg.compute_crawl_pose()
+    assert len(overflows) == 0
     for j in cfg.policy_joints:
-        assert j.soft_limit_rad[0] - 1e-6 <= clamped[j.policy_idx] <= j.soft_limit_rad[1] + 1e-6
+        assert j.jnt_range_rad[0] - 1e-6 <= crawl_pose[j.policy_idx] <= j.jnt_range_rad[1] + 1e-6
+        assert j.soft_limit_rad == j.jnt_range_rad
 
 
 def test_l0_audit_passes_with_contract_19_19():

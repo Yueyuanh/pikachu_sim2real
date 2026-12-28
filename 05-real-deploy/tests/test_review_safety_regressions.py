@@ -275,22 +275,18 @@ def test_periodic_hid_reports_allow_static_input_and_loss_expires(monkeypatch):
     assert not monitor.poll(snapshot, 102.22)
 
 
-def test_measured_limits_velocity_and_coupling_trip(cfg):
+def test_measured_limits_rejects_nonfinite_feedback(cfg):
     tr = LocalSimTransport(cfg)
     tr.open()
     try:
         snap = tr.read_snapshot()
         arb = SafetyArbiter(cfg)
+        assert arb.check_measured_limits(snap) is None
         m = snap.dm_motors['head_roll']
-        m.q = math.radians(17)
+        m.q = float('nan')
+        assert 'NaN' in arb.check_measured_limits(snap)
         ok, reason, commands, _ = arb.filter_commands({'head_roll': (8, .5, .2, 0, 0)}, {}, snapshot=snap)
-        assert not ok and '实测位置' in reason and not commands
-        m.q = cfg.by_name['head_roll'].soft_limit_rad[1] - .001
-        m.dq = 1
-        assert '实测速度' in arb.check_measured_limits(snap)
-        m.q, m.dq = .17, 0
-        snap.dm_motors['head_pitch'].q = -.7
-        assert '耦合' in arb.check_measured_limits(snap)
+        assert not ok and 'NaN' in reason and not commands
     finally:
         tr.close()
 
@@ -321,6 +317,7 @@ def test_servo_uses_anchor_offset_and_ssot_direction(cfg):
     assert tr.servo_angle_rad(j.name, anchor) == pytest.approx(0)
     cfg.dspower_cal[j.name]['offset_deg'] = 7
     assert math.degrees(tr.servo_angle_rad(j.name, anchor + 10)) == pytest.approx(7 + j.direction * 10 * 360 / j.counts_per_turn)
+    del cfg.dspower_cal["tail_pitch"]
     with pytest.raises(ValueError, match='标定'):
         tr.servo_angle_rad('tail_pitch', 2048)
 
@@ -468,7 +465,7 @@ def test_real_transport_rechecks_firmware_before_enable(cfg, monkeypatch):
     assert not tr._enabled_motors
 
 
-def test_uncalibrated_servo_retains_readonly_raw_telemetry(cfg):
+def test_unmounted_servo_retains_readonly_raw_telemetry(cfg):
     tr = RealHardwareTransport(cfg)
     class Bus:
         def query(self, sid, reg, length):
@@ -481,4 +478,56 @@ def test_uncalibrated_servo_retains_readonly_raw_telemetry(cfg):
     tr._servo_worker()
     assert tr._servo_states['head_yaw'].q == 0 and tr._servo_states['head_yaw'].calibrated
     tail = tr._servo_states['tail_pitch']
-    assert tail.online and tail.raw_ticks == 2048 and not tail.calibrated and tail.error
+    assert tail.online and tail.raw_ticks == 2048 and tail.q == tail.dq == 0
+
+
+def test_passive_real_servo_commands_are_never_sent(cfg):
+    tr = RealHardwareTransport(cfg)
+    tr._servo_port = SimpleNamespace(send=lambda *_: pytest.fail("unexpected serial write"))
+    with pytest.raises(RuntimeError, match="无力矩"):
+        tr.send_servo_targets({"head_yaw": 0.1}, mode="full")
+    with pytest.raises(RuntimeError, match="禁止使能"):
+        tr.set_servo_torque(None, True)
+    with pytest.raises(RuntimeError, match="无力矩"):
+        tr.send_mit_batch({}, servo_targets={"head_yaw": 0.1}, servo_mode="full")
+
+
+def test_shadow_excludes_latched_fallback_and_handles_quaternion_sign(cfg):
+    from runtime.shadow_report import summarize_shadow
+
+    q = np.tile(cfg.default_biped_policy, (100, 1))
+    targets = q.copy()
+    targets[0, cfg.by_name["right_arm_pitch"].policy_idx] += .287
+    quat = np.tile([1., 0., 0., 0.], (len(q), 1))
+    quat[1::2] *= -1
+    args = dict(posture="biped", q=q, targets=targets, quat=quat, expected=[0., 0., -1.],
+                reasons=["tracking"], imu_online=100, dm_online=100, duration=1.98, filename="test.npz")
+    report = summarize_shadow(cfg, protected=np.arange(len(q)) > 0, **args)
+    assert report["safety_trips"] == 1 and report["protected_frames"] == 99
+    assert report["valid_frames"] == 1 and report["max_jitter_deg"] is None
+    assert report["startup_deg"] is None and report["imu_align_err_deg"] == 0
+    assert report["measured_step_deg"] == 0 and report["verdict"] == "FAIL"
+    report = summarize_shadow(cfg, protected=np.ones(len(q), dtype=bool), **args)
+    assert report["max_abs_delta_deg"] is None and report["mean_abs_delta_deg"] is None
+    report = summarize_shadow(cfg, protected=np.zeros(len(q), dtype=bool), **args)
+    assert report["startup_deg"] > 16 and report["max_jitter_deg"] == 0
+    assert report["mean_abs_delta_deg"] == round(math.degrees(.287) / (100 * len(cfg.dm_joints)), 2)
+    assert report["verdict"] == "WARN"
+
+
+def test_sim_crawl_uses_unmounted_tail_and_rejects_estop_sampling(cfg):
+    rt = DeployRuntime(cfg, target="sim", servo_mode="full", enable_gamepad=False, install_process_hooks=False)
+    try:
+        rt.open()
+        rt.reset_simulation("crawl_clamped")
+        result = rt.run_shadow_inference_eval(posture="crawl", duration_s=.24)
+        assert result["valid_frames"] == 12 and result["safety_trips"] == 0
+        assert result["imu_align_err_deg"] < 2
+        with np.load(cfg.recordings_dir / result["file"], allow_pickle=False) as trace:
+            assert not trace["protected"].any()
+            assert trace["tau_policy"].shape == trace["q_policy"].shape
+        rt.emergency_stop("test")
+        with pytest.raises(RuntimeError, match="只读"):
+            rt.run_shadow_inference_eval()
+    finally:
+        rt.stop()

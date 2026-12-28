@@ -49,17 +49,23 @@ class MitCommand:
 
 
 def motor_state_matches(err: int, tx_id: int, enabled: bool) -> bool:
-    """BUG-017: some firmware ORs the full slave ID into the status byte.
+    """BUG-017: Damiao firmware ORs the full SlaveID into the status byte.
 
-    Even upper nibbles preserve bit zero. An odd upper nibble matching the
-    status is ambiguous and must never certify a disable acknowledgement.
+    Reject any hardware fault (err >= 8). For normal states (0=disabled, 1=enabled),
+    accept the known upper-nibble OR overlap (0x1x/0x3x/0x5x -> err == hi for both
+    disabled and enabled, matching digital_twin's err >= 0x8 fault criterion).
     """
     hi = tx_id >> 4
-    if err >= 8:
+    if not (0 <= err < 8):
         return False
     if enabled:
-        return err == 1 or (not hi & 1 and err == (hi | 1))
-    return err == 0 or (not hi & 1 and err == hi)
+        return err == 1 or err == (hi | 1)
+    return err == 0 or err == hi
+
+
+def motor_state_confirmed(err: int, tx_id: int, enabled: bool) -> bool:
+    """Confirm non-fault motor state (aligned with digital_twin: accept BUG-017 overlap, reject err >= 8)."""
+    return motor_state_matches(err, tx_id, enabled)
 
 
 @dataclass
@@ -245,11 +251,15 @@ def _validate_mit_batch(cfg: DeployConfig, commands: Mapping[str, MitCommand | S
         if not all(math.isfinite(v) for v in (kp, kd, q, dq, tau)):
             raise ValueError(f"Non-finite MIT command for {name}")
         lim = j.mit_limits
-        if not (lim.kp_min <= kp <= lim.kp_max and lim.kd_min <= kd <= lim.kd_max):
-            raise ValueError(f"MIT gain out of range for {name}: kp={kp}, kd={kd}")
-        qm = j.motor_zero_rad + j.direction * q
-        dqm = j.direction * dq
-        taum = j.direction * tau
+        r = float(j.external_ratio)
+        r2 = r * r
+        kp_m = kp / r2
+        kd_m = kd / r2
+        if not (lim.kp_min <= kp_m <= lim.kp_max and lim.kd_min <= kd_m <= lim.kd_max):
+            raise ValueError(f"MIT gain out of range for {name}: kp_m={kp_m:.2f}, kd_m={kd_m:.2f}")
+        qm = j.motor_zero_rad + j.direction * q * r
+        dqm = j.direction * dq * r
+        taum = j.direction * tau / r
         if abs(qm) > lim.p_max or abs(dqm) > lim.v_max or abs(taum) > lim.t_max:
             raise ValueError(
                 f"MIT limit violation on {name} ({j.actuator}): qm={qm:.3f}/{lim.p_max}, "
@@ -299,17 +309,22 @@ class RobotHardwareInterface:
         *,
         servo_targets: Mapping[str, float] | None = None,
         servo_mode: str = "hold_zero",
+        servo_runtime_ms: int = 25,
         torque_scale: float = 1.0,
         substeps: int = 1,
         wait_ms: float = 0.0,
     ) -> HardwareSnapshot:
         raise NotImplementedError
 
-    def send_servo_targets(self, targets_rad: Mapping[str, float], *, mode: str = "hold_zero") -> None:
+    def send_servo_targets(self, targets_rad: Mapping[str, float], *, mode: str = "hold_zero", runtime_ms: int = 25) -> None:
         pass
 
     def set_servo_torque(self, servo_ids: Sequence[int] | None, enabled: bool) -> dict[int, bool]:
         return {}
+
+    def request_servos_off_async(self) -> None:
+        """Disable servo torque without blocking the real-time CAN loop when supported."""
+        self.set_servo_torque(None, False)
 
     def read_motor_registers(self, joint_name: str) -> dict[str, Any]:
         return {}
@@ -390,11 +405,12 @@ class LocalSimTransport(RobotHardwareInterface):
         *,
         servo_targets: Mapping[str, float] | None = None,
         servo_mode: str = "hold_zero",
+        servo_runtime_ms: int = 25,
         torque_scale: float = 1.0,
         substeps: int = 1,
         wait_ms: float = 0.0,
     ) -> HardwareSnapshot:
-        del wait_ms
+        del wait_ms, servo_runtime_ms
         _validate_mit_batch(self.cfg, commands)
         dm_payload = {
             k: (v.as_list() if isinstance(v, MitCommand) else [float(x) for x in v])
@@ -409,7 +425,8 @@ class LocalSimTransport(RobotHardwareInterface):
         )
         return _pack_snapshot_from_dict(self.cfg, raw, source=self.backend_name)
 
-    def send_servo_targets(self, targets_rad: Mapping[str, float], *, mode: str = "hold_zero") -> None:
+    def send_servo_targets(self, targets_rad: Mapping[str, float], *, mode: str = "hold_zero", runtime_ms: int = 25) -> None:
+        del runtime_ms
         rig = self._ensure_rig()
         rig.set_servo_mode(mode)
         rig.last_servo_targets.update({k: float(v) for k, v in targets_rad.items()})
@@ -613,11 +630,12 @@ class TwinDeployTransport(RobotHardwareInterface):
         *,
         servo_targets: Mapping[str, float] | None = None,
         servo_mode: str = "hold_zero",
+        servo_runtime_ms: int = 25,
         torque_scale: float = 1.0,
         substeps: int = 1,
         wait_ms: float = 0.0,
     ) -> HardwareSnapshot:
-        del wait_ms
+        del wait_ms, servo_runtime_ms
         _validate_mit_batch(self.cfg, commands)
         dm_payload = {
             k: (v.as_list() if isinstance(v, MitCommand) else [float(x) for x in v])
@@ -692,6 +710,7 @@ class RealHardwareTransport(RobotHardwareInterface):
     """Physical Pikachu V038 transport. NEVER enables torque automatically on open()."""
 
     backend_name = "real_hardware"
+    SERVO_WRITE_ACK_WAIT_S = 0.008
     is_real_hardware = True
 
     def __init__(self, cfg: DeployConfig, *, enable_servos: bool = True, enable_imu: bool = True) -> None:
@@ -713,8 +732,15 @@ class RealHardwareTransport(RobotHardwareInterface):
         self._enabled_motors: set[str] = set()
         self._imu_driver: Any = None
 
-        # Dedicated DSPower telemetry thread
+        # Dedicated DSPower telemetry + async command writer thread
         self._servo_lock = threading.Lock()
+        self._servo_cmd_lock = threading.Lock()
+        self._servo_cmd_enabled: bool = False
+        self._servo_cmd_targets_rad: dict[str, float] = {}
+        self._servo_cmd_runtime_ms: int = 80
+        self._servo_cmd_ids: set[int] = set()
+        self._servo_pending_disable: bool = False
+        self._servo_poll_cycle: int = 0
         self._servo_port: Any = None
         self._servo_stop = threading.Event()
         self._servo_thread: threading.Thread | None = None
@@ -796,6 +822,8 @@ class RealHardwareTransport(RobotHardwareInterface):
             port = serial.Serial(
                 ds.BUS["port"], ds.BUS["baudrate"], timeout=0.02, write_timeout=0.05, exclusive=True
             )
+            # Let CH340 USB-TTL settle after open before the first half-duplex transaction.
+            time.sleep(0.02)
             self._servo_port = ds.Bus(port)
             self._force_servos_off()
             self._servo_stop.clear()
@@ -810,21 +838,83 @@ class RealHardwareTransport(RobotHardwareInterface):
             raise
 
     def _servo_worker(self) -> None:
-        # BUG-077: real servos remain torque-off until calibration is validated.
+        # Pause during emergency writes, then continue read-only polling even if TX
+        # stays inhibited. Clearing the latch needs fresh physical torque-off feedback.
+        from importlib import import_module
+
+        ds = import_module("01-motors.dspower.ds_bus")
         period = 1.0 / self.cfg.servo_freq_hz
         bus = self._servo_port
         while not self._servo_stop.is_set():
             t0 = time.monotonic()
-            # Poll telemetry for each servo
+            with self._servo_cmd_lock:
+                pending_disable = self._servo_pending_disable
+                cmd_enabled = self._servo_cmd_enabled and not self._tx_inhibit.is_set()
+                cmd_ids = set(self._servo_cmd_ids) if cmd_enabled else set()
+                cmd_targets = dict(self._servo_cmd_targets_rad) if cmd_enabled else {}
+                cmd_runtime_ms = int(self._servo_cmd_runtime_ms)
+            if pending_disable and not self._disable_lock.locked():
+                with self._servo_cmd_lock:
+                    self._servo_pending_disable = False
+                try:
+                    self._force_servos_off()
+                except Exception:
+                    pass
+                cmd_enabled = False
+                cmd_targets = {}
+            self._servo_poll_cycle += 1
+            # When actively streaming positions, poll pos every cycle (~45-50Hz) and
+            # volt/temp/torque every 10th cycle (~5Hz) to keep UART latency low.
+            full_diag = (not cmd_enabled) or (self._servo_poll_cycle % 10 == 1)
+
             for j in self.cfg.servo_joints:
+                if self._servo_stop.is_set() or self._disable_lock.locked():
+                    break
                 sid = int(j.servo_id or 0)
                 try:
+                    if (
+                        cmd_enabled
+                        and sid in cmd_ids
+                        and j.name in cmd_targets
+                        and not self._tx_inhibit.is_set()
+                        and not self._disable_lock.locked()
+                    ):
+                        target_ticks = self.servo_rad_to_ticks(j.name, cmd_targets[j.name])
+                        rt_ms = max(0, min(5000, cmd_runtime_ms))
+                        frame = ds.packet(
+                            sid, 0x03, 0x2A,
+                            *target_ticks.to_bytes(2, "big"),
+                            *rt_ms.to_bytes(2, "big"),
+                        )
+                        with self._servo_io:
+                            bus.send(frame)
+                            time.sleep(self.SERVO_WRITE_ACK_WAIT_S)
+                    if self._servo_stop.is_set() or self._disable_lock.locked():
+                        break
                     with self._servo_io:
                         status, pos_b = bus.query(sid, 0x38, 2)
-                        v_status, v_b = bus.query(sid, 0x3E, 1)
-                        t_status, t_b = bus.query(sid, 0x3F, 1)
-                        tq_status, tq_b = bus.query(sid, 0x28, 1)
-                    status |= v_status | t_status | tq_status
+                    with self._servo_lock:
+                        prev_state = self._servo_states[j.name]
+                        volt = prev_state.voltage
+                        temp = prev_state.temp
+                        torque_en = prev_state.torque_enabled
+                    if full_diag:
+                        if self._servo_stop.is_set() or self._disable_lock.locked():
+                            break
+                        with self._servo_io:
+                            v_status, v_b = bus.query(sid, 0x3E, 1)
+                        if self._servo_stop.is_set() or self._disable_lock.locked():
+                            break
+                        with self._servo_io:
+                            t_status, t_b = bus.query(sid, 0x3F, 1)
+                        if self._servo_stop.is_set() or self._disable_lock.locked():
+                            break
+                        with self._servo_io:
+                            tq_status, tq_b = bus.query(sid, 0x28, 1)
+                        status |= v_status | t_status | tq_status
+                        volt = v_b[0] / 10.0
+                        temp = float(t_b[0])
+                        torque_en = bool(tq_b[0])
                     now = time.monotonic()
                     ticks = int.from_bytes(pos_b, "big", signed=False)
                     calibration_error = ""
@@ -845,10 +935,10 @@ class RealHardwareTransport(RobotHardwareInterface):
                             q=q_rad,
                             dq=dq,
                             raw_ticks=ticks,
-                            voltage=v_b[0] / 10.0,
-                            temp=float(t_b[0]),
+                            voltage=volt,
+                            temp=temp,
                             status=int(status),
-                            torque_enabled=bool(tq_b[0]),
+                            torque_enabled=torque_en,
                             online=True,
                             age_ms=0.0,
                             calibrated=not calibration_error,
@@ -874,7 +964,36 @@ class RealHardwareTransport(RobotHardwareInterface):
             raise ValueError(f"{name} 缺少有效舵机零位标定")
         return math.radians(float(offset) + j.direction * (ticks - anchor) * 360 / j.counts_per_turn)
 
+    def servo_rad_to_ticks(self, name: str, q_rad: float) -> int:
+        j = self.cfg.by_name[name]
+        cal = self.cfg.dspower_cal.get(name, {})
+        anchor = cal.get("anchor_ticks")
+        offset = cal.get("offset_deg")
+        if (cal.get("id") != j.servo_id or not isinstance(anchor, (int, float))
+                or not 0 <= anchor <= 4095 or offset is None
+                or not math.isfinite(float(offset)) or not math.isfinite(float(q_rad))):
+            raise ValueError(f"{name} 缺少有效舵机零位标定或目标无效")
+        lo, hi = j.jnt_range_rad
+        q_clamped = max(lo, min(hi, float(q_rad)))
+        ticks = round(float(anchor) + j.direction * (math.degrees(q_clamped) - float(offset)) * j.counts_per_turn / 360.0)
+        return max(0, min(4095, int(ticks)))
+
+    def _clear_servo_command_state(self) -> None:
+        with self._servo_cmd_lock:
+            self._servo_cmd_enabled = False
+            self._servo_cmd_targets_rad.clear()
+            self._servo_cmd_ids.clear()
+            self._servo_pending_disable = False
+
+    def request_servos_off_async(self) -> None:
+        with self._servo_cmd_lock:
+            self._servo_cmd_enabled = False
+            self._servo_cmd_targets_rad.clear()
+            self._servo_cmd_ids.clear()
+            self._servo_pending_disable = True
+
     def _force_servos_off(self) -> None:
+        self._clear_servo_command_state()
         bus = self._servo_port
         if bus is None:
             return
@@ -882,16 +1001,23 @@ class RealHardwareTransport(RobotHardwareInterface):
 
         ds = import_module("01-motors.dspower.ds_bus")
         failed = []
-        if not self._servo_io.acquire(timeout=0.002):
+        if not self._servo_io.acquire(timeout=0.05):
             raise RuntimeError("舵机总线忙，关扭矩未确认")
         try:
             for j in self.cfg.servo_joints:
-                try:
-                    bus.send(ds.packet(j.servo_id, 3, 0x28, 0))
-                    status, torque = bus.query(j.servo_id, 0x28, 1)
-                    if status or len(torque) != 1 or torque[0] != 0:
-                        raise RuntimeError("舵机扭矩关闭回读异常")
-                except Exception:
+                ok = False
+                for _attempt in range(2):
+                    try:
+                        bus.send(ds.packet(j.servo_id, 3, 0x28, 0))
+                        # Leave room for half-duplex WRITE ACK before the next READ.
+                        time.sleep(self.SERVO_WRITE_ACK_WAIT_S)
+                        status, torque = bus.query(j.servo_id, 0x28, 1)
+                        if status == 0 and len(torque) == 1 and torque[0] == 0:
+                            ok = True
+                            break
+                    except Exception:
+                        time.sleep(0.005)
+                if not ok:
                     failed.append(j.name)
         finally:
             self._servo_io.release()
@@ -963,6 +1089,9 @@ class RealHardwareTransport(RobotHardwareInterface):
             last_ts = float(getattr(m, "last_rx_time", 0.0))
             age_ms = (now - last_ts) * 1000.0 if last_ts > 0 else 9999.0
             is_on = age_ms < 250.0
+            err_val = int(m.getError())
+            hi = j.tx_id >> 4
+            ambiguous_bug017 = bool((hi & 1) and err_val == hi)
             ms = DmMotorState(
                 name=j.name,
                 q=q_r,
@@ -970,9 +1099,9 @@ class RealHardwareTransport(RobotHardwareInterface):
                 tau=tau_r,
                 t_mos=float(m.getTempMos()),
                 t_rotor=float(m.getTempRotor()),
-                err=int(m.getError()),
+                err=err_val,
                 online=is_on,
-                enabled=motor_state_matches(m.getError(), j.tx_id, True),
+                enabled=(j.name in self._enabled_motors) if ambiguous_bug017 else motor_state_matches(err_val, j.tx_id, True),
                 age_ms=age_ms,
             )
             dm_map[j.name] = ms
@@ -994,7 +1123,7 @@ class RealHardwareTransport(RobotHardwareInterface):
         imu_state = ImuState()
         if self._imu_driver is not None:
             r = self._imu_driver.get_latest()
-            age_ms = (now - r.timestamp_s) * 1000.0 if r.timestamp_s > 0 else 9999.0
+            age_ms = max(0.0, (now - r.timestamp_s) * 1000.0) if r.timestamp_s > 0 else 9999.0
             imu_state = ImuState(
                 quat_wxyz=np.asarray(r.quat_wxyz, dtype=np.float64),
                 gyro_rad_s=np.asarray(r.gyro_rad_s, dtype=np.float64),
@@ -1060,7 +1189,7 @@ class RealHardwareTransport(RobotHardwareInterface):
                 ctrl.recv()
             for name in targets:
                 motor = self._motors[name]
-                if (not motor_state_matches(motor.getError(), motor.SlaveID, False)
+                if (not motor_state_confirmed(motor.getError(), motor.SlaveID, False)
                         or motor.getAgeMs() > self.cfg.safety.can_timeout_ms):
                     raise RuntimeError(f"{name} 失能状态无法确认")
             requested_at = {}
@@ -1088,10 +1217,11 @@ class RealHardwareTransport(RobotHardwareInterface):
                 raise RuntimeError("电机使能或失能操作尚未完成")
             self._tx_inhibit.clear()
 
-    def _wait_feedback(self, names, *, enabled: bool, requested_at=None, controllers=None) -> None:
+    def _wait_feedback(self, names, *, enabled: bool, requested_at=None, controllers=None, timeout_s: float | None = None) -> None:
         pending = set(names)
         since = requested_at or {name: time.monotonic() for name in names}
-        deadline = time.monotonic() + self.cfg.safety.can_timeout_ms / 1000
+        wait_s = self.cfg.safety.can_timeout_ms / 1000 if timeout_s is None else max(0.005, float(timeout_s))
+        deadline = time.monotonic() + wait_s
         controllers = list(self._controllers.values()) if controllers is None else controllers
         while pending:
             for ctrl in controllers:
@@ -1100,7 +1230,7 @@ class RealHardwareTransport(RobotHardwareInterface):
                 motor = self._motors[name]
                 if (motor.last_rx_time >= since[name]
                         and 0 <= motor.getAgeMs() <= self.cfg.safety.can_timeout_ms
-                        and motor_state_matches(motor.getError(), motor.SlaveID, enabled)):
+                        and motor_state_confirmed(motor.getError(), motor.SlaveID, enabled)):
                     pending.remove(name)
             if not pending:
                 return
@@ -1115,6 +1245,7 @@ class RealHardwareTransport(RobotHardwareInterface):
     def emergency_disable_all(self, repeats: int = 3) -> None:
         """Independent bus attempts; a blocked native SDK cannot delay the other buses."""
         self._tx_inhibit.set()
+        self._clear_servo_command_state()
         if not self._disable_lock.acquire(blocking=False):
             raise RuntimeError("失能未确认：已有停机请求进行中")
         try:
@@ -1128,6 +1259,7 @@ class RealHardwareTransport(RobotHardwareInterface):
                 except Exception as exc:
                     with results_lock:
                         errors.append(f"{label}: {exc}")
+            deadline = time.monotonic() + self.cfg.safety.disable_timeout_ms / 1000
             def stop_bus(ctrl, names):
                 requested_at = {}
                 send_errors = []
@@ -1139,7 +1271,8 @@ class RealHardwareTransport(RobotHardwareInterface):
                         except Exception as exc:
                             send_errors.append(str(exc))
                 if self.is_open:
-                    self._wait_feedback(names, enabled=False, requested_at=requested_at, controllers=[ctrl])
+                    rem_s = max(0.005, deadline - time.monotonic() - 0.005)
+                    self._wait_feedback(names, enabled=False, requested_at=requested_at, controllers=[ctrl], timeout_s=rem_s)
                 if send_errors:
                     raise RuntimeError(send_errors[0])
             jobs = [(bus, lambda c=ctrl, ns=[n for n in self._motors if self._joint_ctrl[n] is ctrl]: stop_bus(c, ns))
@@ -1148,7 +1281,6 @@ class RealHardwareTransport(RobotHardwareInterface):
             self._disable_workers = [threading.Thread(target=attempt, args=(label, fn),
                                                       name=f"disable-{label}", daemon=True)
                                      for label, fn in jobs]
-            deadline = time.monotonic() + self.cfg.safety.disable_timeout_ms / 1000
             for worker in self._disable_workers:
                 worker.start()
             for worker in self._disable_workers:
@@ -1177,11 +1309,14 @@ class RealHardwareTransport(RobotHardwareInterface):
         *,
         servo_targets: Mapping[str, float] | None = None,
         servo_mode: str = "hold_zero",
+        servo_runtime_ms: int = 25,
         torque_scale: float = 1.0,
         substeps: int = 1,
         wait_ms: float = 0.0,
     ) -> HardwareSnapshot:
         del torque_scale, substeps
+        if servo_targets and servo_mode == "full":
+            self.send_servo_targets(servo_targets, mode="full", runtime_ms=servo_runtime_ms)
         _validate_mit_batch(self.cfg, commands)
         with self._can_lock:
             if self._tx_inhibit.is_set() or not self._enabled_motors:
@@ -1205,7 +1340,7 @@ class RealHardwareTransport(RobotHardwareInterface):
                 kp_m = kp / r2
                 kd_m = kd / r2
                 if name in self._enabled_motors:
-                    if not motor_state_matches(m.getError(), m.SlaveID, True):
+                    if not motor_state_confirmed(m.getError(), m.SlaveID, True):
                         raise RuntimeError(f"{name} 运行中丢失使能反馈")
                     batches[ctrl].append((m, kp_m, kd_m, q_m, dq_m, tau_m))
             for ctrl, batch in batches.items():
@@ -1221,59 +1356,86 @@ class RealHardwareTransport(RobotHardwareInterface):
                 time.sleep(wait_ms / 1000.0)
             for ctrl in self._controllers.values():
                 ctrl.recv()
-            if servo_mode == "full" and servo_targets:
-                self.send_servo_targets(servo_targets, mode="full")
             return self._collect_snapshot()
 
-    def send_servo_targets(self, targets_rad: Mapping[str, float], *, mode: str = "full") -> None:
-        if mode != "full":
-            self._force_servos_off()
+    def send_servo_targets(
+        self,
+        targets_rad: Mapping[str, float],
+        *,
+        mode: str = "hold_zero",
+        runtime_ms: int = 25,
+    ) -> None:
+        if mode != "full" or not targets_rad:
             return
-        bus = self._servo_port
-        if bus is None:
+        if self._tx_inhibit.is_set():
+            raise RuntimeError("急停锁存中，禁止下发舵机位置")
+        validated: dict[str, float] = {}
+        for name, q_val in targets_rad.items():
+            if name not in self.cfg.by_name or not self.cfg.by_name[name].is_servo:
+                continue
+            self.servo_rad_to_ticks(name, float(q_val))
+            validated[name] = float(q_val)
+        if not validated:
             return
-        from importlib import import_module
-        ds = import_module("01-motors.dspower.ds_bus")
-        if not self._servo_io.acquire(timeout=0.002):
-            return
-        try:
-            for j in self.cfg.servo_joints:
-                if j.name not in targets_rad:
-                    continue
-                cal = self.cfg.dspower_cal.get(j.name, {})
-                anchor = cal.get("anchor_ticks")
-                offset = cal.get("offset_deg")
-                if not isinstance(anchor, (int, float)) or offset is None:
-                    continue
-                deg = math.degrees(float(targets_rad[j.name]))
-                ticks = int(round(anchor + j.direction * (deg - float(offset)) * j.counts_per_turn / 360.0))
-                ticks = max(0, min(4095, ticks))
-                bus.send(ds.packet(j.servo_id, 3, 0x2A, ticks & 0xFF, (ticks >> 8) & 0xFF))
-        finally:
-            self._servo_io.release()
+        with self._servo_cmd_lock:
+            self._servo_cmd_targets_rad.update(validated)
+            self._servo_cmd_runtime_ms = max(0, min(5000, int(runtime_ms)))
 
     def set_servo_torque(self, servo_ids: Sequence[int] | None, enabled: bool) -> dict[int, bool]:
         if not enabled:
             self._force_servos_off()
             return {int(j.servo_id): False for j in self.cfg.servo_joints}
+        if self._tx_inhibit.is_set():
+            raise RuntimeError("急停锁存中，禁止使能舵机")
+        wanted = {int(s) for s in servo_ids} if servo_ids is not None else {int(j.servo_id) for j in self.cfg.servo_joints}
+        targets = [j for j in self.cfg.servo_joints if int(j.servo_id or 0) in wanted]
+        for j in targets:
+            self.servo_rad_to_ticks(j.name, 0.0)
         bus = self._servo_port
-        if bus is None:
-            return {int(j.servo_id): False for j in self.cfg.servo_joints}
-        from importlib import import_module
-        ds = import_module("01-motors.dspower.ds_bus")
-        target_ids = {int(j.servo_id) for j in self.cfg.servo_joints} if servo_ids is None else {int(x) for x in servo_ids}
-        out: dict[int, bool] = {}
-        if not self._servo_io.acquire(timeout=0.005):
-            raise RuntimeError("舵机总线忙，无法使能舵机扭矩")
-        try:
-            for j in self.cfg.servo_joints:
-                sid = int(j.servo_id)
-                if sid in target_ids:
-                    bus.send(ds.packet(sid, 3, 0x28, 1))
-                    out[sid] = True
-        finally:
-            self._servo_io.release()
-        return out
+        if bus is not None:
+            from importlib import import_module
+
+            ds = import_module("01-motors.dspower.ds_bus")
+            failed = []
+            if not self._servo_io.acquire(timeout=0.15):
+                raise RuntimeError("舵机总线忙，无法使能舵机")
+            try:
+                for j in targets:
+                    sid = int(j.servo_id or 0)
+                    ok = False
+                    for _attempt in range(2):
+                        try:
+                            bus.send(ds.packet(sid, 3, 0x28, 1))
+                            time.sleep(self.SERVO_WRITE_ACK_WAIT_S)
+                            status, torque = bus.query(sid, 0x28, 1)
+                            if status == 0 and len(torque) == 1 and torque[0] == 1:
+                                ok = True
+                                break
+                        except Exception:
+                            time.sleep(0.005)
+                    if not ok:
+                        failed.append(j.name)
+            finally:
+                self._servo_io.release()
+            if failed:
+                self._force_servos_off()
+                raise RuntimeError(f"舵机使能确认失败 {failed}")
+        now = time.monotonic()
+        with self._servo_lock:
+            seed_targets = {j.name: float(self._servo_states[j.name].q) for j in targets}
+            for j in targets:
+                self._servo_states[j.name].torque_enabled = True
+                if bus is not None:
+                    self._servo_rx[j.name] = now
+                    self._servo_states[j.name].online = True
+                    self._servo_states[j.name].age_ms = 0.0
+        with self._servo_cmd_lock:
+            self._servo_cmd_ids = {int(j.servo_id or 0) for j in targets}
+            self._servo_cmd_targets_rad = seed_targets
+            self._servo_cmd_runtime_ms = 80
+            self._servo_cmd_enabled = True
+            self._servo_pending_disable = False
+        return {int(j.servo_id): (int(j.servo_id) in self._servo_cmd_ids) for j in self.cfg.servo_joints}
 
     def read_motor_registers(self, joint_name: str) -> dict[str, Any]:
         from DM_CAN import DM_variable

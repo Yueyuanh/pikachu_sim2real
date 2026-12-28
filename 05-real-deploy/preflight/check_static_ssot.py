@@ -79,7 +79,7 @@ def run_l0_audit(cfg: DeployConfig | None = None, *, run_contract_script: bool =
         _check(
             "四源关节方向一致性 (23 DoF)",
             "pass" if not dir_conflicts else "fail",
-            "三源完全一致（仅 left_elbow=+1，其余 19 DM=-1）" if not dir_conflicts else f"冲突: {', '.join(dir_conflicts)}",
+            "三源完全一致（仅 left_arm_yaw=+1，其余 19 DM=-1）" if not dir_conflicts else f"冲突: {', '.join(dir_conflicts)}",
             "ssot",
         )
     )
@@ -115,29 +115,28 @@ def run_l0_audit(cfg: DeployConfig | None = None, *, run_contract_script: bool =
         )
     )
 
-    # 4. 3-level limit inclusion (soft_limit ⊆ scene.xml jnt_range) & biped init clearance
-    lim_issues: list[str] = []
+    # 4. XML joint limit & biped/crawl init clearance
     biped_issues: list[str] = []
+    crawl_issues: list[str] = []
     for j in cfg.joints:
-        s_lo, s_hi = j.soft_limit_rad
         x_lo, x_hi = j.jnt_range_rad
-        if s_lo < x_lo - 1e-3 or s_hi > x_hi + 1e-3:
-            lim_issues.append(f"{j.name}: soft[{s_lo:.2f},{s_hi:.2f}] > xml[{x_lo:.2f},{x_hi:.2f}]")
-        if j.default_pos_biped < s_lo - 1e-3 or j.default_pos_biped > s_hi + 1e-3:
+        if j.default_pos_biped < x_lo - 1e-3 or j.default_pos_biped > x_hi + 1e-3:
             biped_issues.append(f"{j.name}: {math.degrees(j.default_pos_biped):.1f}°")
+        if j.default_pos_crawl < x_lo - 1e-3 or j.default_pos_crawl > x_hi + 1e-3:
+            crawl_issues.append(f"{j.name}: {math.degrees(j.default_pos_crawl):.1f}°")
     checks.append(
         _check(
-            "三级限位包含关系 (soft ⊆ xml)",
-            "pass" if not lim_issues else "fail",
-            "全部 23 关节软限位均严格落入 scene.xml 物理限位内" if not lim_issues else "; ".join(lim_issues[:4]),
+            "双足起姿 (biped init) XML 限位校验",
+            "pass" if not biped_issues else "fail",
+            "23/23 关节全部在 scene.xml 限位内" if not biped_issues else f"越界: {', '.join(biped_issues)}",
             "limits",
         )
     )
     checks.append(
         _check(
-            "双足起姿 (biped init) 净空校验",
-            "pass" if not biped_issues else "fail",
-            "23/23 关节全部在软限位包络内" if not biped_issues else f"越界: {', '.join(biped_issues)}",
+            "四足起姿 (crawl init) XML 限位校验",
+            "pass" if not crawl_issues else "fail",
+            "23/23 关节全部在 scene.xml 限位内" if not crawl_issues else f"越界: {', '.join(crawl_issues)}",
             "limits",
         )
     )
@@ -162,19 +161,18 @@ def run_l0_audit(cfg: DeployConfig | None = None, *, run_contract_script: bool =
         )
     )
 
-    # 6. Pipeline.md audit #2: BUG-055 crawl init overflows
-    _, crawl_overflows = cfg.compute_crawl_pose(clamped=True)
+    # 6. Crawl init XML limit audit
+    _, crawl_overflows = cfg.compute_crawl_pose()
     checks.append(
         _check(
-            "BUG-055 四足起姿越界审计",
+            "四足起姿 XML 限位审计",
             "warn" if crawl_overflows else "pass",
             (
-                f"发现 {len(crawl_overflows)} 处超出 soft_limit_rad: "
+                f"发现 {len(crawl_overflows)} 处超出 scene.xml 限位: "
                 + ", ".join(f"{o['name']}({o['raw_deg']}°)" for o in crawl_overflows)
-                + " · 首测已默认锁定 biped-only"
             )
             if crawl_overflows
-            else "四足起姿全部在软限位内",
+            else "四足起姿全部在 scene.xml 限位内",
             "pipeline",
         )
     )

@@ -3,7 +3,7 @@
 States:
   IDLE            -> Motors disabled (0xFD read-only)
   ZERO_CHECK      -> Preflight/zero posture gate (read-only)
-  DAMPING         -> Safe pure-damping harbor (kp=0, kd=damping_kd)
+  DAMPING         -> Pure damping (kp=0, manual RT uses stronger damping in crawl)
   STAND_UP        -> Smooth quintic S-curve + Kp ramp-in to biped / crawl pose
   RL_POLICY       -> Active 50 Hz ONNX policy with 0.3 s smooth blend-in
   DAMPING_LATCHED -> Soft protection landing (kp=0, 1.5x kd for 1.5 s, then auto 0xFD)
@@ -42,6 +42,22 @@ class DeployState(str, Enum):
         )
 
 
+_CRAWL_LIFT_JOINTS: frozenset[str] = frozenset({
+    "left_arm_pitch",
+    "right_arm_pitch",
+    "left_hip_pitch",
+    "right_hip_pitch",
+    "left_knee",
+    "right_knee",
+    "head_pitch",
+})
+_HEAVY_STAND_JOINTS: frozenset[str] = _CRAWL_LIFT_JOINTS
+_ANKLE_STAND_JOINTS: frozenset[str] = frozenset({
+    "left_ankle_pitch",
+    "right_ankle_pitch",
+})
+
+
 def _quintic(s: float) -> float:
     x = max(0.0, min(1.0, s))
     return x * x * x * (10.0 + x * (-15.0 + 6.0 * x))
@@ -75,7 +91,6 @@ class DeployStateMachine:
 
         # STAND_UP / static pose interpolation
         self.pose_name: str = "biped"
-        self.allow_raw_crawl: bool = False
         self.auto_enter_rl: bool = False
         self.pose_tol_rad: float = math.radians(5.0)
         self.pose_max_err_rad: float = 0.0
@@ -83,22 +98,38 @@ class DeployStateMachine:
         self._stand_start_q: np.ndarray = cfg.default_biped_policy.copy()
         self._stand_target_q: np.ndarray = cfg.default_biped_policy.copy()
         self._stand_duration_s: float = cfg.safety.stand_up_transition_s
+        self._stand_initial_gains: np.ndarray | None = None
+        self._stand_settle_s = 0.0
+        self._stand_elapsed_s = 0.0
+        self._stand_last_s = 0.0
+        self._crawl_stage1_frac: float = 0.0
         self.stand_progress: float = 0.0
         self.static_kp_scale = 1.0
 
-        # RL blend-in
+        # RL blend-in (bumpless gain + target transfer from STAND_UP)
         self._rl_start_q: np.ndarray = cfg.default_biped_policy.copy()
+        self._rl_start_kp: np.ndarray | None = None
+        self._rl_start_kd: np.ndarray | None = None
         self._rl_blend_dur_s: float = cfg.safety.rl_blend_in_s
         self.rl_blend_progress: float = 0.0
+        self._last_stand_q_des: np.ndarray | None = None
+        self._last_stand_kp: np.ndarray | None = None
+        self._last_stand_kd: np.ndarray | None = None
 
-        # DAMPING_LATCHED release flag
+        # Manual RT damping stays active. Only a watchdog latch has a release timer.
+        self.rt_damping_scale: float | None = None
         self._damping_released: bool = False
 
         # L3 single-axis micro-step override inside DAMPING
         self.micro_step: MicroStepTask | None = None
 
     def _enter(self, new_state: DeployState, reason: str = "", now: float | None = None) -> None:
+        if new_state not in (DeployState.STAND_UP, DeployState.RL_POLICY):
+            self._last_stand_q_des = None
+            self._last_stand_kp = None
+            self._last_stand_kd = None
         self.state = new_state
+        self.rt_damping_scale = None
         self.reason = reason
         self.state_entered_at = time.monotonic() if now is None else now
         if new_state != DeployState.DAMPING:
@@ -112,10 +143,22 @@ class DeployStateMachine:
         self._enter(DeployState.ZERO_CHECK, "零位与起姿检查", now)
 
     def request_damping(self, reason: str = "进入纯阻尼安全港", now: float | None = None) -> None:
-        if self.state == DeployState.E_STOP:
+        if self.state in (DeployState.E_STOP, DeployState.DAMPING_LATCHED):
             return
         self.micro_step = None
         self._enter(DeployState.DAMPING, reason, now)
+
+    def request_rt_damping(self, policy_mode: str, now: float) -> None:
+        if self.state not in (DeployState.STAND_UP, DeployState.RL_POLICY, DeployState.DAMPING):
+            return
+        if self.micro_step is not None or self.rt_damping_scale is not None:
+            return
+        # The last stand pose can be stale after a policy transition or a reset.
+        crawl = ((self.state == DeployState.STAND_UP and self.pose_name.startswith("crawl"))
+                 or (self.state == DeployState.RL_POLICY and policy_mode == "crawl"))
+        scale = self.cfg.safety.damping_protection_scale if crawl else 1.0
+        self.request_damping(f"遥控器 RT 阻尼 ×{scale:g}，电机仍使能", now)
+        self.rt_damping_scale = scale
 
     def request_stand_up(
         self,
@@ -126,7 +169,7 @@ class DeployStateMachine:
         static_test: bool = False,
         duration_s: float | None = None,
         max_speed_deg_s: float = 8.0,
-        allow_raw_crawl: bool = False,
+        initial_gains: np.ndarray | None = None,
         auto_enter_rl: bool = False,
         pose_tol_rad: float | None = None,
         now: float | None = None,
@@ -135,28 +178,55 @@ class DeployStateMachine:
             return
         self.static_kp_scale = self.cfg.safety.static_kp_scale if static_test else 1.0
         self.pose_name = pose_name
-        self.allow_raw_crawl = bool(allow_raw_crawl)
         self.auto_enter_rl = bool(auto_enter_rl)
         self.pose_tol_rad = float(math.radians(5.0) if pose_tol_rad is None else pose_tol_rad)
         self.ready_for_auto_rl = False
-        self._stand_start_q = np.asarray(q_meas_policy, dtype=np.float32).copy()
+        self._stand_start_q = np.asarray(q_meas_policy, dtype=np.float64).copy()
         self._stand_target_q = (
             self.cfg.default_biped_policy.copy()
             if target_policy is None
             else np.asarray(target_policy, dtype=np.float32).copy()
         )
-        # Quintic smoothstep peak derivative = 1.875 -> enforce <= max_speed_deg_s across all DM joints (same as PD tuning)
-        dm_deltas_deg = [
-            abs(math.degrees(float(self._stand_target_q[j.policy_idx]) - float(self._stand_start_q[j.policy_idx])))
+        # Quintic smoothstep peak derivative = 1.875.
+        # For crawl slow_hold, use a 2-stage trajectory:
+        #   Stage 1 (orient hands/elbows/rolls/ankles + 25% pre-tuck) -> Stage 2 (synchronized 4-limb lift + head up)
+        dm_deltas_deg = {
+            j.name: abs(math.degrees(float(self._stand_target_q[j.policy_idx]) - float(self._stand_start_q[j.policy_idx])))
             for j in self.cfg.dm_joints
-        ]
-        max_delta_deg = max(dm_deltas_deg) if dm_deltas_deg else 0.0
-        speed_dur = math.ceil((1.875 * max_delta_deg / max(0.5, float(max_speed_deg_s))) * 10.0) / 10.0
+        }
         base_dur = max(0.15, float(duration_s or self.cfg.safety.stand_up_transition_s))
-        self._stand_duration_s = max(base_dur, speed_dur)
+        if pose_name == "crawl" and initial_gains is not None:
+            align_max = max((d for n, d in dm_deltas_deg.items() if n not in _CRAWL_LIFT_JOINTS), default=0.0)
+            lift_max = max((d for n, d in dm_deltas_deg.items() if n in _CRAWL_LIFT_JOINTS), default=0.0)
+            align_speed = max(float(max_speed_deg_s), 24.0)
+            lift_speed = max(float(max_speed_deg_s), 14.0)
+            t1 = max(2.2, 1.875 * align_max / align_speed, 1.875 * 0.25 * lift_max / lift_speed)
+            t2 = max(3.8, 1.875 * 0.75 * lift_max / lift_speed)
+            t1 = math.ceil(t1 * 10.0) / 10.0
+            t2 = math.ceil(t2 * 10.0) / 10.0
+            self._stand_duration_s = max(base_dur, round(t1 + t2, 1))
+            self._crawl_stage1_frac = t1 / (t1 + t2)
+        else:
+            max_delta_deg = max(dm_deltas_deg.values()) if dm_deltas_deg else 0.0
+            speed_dur = math.ceil((1.875 * max_delta_deg / max(0.5, float(max_speed_deg_s))) * 10.0) / 10.0
+            self._stand_duration_s = max(base_dur, speed_dur)
+            self._crawl_stage1_frac = 0.0
+        self._stand_initial_gains = None if initial_gains is None else initial_gains.copy()
+        # Mirror the twin's engagement phase only on initial takeover.
+        self._stand_settle_s = 1.5 if initial_gains is not None and self.state != DeployState.STAND_UP else 0.0
+        self._stand_elapsed_s = 0.0
         self.stand_progress = 0.0
         suffix = " (到位后自动接入 RL)" if self.auto_enter_rl else ""
-        self._enter(DeployState.STAND_UP, f"缓慢过渡({self._stand_duration_s:.1f}s) -> {pose_name}{suffix}", now)
+        self._enter(DeployState.STAND_UP, f"缓慢过渡({self.stand_total_s:.1f}s) -> {pose_name}{suffix}", now)
+        self._stand_last_s = self.state_entered_at
+
+    @property
+    def slow_hold(self) -> bool:
+        return self.state == DeployState.STAND_UP and self._stand_initial_gains is not None
+
+    @property
+    def stand_total_s(self) -> float:
+        return self._stand_duration_s + self._stand_settle_s
 
     def request_rl_policy(
         self,
@@ -170,7 +240,19 @@ class DeployStateMachine:
         self.auto_enter_rl = False
         self.ready_for_auto_rl = False
         self.static_kp_scale = 1.0
-        self._rl_start_q = np.asarray(q_meas_policy, dtype=np.float32).copy()
+        if (
+            self.state == DeployState.STAND_UP
+            and self._last_stand_q_des is not None
+            and self._last_stand_kp is not None
+            and self._last_stand_kd is not None
+        ):
+            self._rl_start_q = self._last_stand_q_des.astype(np.float32).copy()
+            self._rl_start_kp = self._last_stand_kp.copy()
+            self._rl_start_kd = self._last_stand_kd.copy()
+        else:
+            self._rl_start_q = np.asarray(q_meas_policy, dtype=np.float32).copy()
+            self._rl_start_kp = None
+            self._rl_start_kd = None
         self._rl_blend_dur_s = (
             self.cfg.safety.rl_blend_in_s if blend_in_s is None else max(0.0, float(blend_in_s))
         )
@@ -194,7 +276,6 @@ class DeployStateMachine:
     def clear_estop_to_idle(self, now: float | None = None) -> None:
         self._damping_released = False
         self.micro_step = None
-        self.allow_raw_crawl = False
         self._enter(DeployState.IDLE, "已解除急停锁存，回到只读 IDLE", now)
 
     def start_micro_step(self, joint_name: str, q_meas_rad: float, now: float | None = None) -> MicroStepTask:
@@ -248,8 +329,9 @@ class DeployStateMachine:
             return dm_cmds, servo_tgts, True, True
 
         if self.state == DeployState.DAMPING:
+            scale = self.rt_damping_scale if self.rt_damping_scale is not None else 1.0
             for j in self.cfg.dm_joints:
-                dm_cmds[j.name] = (0.0, j.damping_kd, float(q_meas_policy[j.policy_idx]), 0.0, 0.0)
+                dm_cmds[j.name] = (0.0, j.damping_kd * scale, float(q_meas_policy[j.policy_idx]), 0.0, 0.0)
             if self.micro_step is not None and not self.micro_step.done:
                 t = self.micro_step
                 u = (ts - t.started_at) / max(t.duration_s, 0.2)
@@ -285,24 +367,76 @@ class DeployStateMachine:
             return dm_cmds, servo_tgts, False, True
 
         if self.state == DeployState.STAND_UP:
-            s = min(1.0, elapsed / max(self._stand_duration_s, 0.15))
+            if self.slow_hold:
+                # Like PDTuner, never catch up a scheduler stall in a single command.
+                self._stand_elapsed_s += min(0.05, max(0.0, ts - self._stand_last_s))
+                self._stand_last_s = max(self._stand_last_s, ts)
+                elapsed = max(0.0, self._stand_elapsed_s - self._stand_settle_s)
+            s = min(1.0, elapsed / self._stand_duration_s)
             w = _quintic(s)
-            self.stand_progress = s
-            q_des = (1.0 - w) * self._stand_start_q + w * self._stand_target_q
+            self.stand_progress = min(1.0, self._stand_elapsed_s / self.stand_total_s) if self.slow_hold else s
+            if self._crawl_stage1_frac > 0.0:
+                split = self._crawl_stage1_frac
+                if s <= split:
+                    u1 = _quintic(s / split)
+                    w_align, w_lift = u1, 0.25 * u1
+                else:
+                    u2 = _quintic((s - split) / max(1e-6, 1.0 - split))
+                    w_align, w_lift = 1.0, 0.25 + 0.75 * u2
+                q_des = self._stand_start_q.copy()
+                for j in self.cfg.policy_joints:
+                    p = j.policy_idx
+                    wj = w_lift if j.name in _CRAWL_LIFT_JOINTS else w_align
+                    q_des[p] = self._stand_start_q[p] + wj * (self._stand_target_q[p] - self._stand_start_q[p])
+            else:
+                q_des = self._stand_start_q + w * (self._stand_target_q - self._stand_start_q)
             already_close = float(np.max(np.abs(self._stand_target_q - self._stand_start_q))) < 0.08
-            kp_ramp = 1.0 if already_close else (0.35 + 0.65 * w)
+            if self.slow_hold:
+                u = min(1.0, self._stand_elapsed_s / self._stand_settle_s) if self._stand_settle_s else s
+                gain_blend = 0.5 * (1.0 - math.cos(math.pi * u))
+            else:
+                gain_blend = 1.0 if already_close else (0.35 + 0.65 * w)
             dm_errs: list[float] = []
+            stand_kp_pol = np.zeros(len(self.cfg.policy_joints), dtype=np.float64)
+            stand_kd_pol = np.zeros(len(self.cfg.policy_joints), dtype=np.float64)
             for j in self.cfg.dm_joints:
                 p = j.policy_idx
-                # Use stiffer standing PD in static STAND_UP so the 12 kg biped holds upright cleanly
-                kp_cap = 18.0 if j.actuator == "DM3507" else 50.0
-                kd_cap = 1.0 if j.actuator == "DM3507" else 2.2
-                kp_st = min(j.kp_nom * 5.0, kp_cap) * kp_ramp * self.static_kp_scale
-                kd_st = min(j.kd_nom * 3.0, kd_cap)
+                # Per-actuator anti-vibration standing PD gains:
+                # - DM3507 (low inertia arm_yaw) oscillates at 39-42 Hz if kp=18/kd=1.0 -> keep gentle 7.0/0.35
+                # - head_pitch (1.5:1 external gear) keeps 45.0/2.0 (motor-side 20.0/0.89) for <3.5° droop
+                # - Ankles (DM4310) carry full-body pitch torque -> 45.0/1.80 (air zeta~2.05, zero oscillation)
+                # - Heavy lifting DM4310/P keep 43.5/1.66; light secondary DM4310 use 28.0/1.20
+                if j.actuator == "DM3507":
+                    kp_st = 7.0 * self.static_kp_scale
+                    kd_st = 0.35
+                elif j.name == "head_pitch":
+                    kp_st = 45.0 * self.static_kp_scale
+                    kd_st = 2.0
+                elif j.name in _ANKLE_STAND_JOINTS:
+                    kp_st = 45.0 * self.static_kp_scale
+                    kd_st = 1.8
+                elif j.name in _HEAVY_STAND_JOINTS:
+                    kp_st = min(j.kp_nom * 5.0, 45.0) * self.static_kp_scale
+                    kd_st = min(j.kd_nom * 3.0, 1.8)
+                else:
+                    kp_st = min(j.kp_nom * 3.2, 28.0) * self.static_kp_scale
+                    kd_st = min(j.kd_nom * 2.2, 1.2)
+                if self.slow_hold:
+                    kp0, kd0 = map(float, self._stand_initial_gains[p])
+                    kp_st = kp0 + gain_blend * (kp_st - kp0)
+                    kd_st = kd0 + gain_blend * (kd_st - kd0)
+                else:
+                    kp_st *= gain_blend
+                stand_kp_pol[p] = kp_st
+                stand_kd_pol[p] = kd_st
                 dm_cmds[j.name] = (kp_st, kd_st, float(q_des[p]), 0.0, 0.0)
                 dm_errs.append(abs(float(q_meas_policy[p]) - float(self._stand_target_q[p])))
+            self._last_stand_q_des = q_des.copy()
+            self._last_stand_kp = stand_kp_pol
+            self._last_stand_kd = stand_kd_pol
             self.pose_max_err_rad = max(dm_errs) if dm_errs else 0.0
-            if self.auto_enter_rl and (s >= 0.95 or already_close) and self.pose_max_err_rad <= self.pose_tol_rad:
+            ready = s >= 1.0 if self.slow_hold else (s >= 0.95 or already_close)
+            if self.auto_enter_rl and ready and self.pose_max_err_rad <= self.pose_tol_rad:
                 self.ready_for_auto_rl = True
             for j in self.cfg.servo_joints:
                 servo_tgts[j.name] = 0.0 if servo_mode == "hold_zero" else float(q_des[j.policy_idx])
@@ -317,17 +451,37 @@ class DeployStateMachine:
             b_s = min(1.0, elapsed / b_dur)
             b_w = _quintic(b_s)
         self.rl_blend_progress = b_s
-        q_pol_des = (1.0 - b_w) * self._rl_start_q + b_w * np.asarray(policy_target_q, dtype=np.float32)
+        pol_q = np.asarray(policy_target_q, dtype=np.float64)
+        q_pol_des = (1.0 - b_w) * self._rl_start_q + b_w * pol_q
+        bumpless_gain = (
+            b_w < 1.0
+            and self._rl_start_kp is not None
+            and self._rl_start_kd is not None
+            and float(policy_kp_scale) > 0.0
+        )
 
         for j in self.cfg.dm_joints:
             p = j.policy_idx
-            dm_cmds[j.name] = (
-                j.kp_nom * float(policy_kp_scale),
-                j.kd_nom * float(policy_kd_scale),
-                float(q_pol_des[p]),
-                0.0,
-                0.0,
-            )
+            # Cap low-inertia DM3507 (arm_yaw) in RL to prevent 42.3 Hz free-hanging self-oscillation.
+            kp_rl = (min(j.kp_nom, self.cfg.safety.rl_dm3507_kp_max) if j.actuator == "DM3507" else j.kp_nom) * float(policy_kp_scale)
+            kd_rl = (min(j.kd_nom, self.cfg.safety.rl_dm3507_kd_max) if j.actuator == "DM3507" else j.kd_nom) * float(policy_kd_scale)
+            if bumpless_gain:
+                kp_0 = float(self._rl_start_kp[p])
+                kd_0 = float(self._rl_start_kd[p])
+                q_0 = float(self._rl_start_q[p])
+                kp_cmd = (1.0 - b_w) * kp_0 + b_w * kp_rl
+                kd_cmd = (1.0 - b_w) * kd_0 + b_w * kd_rl
+                # Gain-weighted target preserves exact convex spring torque:
+                # kp(w)*(q_cmd - q) == (1-w)*kp_0*(q_0 - q) + w*kp_rl*(q_rl - q)
+                if kp_cmd > 1e-6:
+                    q_cmd = ((1.0 - b_w) * kp_0 * q_0 + b_w * kp_rl * float(pol_q[p])) / kp_cmd
+                else:
+                    q_cmd = float(q_pol_des[p])
+            else:
+                kp_cmd = kp_rl
+                kd_cmd = kd_rl
+                q_cmd = float(q_pol_des[p])
+            dm_cmds[j.name] = (kp_cmd, kd_cmd, q_cmd, 0.0, 0.0)
         for j in self.cfg.servo_joints:
             servo_tgts[j.name] = 0.0 if servo_mode == "hold_zero" else float(q_pol_des[j.policy_idx])
         return dm_cmds, servo_tgts, False, (policy_kp_scale == 0.0)
@@ -350,12 +504,13 @@ class DeployStateMachine:
             "is_armed": self.state.is_armed,
             "reason": self.reason,
             "pose_name": self.pose_name,
-            "stand_progress": round(self.stand_progress, 3),
+            "stand_progress": self.stand_progress,
+            "settle_remaining_s": round(max(0.0, self._stand_settle_s - self._stand_elapsed_s), 1) if self.slow_hold else 0.0,
             "auto_enter_rl": self.auto_enter_rl,
             "pose_max_err_deg": round(math.degrees(self.pose_max_err_rad), 2),
             "pose_tol_deg": round(math.degrees(self.pose_tol_rad), 1),
             "rl_blend_progress": round(self.rl_blend_progress, 3),
             "damping_released": self._damping_released,
-            "allow_raw_crawl": self.allow_raw_crawl,
+            "rt_damping_scale": self.rt_damping_scale,
             "micro_step": ms,
         }

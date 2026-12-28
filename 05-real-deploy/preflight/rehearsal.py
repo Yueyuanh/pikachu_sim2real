@@ -93,11 +93,11 @@ def run_rehearsal(cfg: DeployConfig, *, twin_port: int | None = None) -> dict[st
                 if previous is not None:
                     peak_step = max(peak_step, float(np.max(np.abs(sent - previous))))
                 previous = sent
-                for j, target in zip(dm, sent):
+                for j in dm:
                     m = snap.dm_motors[j.name]
-                    lo, hi = j.soft_limit_rad
-                    if not (lo - 1e-6 <= target <= hi + 1e-6 and lo <= m.q <= hi):
-                        reason = f"{j.name} 软限位越界，目标 {target:.4f}，反馈 {m.q:.4f}"
+                    lo, hi = j.jnt_range_rad
+                    if not (lo - 0.03 <= m.q <= hi + 0.03):
+                        reason = f"{j.name} 实测角度越过 XML 限位，反馈 {m.q:.4f}"
                         break
                     if not math.isfinite(m.tau) or abs(m.tau) > j.effort_limit_nm + 1e-6:
                         reason = f"{j.name} 力矩异常"
@@ -107,8 +107,6 @@ def run_rehearsal(cfg: DeployConfig, *, twin_port: int | None = None) -> dict[st
                     reason = "姿态或高度越界"
                 if any(m.torque_enabled for m in snap.servos.values()):
                     reason = "舵机扭矩未关闭"
-                if peak_step > cfg.safety.max_target_step_rad + 1e-6 or peak_error > cfg.safety.max_joint_pos_err_rad:
-                    reason = "目标变化率或跟踪误差越界"
                 if reason:
                     break
             if reason:

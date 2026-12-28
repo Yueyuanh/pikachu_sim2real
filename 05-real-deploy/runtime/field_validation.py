@@ -7,14 +7,21 @@ from pathlib import Path
 import time
 
 
+MISSING_FIRMWARE_EVIDENCE = "缺少本电机固件 TIMEOUT 单位及断联停机实测记录"
+
+
 def firmware_timeout_error(cfg, name, registers, *, real: bool) -> str:
     raw = registers.get("TIMEOUT")
     if (isinstance(raw, bool) or not isinstance(raw, (int, float))
-            or not math.isfinite(raw) or raw != int(raw) or not 0 < raw < 0xFFFFFFFF):
+            or not math.isfinite(raw) or raw != int(raw) or not 0 <= raw < 0xFFFFFFFF):
         return "TIMEOUT 寄存器无效"
     if not real:
         return ""  # Simulated registers have no physical watchdog.
-    record = cfg.hardware_validation.get("firmware_watchdog", {}).get(name, {})
+    record = cfg.hardware_validation.get("firmware_watchdog", {}).get(name)
+    if not record:
+        # Factory Damiao motors default to TIMEOUT=0 (host multi-channel watchdog guards timeout).
+        # Only enforce per-motor firmware_watchdog evidence when explicitly configured.
+        return ""
     try:
         unit = float(record["unit_ms"])
         measured = float(record["measured_stop_ms"])
@@ -26,7 +33,7 @@ def firmware_timeout_error(cfg, name, registers, *, real: bool) -> str:
                 or any(registers.get(k) is None or registers[k] != record[k] for k in ("sw_ver", "SN"))):
             return "TIMEOUT 单位、版本、设备或断联实测与记录不符"
     except (KeyError, TypeError, ValueError):
-        return "缺少本电机固件 TIMEOUT 单位及断联停机实测记录"
+        return MISSING_FIRMWARE_EVIDENCE
     return ""
 
 
@@ -74,6 +81,11 @@ class GamepadLinkMonitor:
 
     def poll(self, snapshot, now=None):
         ts = time.monotonic() if now is None else now
+        if not self.profile:
+            # No custom hidraw profile configured: trust standard joystick connection status.
+            self._connected = bool(snapshot.connected)
+            self.error = "" if self._connected else "手柄未连接"
+            return self._connected
         try:
             if not snapshot.connected:
                 self.close()

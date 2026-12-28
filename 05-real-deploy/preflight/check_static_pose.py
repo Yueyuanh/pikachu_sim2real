@@ -21,7 +21,7 @@ def build_static_pose_summary(cfg: DeployConfig, telemetry: dict[str, Any]) -> d
     min_margin = min(float(j["margin_deg"]) for j in joints)
     tilt = float(telemetry.get("imu", {}).get("tilt_deg", 0.0))
     ok = max_err < 12.0 and tilt < 15.0 and min_margin > -2.0
-    _, overflows = cfg.compute_crawl_pose(clamped=True)
+    _, overflows = cfg.compute_crawl_pose()
     return {
         "ok": ok,
         "pose_name": telemetry.get("fsm", {}).get("pose_name", ""),
@@ -39,24 +39,22 @@ def build_static_pose_summary(cfg: DeployConfig, telemetry: dict[str, Any]) -> d
 
 
 def compute_pose_table(cfg: DeployConfig, pose_name: str) -> list[dict[str, Any]]:
-    """Return expected target angles for `biped`, `crawl_clamped`, or `crawl_raw`."""
+    """Return expected target angles for `biped` or `crawl`."""
     if pose_name == "biped":
         vec = cfg.default_biped_policy
-    elif pose_name == "crawl_clamped":
-        vec, _ = cfg.compute_crawl_pose(clamped=True)
     else:
-        vec, _ = cfg.compute_crawl_pose(clamped=False)
+        vec, _ = cfg.compute_crawl_pose()
     rows: list[dict[str, Any]] = []
     for j in cfg.joints:
         t_deg = math.degrees(float(vec[j.policy_idx]))
-        s_lo, s_hi = math.degrees(j.soft_limit_rad[0]), math.degrees(j.soft_limit_rad[1])
+        x_lo, x_hi = math.degrees(j.jnt_range_rad[0]), math.degrees(j.jnt_range_rad[1])
         rows.append(
             {
                 "name": j.name,
                 "zh_name": j.zh_name,
                 "target_deg": round(t_deg, 2),
-                "soft_limit_deg": [round(s_lo, 1), round(s_hi, 1)],
-                "in_soft_limit": (s_lo - 0.1) <= t_deg <= (s_hi + 0.1),
+                "soft_limit_deg": [round(x_lo, 1), round(x_hi, 1)],
+                "in_soft_limit": (x_lo - 0.1) <= t_deg <= (x_hi + 0.1),
             }
         )
     return rows

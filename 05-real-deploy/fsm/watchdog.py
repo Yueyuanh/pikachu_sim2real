@@ -77,6 +77,7 @@ class MultiChannelWatchdog:
         self._policy_ts: float = 0.0
         self._can_ts: float = 0.0
         self._can_drops: int = 0
+        self._can_worst_joint: str = ""
         self._imu_ts: float = 0.0
         self._imu_valid = False
         self._imu_norm_err: float = 0.0
@@ -88,6 +89,7 @@ class MultiChannelWatchdog:
         self._require_gamepad: bool = False
         self._last_trip_reason: str = ""
         self._last_trip_kind: str = ""
+        self._estop_latched: bool = False
 
         self.channels: dict[str, ChannelHealth] = {
             "control": ChannelHealth("control", timeout_ms=thresholds.control_heartbeat_timeout_ms),
@@ -109,9 +111,18 @@ class MultiChannelWatchdog:
         with self._lock:
             self._policy_ts = ts
 
-    def update_can(self, *, ok: bool, max_age_ms: float = 0.0, now: float | None = None) -> None:
+    def update_can(
+        self,
+        *,
+        ok: bool,
+        max_age_ms: float = 0.0,
+        worst_joint: str = "",
+        now: float | None = None,
+    ) -> None:
         ts = time.monotonic() if now is None else now
         with self._lock:
+            if worst_joint:
+                self._can_worst_joint = str(worst_joint)
             if ok:
                 self._can_ts = ts - max(0.0, max_age_ms) / 1000.0
                 self._can_drops = 0
@@ -169,12 +180,16 @@ class MultiChannelWatchdog:
     def reset_latches(self, now: float | None = None) -> None:
         with self._lock:
             self._disabled_once = False
+            self._estop_latched = False
             self._last_trip_reason = ""
             self._last_trip_kind = ""
             self._can_drops = 0
 
     def _fire_estop(self, reason: str) -> None:
         with self._lock:
+            if self._estop_latched:
+                return
+            self._estop_latched = True
             self._last_trip_reason = reason
             self._last_trip_kind = "estop"
         self._on_estop(reason)
@@ -224,12 +239,13 @@ class MultiChannelWatchdog:
                 ch.last_ts, ch.age_ms, ch.consecutive_drops = self._can_ts, age, self._can_drops
                 if armed and (age > th.can_timeout_ms or self._can_drops > th.can_max_consecutive_drops):
                     ch.status = "trip"
-                    ch.detail = f"age={age:.0f}ms drops={self._can_drops}"
-                    trip = ("estop", f"CAN 总线超时/丢帧 (age={age:.0f}ms, drops={self._can_drops})")
+                    who = f"worst={self._can_worst_joint}, " if self._can_worst_joint else ""
+                    ch.detail = f"{who}age={age:.0f}ms drops={self._can_drops}"
+                    trip = ("estop", f"CAN 总线超时/丢帧 ({who}age={age:.0f}ms, drops={self._can_drops})")
                     self._last_trip_kind, self._last_trip_reason = trip
                     return trip
                 ch.status = "ok" if age <= th.can_timeout_ms and self._can_drops == 0 else "warn"
-                ch.detail = f"age={age:.0f}ms"
+                ch.detail = f"{self._can_worst_joint + ' ' if self._can_worst_joint and age > 20 else ''}age={age:.0f}ms"
             else:
                 self.channels["can"].status = "idle"
 
@@ -307,7 +323,9 @@ class MultiChannelWatchdog:
         while not self._stop_evt.is_set():
             kind, reason = self.check_once()
             if kind == "estop":
-                self._on_estop(reason)
+                if not self._estop_latched:
+                    self._estop_latched = True
+                    self._on_estop(reason)
             elif kind == "damping":
                 self._on_soft_trip(reason)
             self._stop_evt.wait(0.01)

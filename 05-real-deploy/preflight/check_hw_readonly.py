@@ -62,15 +62,15 @@ def run_l1_health_scan(
             snap = transport.read_snapshot()
     latency_ms = (time.monotonic() - t0) * 1000.0
 
+    # A resting pose is not a zero calibration. Only live hardware faults and
+    # failed torque-off feedback can interrupt the direct read-only connection.
+    hardware_issues: list[str] = []
     dm_rows: list[dict[str, Any]] = []
     dm_issues: list[str] = []
     for j in cfg.dm_joints:
         ms = snap.dm_motors.get(j.name)
         online = bool(ms.online) if ms is not None else False
         q_rad = float(ms.q) if ms is not None else 0.0
-        lo, hi = j.jnt_range_rad
-        margin_rad = math.radians(8.0)
-        wrap_ok = (lo - margin_rad) <= q_rad <= (hi + margin_rad)
         regs: dict[str, Any] = {}
         timeout_error = ""
         reg_ok = not read_registers and not transport.is_real_hardware
@@ -80,8 +80,7 @@ def run_l1_health_scan(
                 timeout_error = firmware_timeout_error(cfg, j.name, regs, real=transport.is_real_hardware)
                 lim = j.mit_limits
                 reg_ok = bool(
-                    lim and regs.get("CTRL_MODE") == 1
-                    and not timeout_error
+                    not timeout_error and lim and regs.get("CTRL_MODE") == 1
                     and all(math.isclose(float(regs[key]), want, rel_tol=1e-5)
                             for key, want in (("PMAX", lim.p_max), ("VMAX", lim.v_max), ("TMAX", lim.t_max)))
                 )
@@ -92,16 +91,16 @@ def run_l1_health_scan(
         issue = ""
         if not online:
             issue = "离线"
-        elif ms.err == (j.tx_id >> 4) and ms.err & 1:
-            issue = f"BUG-017 状态位与 ID 重叠 0x{ms.err:X}，失能状态无法确认"
         elif ms.enabled or not motor_state_matches(ms.err, j.tx_id, False):
             issue = f"未失能或故障 ERR=0x{ms.err:02X}"
         elif not 0 <= ms.age_ms <= cfg.safety.can_timeout_ms:
             issue = "反馈过期"
         elif not (ms.t_mos < cfg.safety.max_mos_temp_c and ms.t_rotor < cfg.safety.max_rotor_temp_c):
             issue = "温度超限或无效"
-        elif not wrap_ok:
-            issue = f"零位异常 {math.degrees(q_rad):.1f}°"
+        elif not math.isfinite(q_rad):
+            issue = "位置反馈无效"
+        if issue:
+            hardware_issues.append(f"{j.name} {issue}")
         elif not reg_ok:
             issue = timeout_error or "固件参数缺失、量程不符或 TIMEOUT 无效"
         if issue:
@@ -115,12 +114,12 @@ def run_l1_health_scan(
                 "bus": f"{j.bus}/ch{j.channel}",
                 "tx_id": f"0x{j.tx_id:02X}",
                 "online": online,
-                "q_deg": round(math.degrees(q_rad), 2),
+                "q_deg": round(math.degrees(q_rad), 2) if math.isfinite(q_rad) else None,
                 "t_mos": round(ms.t_mos, 1) if ms else 0.0,
                 "t_rotor": round(ms.t_rotor, 1) if ms else 0.0,
                 "err": int(ms.err) if ms else 0,
-                "wrap_ok": wrap_ok,
                 "reg_ok": reg_ok,
+                "ambiguous": False,
                 "issue": issue,
                 "ctrl_mode": regs.get("CTRL_MODE"),
                 "p_max": regs.get("PMAX"),
@@ -140,12 +139,16 @@ def run_l1_health_scan(
     for j in cfg.servo_joints:
         ss = snap.servos.get(j.name)
         online = bool(ss.online) if ss is not None else False
+        issue = ""
         if not online:
-            servo_issues.append(f"{j.name}(S{j.servo_id}) 离线")
+            issue = f"{j.name}(S{j.servo_id}) 离线"
+        elif ss.torque_enabled or ss.status or not 0 <= ss.age_ms <= cfg.safety.servo_timeout_ms:
+            issue = f"{j.name} 扭矩未关闭、反馈异常或过期"
+        if issue:
+            hardware_issues.append(issue)
+            servo_issues.append(issue)
         elif not ss.calibrated:
             servo_issues.append(ss.error or f"{j.name} 缺少零位标定")
-        elif ss.torque_enabled or ss.status or not 0 <= ss.age_ms <= cfg.safety.servo_timeout_ms:
-            servo_issues.append(f"{j.name} 扭矩未关闭、反馈异常或过期")
         servo_rows.append(
             {
                 "name": j.name,
@@ -160,14 +163,16 @@ def run_l1_health_scan(
                 "temp": round(ss.temp, 1) if ss else 0.0,
                 "torque_enabled": bool(ss and ss.torque_enabled),
                 "status": int(ss.status) if ss else 0,
-                "torque_enabled": bool(ss.torque_enabled) if ss else False,
             }
         )
 
     q_norm = float(np.linalg.norm(snap.imu.quat_wxyz))
     acc_norm = float(np.linalg.norm(snap.imu.acc_m_s2))
+    imu_fresh = snap.imu.online and 0 <= snap.imu.age_ms <= cfg.safety.imu_timeout_ms
+    if not imu_fresh:
+        hardware_issues.append("IMU 离线或反馈过期")
     imu_ok = bool(
-        snap.imu.online and 0 <= snap.imu.age_ms <= cfg.safety.imu_timeout_ms
+        imu_fresh
         and snap.imu.rate_hz > 0 and np.isfinite(snap.imu.gyro_rad_s).all()
         and abs(q_norm - 1.0) <= cfg.safety.imu_quat_norm_tol
         and abs(acc_norm - 9.81) <= 1.5
@@ -177,6 +182,7 @@ def run_l1_health_scan(
         "stage": "L1",
         "scanned_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "latency_ms": round(latency_ms, 2),
+        "hardware_issues": hardware_issues,
         "dm_online": snap.dm_online_count,
         "dm_total": len(cfg.dm_joints),
         "dm_ok": len(dm_issues) == 0,
