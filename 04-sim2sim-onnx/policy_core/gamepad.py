@@ -199,6 +199,7 @@ class DriveMapping:
     deadzone: float = 0.12
     filter_alpha: float = 0.30
     fraction: float = 0.75
+    turn_fraction: float | None = None
     ramp_seconds: float = 0.8
 
 
@@ -316,6 +317,11 @@ class DriveGate:
         if not self.active and all(abs(v) <= dz for v in axes):
             return None
         self.active = True
+        fracs = (
+            m.fraction,
+            m.fraction,
+            m.fraction if m.turn_fraction is None else m.turn_fraction,
+        )
         for i, raw in enumerate(axes):
             if dz >= 1.0:
                 mag = 0.0
@@ -323,12 +329,13 @@ class DriveGate:
                 mag = max(0.0, (abs(raw) - dz) / (1.0 - dz))
             norm = mag if raw > 0 else -mag
             lo, hi = limits[i]
-            raw_target = m.fraction * (hi * norm if norm >= 0 else -lo * norm)
+            frac = fracs[i]
+            raw_target = frac * (hi * norm if norm >= 0 else -lo * norm)
             ft = self.filtered_target[i] + eff_alpha * (raw_target - self.filtered_target[i])
             if raw_target == 0.0 and abs(ft) < 1e-4:
                 ft = 0.0
             self.filtered_target[i] = ft
-            rate = m.fraction * max(abs(lo), abs(hi)) / m.ramp_seconds
+            rate = frac * max(abs(lo), abs(hi)) / m.ramp_seconds
             self.speed[i] += max(-rate * dt, min(rate * dt, ft - self.speed[i]))
             self.speed[i] = max(lo, min(hi, self.speed[i]))
         result = tuple(self.speed)

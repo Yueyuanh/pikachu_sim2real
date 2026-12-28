@@ -256,11 +256,29 @@ class ObservationBuilder:
         qd = state.joint_vel.astype(np.float32)
         last_raw = np.asarray(prev_raw_action, dtype=np.float32)
         # Gating evaluates several actors per frame, each with its own neutral pose.
+        # For transition motion-tracking policies, masked joints must track the active
+        # clip reference (not 0.0) so tail_pitch (-115 deg -> 0 deg) does not inject a
+        # massive fake tracking error into transition_up / transition_down.
         if state.neutral_joint_indices:
             indices = list(state.neutral_joint_indices)
-            q_rel[indices] = 0.0
             last_raw = last_raw.copy()
-            last_raw[indices] = 0.0
+            if controller in ("transition_down", "transition_up"):
+                player = self.motion_down if controller == "transition_down" else self.motion_up
+                ref_q = player.joint_pos[player.frame]
+                ref_dq = player.joint_vel[player.frame]
+                q_rel[indices] = (ref_q[indices] - meta.default_joint_pos[indices]).astype(np.float32)
+                qd = qd.copy()
+                qd[indices] = ref_dq[indices].astype(np.float32)
+                scale = meta.action_scale[indices]
+                safe_scale = np.where(scale != 0.0, scale, 1.0)
+                last_raw[indices] = np.where(
+                    scale != 0.0,
+                    (ref_q[indices] - meta.default_joint_pos[indices]) / safe_scale,
+                    0.0,
+                ).astype(np.float32)
+            else:
+                q_rel[indices] = 0.0
+                last_raw[indices] = 0.0
         cmd = np.asarray(command_b, dtype=np.float32).reshape(3)
         terms = meta.obs_terms or self._default_obs_terms(controller)
 
