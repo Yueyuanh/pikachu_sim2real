@@ -7,8 +7,10 @@ from datetime import datetime
 import json
 import os
 from pathlib import Path
+import shutil
 import threading
 import time
+import traceback
 from typing import Any
 
 import numpy as np
@@ -47,13 +49,80 @@ class BlackboxRecorder:
         self._session_dir: Path | None = None
         self._last_persist = 0.0
         self._frame_count = 0
+        self._recent_events: deque[str] = deque(maxlen=200)
+        self._session_events: deque[str] = deque()
+        self._global_events: deque[str] = deque(maxlen=2000)
+        self._log_io_lock = threading.Lock()
         self.last_saved_path: Path | None = None
         self.last_saved_summary: dict[str, Any] | None = None
+
+    def log_event(
+        self,
+        level: str,
+        source: str,
+        message: str,
+        *,
+        exc: BaseException | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        """Non-blocking structured software/error log entry (safe to call from RT/watchdog threads)."""
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+        line = f"[{ts}] [{level.upper():<5}] [{source}] {message}"
+        if extra:
+            try:
+                line += " | " + json.dumps(extra, ensure_ascii=False, default=str)
+            except Exception:
+                pass
+        if exc is not None:
+            tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)).rstrip()
+            if tb:
+                line += "\n" + tb
+        with self._lock:
+            self._recent_events.append(line)
+            self._global_events.append(line)
+            if self._recording or self._session_dir is not None:
+                self._session_events.append(line)
+
+    def _flush_logs(self) -> None:
+        with self._lock:
+            sess_lines = list(self._session_events)
+            self._session_events.clear()
+            glob_lines = list(self._global_events)
+            self._global_events.clear()
+            sdir = self._session_dir
+        if not sess_lines and not glob_lines:
+            return
+        with self._log_io_lock:
+            if sess_lines and sdir is not None and sdir.is_dir():
+                try:
+                    with (sdir / "events.log").open("a", encoding="utf-8") as f:
+                        f.write("\n".join(sess_lines) + "\n")
+                        f.flush()
+                        os.fsync(f.fileno())
+                except Exception:
+                    pass
+            if glob_lines:
+                try:
+                    self.recordings_dir.mkdir(parents=True, exist_ok=True)
+                    with (self.recordings_dir / "deploy_software.log").open("a", encoding="utf-8") as f:
+                        f.write("\n".join(glob_lines) + "\n")
+                        f.flush()
+                except Exception:
+                    pass
+
+    def flush_software_log_async(self) -> None:
+        """Flush buffered software/error logs to disk off the caller thread."""
+        threading.Thread(target=self._flush_logs, name="deploy-log-flush", daemon=True).start()
 
     @property
     def is_recording(self) -> bool:
         with self._lock:
             return self._recording
+
+    @property
+    def is_saving(self) -> bool:
+        with self._lock:
+            return bool(self._writer and self._writer.is_alive() and not self._recording)
 
     @property
     def healthy(self) -> bool:
@@ -92,6 +161,13 @@ class BlackboxRecorder:
                 self._started_wall = self._last_persist = time.monotonic()
                 self._started_iso = datetime.now().isoformat(timespec="seconds")
                 self._target, self._mode, self._servo_mode, self._tag = target, mode, servo_mode, safe_tag
+                self._session_events.clear()
+                self._session_events.append(
+                    f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]}] [INFO ] [blackbox] "
+                    f"session_start target={target} mode={mode} servo_mode={servo_mode} tag={safe_tag}"
+                )
+                for prev_line in list(self._recent_events)[-30:]:
+                    self._session_events.append(f"  (pre) {prev_line}")
                 self._recording = True
                 self._wake.clear()
                 self._done.clear()
@@ -125,6 +201,9 @@ class BlackboxRecorder:
         dq_target_policy: np.ndarray | None = None,
         data_age_ms: np.ndarray | None = None,
         imu_age_ms: float = 0.0,
+        servo_torque: tuple[bool, ...] = (),
+        servo_ticks: tuple[int, ...] = (),
+        servo_passive: bool = True,
         estop_active: bool = False,
         reason: str = "",
     ) -> None:
@@ -140,6 +219,9 @@ class BlackboxRecorder:
             self._frames.append(
                 {
                     "t": float(t_s),
+                    "servo_torque": servo_torque,
+                    "servo_ticks": servo_ticks,
+                    "servo_passive": servo_passive,
                     "fsm": fsm_state,
                     "policy": active_policy,
                     "q": np.asarray(q_policy, dtype=np.float32).copy(),
@@ -201,6 +283,7 @@ class BlackboxRecorder:
             os.close(directory)
 
     def _checkpoint(self):
+        self._flush_logs()
         with self._lock:
             frames = list(self._frames)
         if not frames:
@@ -219,6 +302,7 @@ class BlackboxRecorder:
             self._last_persist = time.monotonic()
 
     def _finalize(self):
+        self._flush_logs()
         if not self._parts:
             return None
         chunks = []
@@ -240,10 +324,20 @@ class BlackboxRecorder:
         duration = float(t[-1] - t[0]) if len(t) > 1 else 0.0
         q = arrays["quat_wxyz"]
         tilt = np.degrees(np.arccos(np.clip(1 - 2 * (q[:, 1]**2 + q[:, 2]**2), -1, 1)))
-        summary = dict(file=path.name, path=str(path), started_at=self._started_iso,
+        log_name = ""
+        src_log = self._session_dir / "events.log"
+        if src_log.is_file():
+            dst_log = path.with_suffix(".log")
+            try:
+                shutil.copyfile(src_log, dst_log)
+                log_name = dst_log.name
+            except Exception:
+                pass
+        summary = dict(file=path.name, path=str(path), log_file=log_name, started_at=self._started_iso,
                        flush_reason=self._flush_reason, target=self._target, mode=self._mode,
                        servo_mode=self._servo_mode, num_frames=len(t), duration_s=round(duration, 3),
-                       avg_hz=round(len(t)/duration, 1) if duration > 0 else 0,
+                       avg_hz=round((len(t)-1)/duration, 1) if duration > 0 else 0,
+                       period_p99_ms=round(float(np.percentile(np.diff(t)*1000, 99)), 2) if len(t) > 1 else None,
                        max_tilt_deg=round(float(np.max(tilt)), 2),
                        max_track_err_rad=round(float(np.max(np.abs(arrays["q_des"]-arrays["q"]))), 4),
                        max_abs_tau_nm=round(float(np.max(np.abs(arrays["tau"]))), 3),

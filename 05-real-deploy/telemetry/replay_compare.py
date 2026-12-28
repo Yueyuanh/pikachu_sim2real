@@ -34,7 +34,7 @@ def summarize_recording(npz_path: str | Path) -> dict[str, Any]:
         "path": str(path),
         "num_frames": int(len(t)),
         "duration_s": round(dur, 3),
-        "avg_hz": round((len(t) / dur) if dur > 1e-3 else 0.0, 1),
+        "avg_hz": round(((len(t)-1) / dur) if dur > 1e-3 else 0.0, 1),
         "max_tilt_deg": round(float(np.max(tilt_deg)), 2),
         "mean_tilt_deg": round(float(np.mean(tilt_deg)), 2),
         "max_track_err_rad": round(float(np.max(err)), 4),
