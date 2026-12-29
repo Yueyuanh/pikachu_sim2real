@@ -1,0 +1,1618 @@
+{
+  "timestamp": "2026-12-29 23:51:53",
+  "trials": 10,
+  "models": {
+    "motion_biped": {
+      "old_pilot": {
+        "nominal": {
+          "total_pass": "6/6",
+          "pass_rate": 100.0,
+          "mean_max_tilt_deg": 5.59,
+          "mean_drift_cm": 15.01,
+          "mean_foot_lift_mm": 11.86,
+          "mean_upper_rmse_deg": 6.52,
+          "peak_tau_nm": 10.0,
+          "skills": [
+            {
+              "code": "biped:01",
+              "name": "stand_idle",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 0.65,
+              "roll_p95_deg": 0.5,
+              "max_drift_cm": 1.15,
+              "max_foot_lift_mm": 1.5,
+              "mean_slip_mm_s": 0.3,
+              "upper_rmse_deg": 3.07,
+              "arm_rom_pct": 100.0,
+              "peak_tau_nm": 3.43,
+              "soft_lim_pct": 0.0
+            },
+            {
+              "code": "biped:02",
+              "name": "stand_happy",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 1.64,
+              "roll_p95_deg": 1.18,
+              "max_drift_cm": 1.16,
+              "max_foot_lift_mm": 1.5,
+              "mean_slip_mm_s": 0.8,
+              "upper_rmse_deg": 4.37,
+              "arm_rom_pct": 115.6,
+              "peak_tau_nm": 3.38,
+              "soft_lim_pct": 4.23
+            },
+            {
+              "code": "biped:03",
+              "name": "stand_curious",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 4.68,
+              "roll_p95_deg": 0.82,
+              "max_drift_cm": 1.0,
+              "max_foot_lift_mm": 1.5,
+              "mean_slip_mm_s": 0.4,
+              "upper_rmse_deg": 4.7,
+              "arm_rom_pct": 187.5,
+              "peak_tau_nm": 3.67,
+              "soft_lim_pct": 29.11
+            },
+            {
+              "code": "biped:04",
+              "name": "stand_look_around",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 1.93,
+              "roll_p95_deg": 1.77,
+              "max_drift_cm": 1.48,
+              "max_foot_lift_mm": 1.5,
+              "mean_slip_mm_s": 0.4,
+              "upper_rmse_deg": 3.87,
+              "arm_rom_pct": 100.0,
+              "peak_tau_nm": 3.42,
+              "soft_lim_pct": 17.2
+            },
+            {
+              "code": "biped:05",
+              "name": "stand_sway",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 2.17,
+              "roll_p95_deg": 1.39,
+              "max_drift_cm": 0.49,
+              "max_foot_lift_mm": 1.5,
+              "mean_slip_mm_s": 0.4,
+              "upper_rmse_deg": 3.65,
+              "arm_rom_pct": 67.0,
+              "peak_tau_nm": 3.42,
+              "soft_lim_pct": 0.0
+            },
+            {
+              "code": "biped:06",
+              "name": "stand_wave",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 22.48,
+              "roll_p95_deg": 6.31,
+              "max_drift_cm": 84.79,
+              "max_foot_lift_mm": 63.68,
+              "mean_slip_mm_s": 98.8,
+              "upper_rmse_deg": 19.44,
+              "arm_rom_pct": 119.0,
+              "peak_tau_nm": 10.0,
+              "soft_lim_pct": 10.69
+            }
+          ]
+        },
+        "wide_dr": {
+          "total_pass": "39/60",
+          "pass_rate": 65.0,
+          "mean_max_tilt_deg": 4.89,
+          "mean_drift_cm": 23.49,
+          "mean_foot_lift_mm": 12.6,
+          "mean_upper_rmse_deg": 6.75,
+          "peak_tau_nm": 10.34,
+          "skills": [
+            {
+              "code": "biped:01",
+              "name": "stand_idle",
+              "pass": "7/10",
+              "pass_rate": 70.0,
+              "max_tilt_deg": 5.19,
+              "roll_p95_deg": 2.15,
+              "max_drift_cm": 54.31,
+              "max_foot_lift_mm": 14.3,
+              "mean_slip_mm_s": 60.2,
+              "upper_rmse_deg": 4.64,
+              "arm_rom_pct": 100.0,
+              "peak_tau_nm": 10.01,
+              "soft_lim_pct": 23.6
+            },
+            {
+              "code": "biped:02",
+              "name": "stand_happy",
+              "pass": "8/10",
+              "pass_rate": 80.0,
+              "max_tilt_deg": 5.72,
+              "roll_p95_deg": 2.85,
+              "max_drift_cm": 48.85,
+              "max_foot_lift_mm": 26.9,
+              "mean_slip_mm_s": 74.9,
+              "upper_rmse_deg": 7.25,
+              "arm_rom_pct": 112.0,
+              "peak_tau_nm": 10.34,
+              "soft_lim_pct": 26.39
+            },
+            {
+              "code": "biped:03",
+              "name": "stand_curious",
+              "pass": "7/10",
+              "pass_rate": 70.0,
+              "max_tilt_deg": 3.77,
+              "roll_p95_deg": 1.32,
+              "max_drift_cm": 1.58,
+              "max_foot_lift_mm": 1.9,
+              "mean_slip_mm_s": 3.3,
+              "upper_rmse_deg": 5.55,
+              "arm_rom_pct": 141.3,
+              "peak_tau_nm": 5.64,
+              "soft_lim_pct": 20.68
+            },
+            {
+              "code": "biped:04",
+              "name": "stand_look_around",
+              "pass": "3/10",
+              "pass_rate": 30.0,
+              "max_tilt_deg": 2.16,
+              "roll_p95_deg": 1.49,
+              "max_drift_cm": 1.91,
+              "max_foot_lift_mm": 1.96,
+              "mean_slip_mm_s": 3.6,
+              "upper_rmse_deg": 5.5,
+              "arm_rom_pct": 100.0,
+              "peak_tau_nm": 4.48,
+              "soft_lim_pct": 10.96
+            },
+            {
+              "code": "biped:05",
+              "name": "stand_sway",
+              "pass": "7/10",
+              "pass_rate": 70.0,
+              "max_tilt_deg": 6.29,
+              "roll_p95_deg": 4.32,
+              "max_drift_cm": 15.67,
+              "max_foot_lift_mm": 17.03,
+              "mean_slip_mm_s": 21.1,
+              "upper_rmse_deg": 5.33,
+              "arm_rom_pct": 183.7,
+              "peak_tau_nm": 9.74,
+              "soft_lim_pct": 22.85
+            },
+            {
+              "code": "biped:06",
+              "name": "stand_wave",
+              "pass": "7/10",
+              "pass_rate": 70.0,
+              "max_tilt_deg": 6.19,
+              "roll_p95_deg": 4.32,
+              "max_drift_cm": 18.62,
+              "max_foot_lift_mm": 13.48,
+              "mean_slip_mm_s": 25.7,
+              "upper_rmse_deg": 12.21,
+              "arm_rom_pct": 95.6,
+              "peak_tau_nm": 10.04,
+              "soft_lim_pct": 23.93
+            }
+          ]
+        },
+        "disturbance": {
+          "total_pass": "16/60",
+          "pass_rate": 26.7,
+          "mean_max_tilt_deg": 5.67,
+          "mean_drift_cm": 11.76,
+          "mean_foot_lift_mm": 17.95,
+          "mean_upper_rmse_deg": 6.11,
+          "peak_tau_nm": 10.11,
+          "skills": [
+            {
+              "code": "biped:01",
+              "name": "stand_idle",
+              "pass": "3/10",
+              "pass_rate": 30.0,
+              "max_tilt_deg": 3.3,
+              "roll_p95_deg": 1.31,
+              "max_drift_cm": 1.28,
+              "max_foot_lift_mm": 1.64,
+              "mean_slip_mm_s": 3.2,
+              "upper_rmse_deg": 3.6,
+              "arm_rom_pct": 100.0,
+              "peak_tau_nm": 5.1,
+              "soft_lim_pct": 1.34
+            },
+            {
+              "code": "biped:02",
+              "name": "stand_happy",
+              "pass": "6/10",
+              "pass_rate": 60.0,
+              "max_tilt_deg": 3.84,
+              "roll_p95_deg": 1.46,
+              "max_drift_cm": 3.91,
+              "max_foot_lift_mm": 3.43,
+              "mean_slip_mm_s": 6.8,
+              "upper_rmse_deg": 6.38,
+              "arm_rom_pct": 87.2,
+              "peak_tau_nm": 7.33,
+              "soft_lim_pct": 14.92
+            },
+            {
+              "code": "biped:03",
+              "name": "stand_curious",
+              "pass": "2/10",
+              "pass_rate": 20.0,
+              "max_tilt_deg": 4.82,
+              "roll_p95_deg": 1.63,
+              "max_drift_cm": 4.61,
+              "max_foot_lift_mm": 9.02,
+              "mean_slip_mm_s": 8.7,
+              "upper_rmse_deg": 5.59,
+              "arm_rom_pct": 138.0,
+              "peak_tau_nm": 6.79,
+              "soft_lim_pct": 16.24
+            },
+            {
+              "code": "biped:04",
+              "name": "stand_look_around",
+              "pass": "1/10",
+              "pass_rate": 10.0,
+              "max_tilt_deg": 6.9,
+              "roll_p95_deg": 3.81,
+              "max_drift_cm": 10.42,
+              "max_foot_lift_mm": 31.58,
+              "mean_slip_mm_s": 19.3,
+              "upper_rmse_deg": 8.51,
+              "arm_rom_pct": 100.0,
+              "peak_tau_nm": 7.82,
+              "soft_lim_pct": 72.29
+            },
+            {
+              "code": "biped:05",
+              "name": "stand_sway",
+              "pass": "3/10",
+              "pass_rate": 30.0,
+              "max_tilt_deg": 5.61,
+              "roll_p95_deg": 3.55,
+              "max_drift_cm": 5.42,
+              "max_foot_lift_mm": 11.41,
+              "mean_slip_mm_s": 9.1,
+              "upper_rmse_deg": 4.98,
+              "arm_rom_pct": 162.4,
+              "peak_tau_nm": 7.32,
+              "soft_lim_pct": 3.45
+            },
+            {
+              "code": "biped:06",
+              "name": "stand_wave",
+              "pass": "1/10",
+              "pass_rate": 10.0,
+              "max_tilt_deg": 9.54,
+              "roll_p95_deg": 5.79,
+              "max_drift_cm": 44.89,
+              "max_foot_lift_mm": 50.65,
+              "mean_slip_mm_s": 55.2,
+              "upper_rmse_deg": 7.58,
+              "arm_rom_pct": 115.6,
+              "peak_tau_nm": 10.11,
+              "soft_lim_pct": 35.86
+            }
+          ]
+        },
+        "real_mismatch": {
+          "total_pass": "13/60",
+          "pass_rate": 21.7,
+          "mean_max_tilt_deg": 10.19,
+          "mean_drift_cm": 51.61,
+          "mean_foot_lift_mm": 47.49,
+          "mean_upper_rmse_deg": 7.41,
+          "peak_tau_nm": 10.0,
+          "skills": [
+            {
+              "code": "biped:01",
+              "name": "stand_idle",
+              "pass": "2/10",
+              "pass_rate": 20.0,
+              "max_tilt_deg": 11.23,
+              "roll_p95_deg": 8.08,
+              "max_drift_cm": 83.62,
+              "max_foot_lift_mm": 60.8,
+              "mean_slip_mm_s": 120.3,
+              "upper_rmse_deg": 7.34,
+              "arm_rom_pct": 100.0,
+              "peak_tau_nm": 10.0,
+              "soft_lim_pct": 46.9
+            },
+            {
+              "code": "biped:02",
+              "name": "stand_happy",
+              "pass": "2/10",
+              "pass_rate": 20.0,
+              "max_tilt_deg": 7.83,
+              "roll_p95_deg": 3.95,
+              "max_drift_cm": 38.86,
+              "max_foot_lift_mm": 35.59,
+              "mean_slip_mm_s": 63.1,
+              "upper_rmse_deg": 7.45,
+              "arm_rom_pct": 133.2,
+              "peak_tau_nm": 10.0,
+              "soft_lim_pct": 23.5
+            },
+            {
+              "code": "biped:03",
+              "name": "stand_curious",
+              "pass": "7/10",
+              "pass_rate": 70.0,
+              "max_tilt_deg": 10.36,
+              "roll_p95_deg": 6.82,
+              "max_drift_cm": 61.37,
+              "max_foot_lift_mm": 44.44,
+              "mean_slip_mm_s": 105.7,
+              "upper_rmse_deg": 7.86,
+              "arm_rom_pct": 167.9,
+              "peak_tau_nm": 10.0,
+              "soft_lim_pct": 47.26
+            },
+            {
+              "code": "biped:04",
+              "name": "stand_look_around",
+              "pass": "0/10",
+              "pass_rate": 0.0,
+              "max_tilt_deg": 99.9,
+              "roll_p95_deg": 99.9,
+              "max_drift_cm": 99.9,
+              "max_foot_lift_mm": 99.9,
+              "mean_slip_mm_s": 999.0,
+              "upper_rmse_deg": 99.9,
+              "arm_rom_pct": 0.0,
+              "peak_tau_nm": 0.0,
+              "soft_lim_pct": 100.0
+            },
+            {
+              "code": "biped:05",
+              "name": "stand_sway",
+              "pass": "2/10",
+              "pass_rate": 20.0,
+              "max_tilt_deg": 11.33,
+              "roll_p95_deg": 7.44,
+              "max_drift_cm": 22.59,
+              "max_foot_lift_mm": 49.15,
+              "mean_slip_mm_s": 61.3,
+              "upper_rmse_deg": 6.99,
+              "arm_rom_pct": 324.0,
+              "peak_tau_nm": 10.0,
+              "soft_lim_pct": 46.74
+            },
+            {
+              "code": "biped:06",
+              "name": "stand_wave",
+              "pass": "0/10",
+              "pass_rate": 0.0,
+              "max_tilt_deg": 99.9,
+              "roll_p95_deg": 99.9,
+              "max_drift_cm": 99.9,
+              "max_foot_lift_mm": 99.9,
+              "mean_slip_mm_s": 999.0,
+              "upper_rmse_deg": 99.9,
+              "arm_rom_pct": 0.0,
+              "peak_tau_nm": 0.0,
+              "soft_lim_pct": 100.0
+            }
+          ]
+        }
+      },
+      "pace_v5": {
+        "nominal": {
+          "total_pass": "6/6",
+          "pass_rate": 100.0,
+          "mean_max_tilt_deg": 4.19,
+          "mean_drift_cm": 0.96,
+          "mean_foot_lift_mm": 1.5,
+          "mean_upper_rmse_deg": 3.3,
+          "peak_tau_nm": 2.76,
+          "skills": [
+            {
+              "code": "biped:01",
+              "name": "stand_idle",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 4.29,
+              "roll_p95_deg": 0.55,
+              "max_drift_cm": 0.56,
+              "max_foot_lift_mm": 1.5,
+              "mean_slip_mm_s": 0.9,
+              "upper_rmse_deg": 1.75,
+              "arm_rom_pct": 100.0,
+              "peak_tau_nm": 2.43,
+              "soft_lim_pct": 0.0
+            },
+            {
+              "code": "biped:02",
+              "name": "stand_happy",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 3.58,
+              "roll_p95_deg": 0.58,
+              "max_drift_cm": 1.2,
+              "max_foot_lift_mm": 1.5,
+              "mean_slip_mm_s": 0.5,
+              "upper_rmse_deg": 4.53,
+              "arm_rom_pct": 100.8,
+              "peak_tau_nm": 2.43,
+              "soft_lim_pct": 0.0
+            },
+            {
+              "code": "biped:03",
+              "name": "stand_curious",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 6.84,
+              "roll_p95_deg": 0.34,
+              "max_drift_cm": 1.04,
+              "max_foot_lift_mm": 1.5,
+              "mean_slip_mm_s": 0.7,
+              "upper_rmse_deg": 2.45,
+              "arm_rom_pct": 144.2,
+              "peak_tau_nm": 2.35,
+              "soft_lim_pct": 38.4
+            },
+            {
+              "code": "biped:04",
+              "name": "stand_look_around",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 3.8,
+              "roll_p95_deg": 0.85,
+              "max_drift_cm": 1.99,
+              "max_foot_lift_mm": 1.5,
+              "mean_slip_mm_s": 0.5,
+              "upper_rmse_deg": 3.22,
+              "arm_rom_pct": 100.0,
+              "peak_tau_nm": 2.76,
+              "soft_lim_pct": 0.0
+            },
+            {
+              "code": "biped:05",
+              "name": "stand_sway",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 3.6,
+              "roll_p95_deg": 1.16,
+              "max_drift_cm": 0.35,
+              "max_foot_lift_mm": 1.5,
+              "mean_slip_mm_s": 0.6,
+              "upper_rmse_deg": 3.08,
+              "arm_rom_pct": 99.0,
+              "peak_tau_nm": 2.51,
+              "soft_lim_pct": 23.87
+            },
+            {
+              "code": "biped:06",
+              "name": "stand_wave",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 3.04,
+              "roll_p95_deg": 0.53,
+              "max_drift_cm": 0.63,
+              "max_foot_lift_mm": 1.5,
+              "mean_slip_mm_s": 0.6,
+              "upper_rmse_deg": 4.77,
+              "arm_rom_pct": 99.5,
+              "peak_tau_nm": 2.7,
+              "soft_lim_pct": 2.23
+            }
+          ]
+        },
+        "wide_dr": {
+          "total_pass": "60/60",
+          "pass_rate": 100.0,
+          "mean_max_tilt_deg": 4.24,
+          "mean_drift_cm": 1.46,
+          "mean_foot_lift_mm": 1.89,
+          "mean_upper_rmse_deg": 3.42,
+          "peak_tau_nm": 5.97,
+          "skills": [
+            {
+              "code": "biped:01",
+              "name": "stand_idle",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 4.21,
+              "roll_p95_deg": 0.65,
+              "max_drift_cm": 1.27,
+              "max_foot_lift_mm": 1.75,
+              "mean_slip_mm_s": 0.7,
+              "upper_rmse_deg": 1.8,
+              "arm_rom_pct": 100.0,
+              "peak_tau_nm": 3.09,
+              "soft_lim_pct": 0.0
+            },
+            {
+              "code": "biped:02",
+              "name": "stand_happy",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 3.99,
+              "roll_p95_deg": 0.54,
+              "max_drift_cm": 1.89,
+              "max_foot_lift_mm": 1.83,
+              "mean_slip_mm_s": 0.6,
+              "upper_rmse_deg": 4.5,
+              "arm_rom_pct": 73.7,
+              "peak_tau_nm": 5.21,
+              "soft_lim_pct": 6.06
+            },
+            {
+              "code": "biped:03",
+              "name": "stand_curious",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 6.16,
+              "roll_p95_deg": 0.67,
+              "max_drift_cm": 1.53,
+              "max_foot_lift_mm": 1.98,
+              "mean_slip_mm_s": 0.8,
+              "upper_rmse_deg": 2.84,
+              "arm_rom_pct": 131.0,
+              "peak_tau_nm": 5.97,
+              "soft_lim_pct": 34.75
+            },
+            {
+              "code": "biped:04",
+              "name": "stand_look_around",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 4.03,
+              "roll_p95_deg": 0.76,
+              "max_drift_cm": 1.94,
+              "max_foot_lift_mm": 1.9,
+              "mean_slip_mm_s": 0.4,
+              "upper_rmse_deg": 3.34,
+              "arm_rom_pct": 100.0,
+              "peak_tau_nm": 3.58,
+              "soft_lim_pct": 0.0
+            },
+            {
+              "code": "biped:05",
+              "name": "stand_sway",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 3.67,
+              "roll_p95_deg": 1.02,
+              "max_drift_cm": 1.09,
+              "max_foot_lift_mm": 1.97,
+              "mean_slip_mm_s": 0.5,
+              "upper_rmse_deg": 3.35,
+              "arm_rom_pct": 84.8,
+              "peak_tau_nm": 3.58,
+              "soft_lim_pct": 2.27
+            },
+            {
+              "code": "biped:06",
+              "name": "stand_wave",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 3.39,
+              "roll_p95_deg": 0.71,
+              "max_drift_cm": 1.03,
+              "max_foot_lift_mm": 1.93,
+              "mean_slip_mm_s": 0.6,
+              "upper_rmse_deg": 4.68,
+              "arm_rom_pct": 99.1,
+              "peak_tau_nm": 3.68,
+              "soft_lim_pct": 9.98
+            }
+          ]
+        },
+        "disturbance": {
+          "total_pass": "60/60",
+          "pass_rate": 100.0,
+          "mean_max_tilt_deg": 7.66,
+          "mean_drift_cm": 5.92,
+          "mean_foot_lift_mm": 6.82,
+          "mean_upper_rmse_deg": 3.53,
+          "peak_tau_nm": 10.48,
+          "skills": [
+            {
+              "code": "biped:01",
+              "name": "stand_idle",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 11.63,
+              "roll_p95_deg": 1.68,
+              "max_drift_cm": 7.98,
+              "max_foot_lift_mm": 10.09,
+              "mean_slip_mm_s": 5.9,
+              "upper_rmse_deg": 2.04,
+              "arm_rom_pct": 100.0,
+              "peak_tau_nm": 10.14,
+              "soft_lim_pct": 14.26
+            },
+            {
+              "code": "biped:02",
+              "name": "stand_happy",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 7.11,
+              "roll_p95_deg": 0.98,
+              "max_drift_cm": 6.82,
+              "max_foot_lift_mm": 7.68,
+              "mean_slip_mm_s": 7.8,
+              "upper_rmse_deg": 4.57,
+              "arm_rom_pct": 76.0,
+              "peak_tau_nm": 9.6,
+              "soft_lim_pct": 29.22
+            },
+            {
+              "code": "biped:03",
+              "name": "stand_curious",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 8.75,
+              "roll_p95_deg": 1.19,
+              "max_drift_cm": 4.84,
+              "max_foot_lift_mm": 4.93,
+              "mean_slip_mm_s": 4.6,
+              "upper_rmse_deg": 3.09,
+              "arm_rom_pct": 127.1,
+              "peak_tau_nm": 9.89,
+              "soft_lim_pct": 38.25
+            },
+            {
+              "code": "biped:04",
+              "name": "stand_look_around",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 9.12,
+              "roll_p95_deg": 2.96,
+              "max_drift_cm": 7.72,
+              "max_foot_lift_mm": 9.2,
+              "mean_slip_mm_s": 4.4,
+              "upper_rmse_deg": 3.42,
+              "arm_rom_pct": 100.0,
+              "peak_tau_nm": 10.15,
+              "soft_lim_pct": 12.94
+            },
+            {
+              "code": "biped:05",
+              "name": "stand_sway",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 4.97,
+              "roll_p95_deg": 0.95,
+              "max_drift_cm": 4.03,
+              "max_foot_lift_mm": 4.76,
+              "mean_slip_mm_s": 4.4,
+              "upper_rmse_deg": 3.12,
+              "arm_rom_pct": 86.7,
+              "peak_tau_nm": 10.48,
+              "soft_lim_pct": 16.93
+            },
+            {
+              "code": "biped:06",
+              "name": "stand_wave",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 4.41,
+              "roll_p95_deg": 0.68,
+              "max_drift_cm": 4.12,
+              "max_foot_lift_mm": 4.28,
+              "mean_slip_mm_s": 6.2,
+              "upper_rmse_deg": 4.97,
+              "arm_rom_pct": 96.9,
+              "peak_tau_nm": 9.73,
+              "soft_lim_pct": 22.65
+            }
+          ]
+        },
+        "real_mismatch": {
+          "total_pass": "60/60",
+          "pass_rate": 100.0,
+          "mean_max_tilt_deg": 3.48,
+          "mean_drift_cm": 2.15,
+          "mean_foot_lift_mm": 2.33,
+          "mean_upper_rmse_deg": 3.5,
+          "peak_tau_nm": 10.0,
+          "skills": [
+            {
+              "code": "biped:01",
+              "name": "stand_idle",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 3.18,
+              "roll_p95_deg": 0.73,
+              "max_drift_cm": 2.02,
+              "max_foot_lift_mm": 1.94,
+              "mean_slip_mm_s": 1.8,
+              "upper_rmse_deg": 1.98,
+              "arm_rom_pct": 100.0,
+              "peak_tau_nm": 8.7,
+              "soft_lim_pct": 0.0
+            },
+            {
+              "code": "biped:02",
+              "name": "stand_happy",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 3.86,
+              "roll_p95_deg": 0.56,
+              "max_drift_cm": 3.23,
+              "max_foot_lift_mm": 4.18,
+              "mean_slip_mm_s": 4.2,
+              "upper_rmse_deg": 4.36,
+              "arm_rom_pct": 84.4,
+              "peak_tau_nm": 10.0,
+              "soft_lim_pct": 21.71
+            },
+            {
+              "code": "biped:03",
+              "name": "stand_curious",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 4.93,
+              "roll_p95_deg": 0.67,
+              "max_drift_cm": 1.79,
+              "max_foot_lift_mm": 2.19,
+              "mean_slip_mm_s": 2.1,
+              "upper_rmse_deg": 3.12,
+              "arm_rom_pct": 134.1,
+              "peak_tau_nm": 8.46,
+              "soft_lim_pct": 32.49
+            },
+            {
+              "code": "biped:04",
+              "name": "stand_look_around",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 2.64,
+              "roll_p95_deg": 0.59,
+              "max_drift_cm": 2.56,
+              "max_foot_lift_mm": 1.66,
+              "mean_slip_mm_s": 0.5,
+              "upper_rmse_deg": 3.7,
+              "arm_rom_pct": 100.0,
+              "peak_tau_nm": 6.07,
+              "soft_lim_pct": 0.0
+            },
+            {
+              "code": "biped:05",
+              "name": "stand_sway",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 3.0,
+              "roll_p95_deg": 1.06,
+              "max_drift_cm": 1.58,
+              "max_foot_lift_mm": 1.96,
+              "mean_slip_mm_s": 1.1,
+              "upper_rmse_deg": 3.2,
+              "arm_rom_pct": 96.6,
+              "peak_tau_nm": 8.08,
+              "soft_lim_pct": 9.15
+            },
+            {
+              "code": "biped:06",
+              "name": "stand_wave",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "max_tilt_deg": 3.26,
+              "roll_p95_deg": 0.87,
+              "max_drift_cm": 1.74,
+              "max_foot_lift_mm": 2.08,
+              "mean_slip_mm_s": 1.7,
+              "upper_rmse_deg": 4.62,
+              "arm_rom_pct": 99.7,
+              "peak_tau_nm": 8.37,
+              "soft_lim_pct": 13.72
+            }
+          ]
+        }
+      }
+    },
+    "motion_crawl": {
+      "old_pilot": {
+        "nominal": {
+          "total_pass": "6/6",
+          "pass_rate": 100.0,
+          "mean_roll_p95_deg": 0.83,
+          "peak_tau_nm": 4.8,
+          "skills": [
+            {
+              "code": "crawl:01",
+              "name": "crawl_idle",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 0.72,
+              "max_foot_lift_mm": 3.9,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 4.67
+            },
+            {
+              "code": "crawl:02",
+              "name": "crawl_rhythm",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 0.36,
+              "max_foot_lift_mm": 2.27,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 4.56
+            },
+            {
+              "code": "crawl:03",
+              "name": "crawl_stretch",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 1.45,
+              "max_foot_lift_mm": 9.35,
+              "max_hand_lift_mm": 14.96,
+              "peak_tau_nm": 4.8
+            },
+            {
+              "code": "crawl:04",
+              "name": "crawl_to_prone",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 0.89,
+              "max_foot_lift_mm": 0.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 3.43
+            },
+            {
+              "code": "crawl:05",
+              "name": "prone_idle",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 0.85,
+              "max_foot_lift_mm": 0.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 4.32
+            },
+            {
+              "code": "crawl:06",
+              "name": "prone_to_crawl",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 0.7,
+              "max_foot_lift_mm": 0.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 3.87
+            }
+          ]
+        },
+        "wide_dr": {
+          "total_pass": "60/60",
+          "pass_rate": 100.0,
+          "mean_roll_p95_deg": 0.89,
+          "peak_tau_nm": 7.21,
+          "skills": [
+            {
+              "code": "crawl:01",
+              "name": "crawl_idle",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 1.08,
+              "max_foot_lift_mm": 5.96,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 6.71
+            },
+            {
+              "code": "crawl:02",
+              "name": "crawl_rhythm",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 0.78,
+              "max_foot_lift_mm": 2.95,
+              "max_hand_lift_mm": 0.01,
+              "peak_tau_nm": 7.21
+            },
+            {
+              "code": "crawl:03",
+              "name": "crawl_stretch",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 1.04,
+              "max_foot_lift_mm": 7.7,
+              "max_hand_lift_mm": 3.47,
+              "peak_tau_nm": 6.63
+            },
+            {
+              "code": "crawl:04",
+              "name": "crawl_to_prone",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 0.84,
+              "max_foot_lift_mm": 0.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 4.35
+            },
+            {
+              "code": "crawl:05",
+              "name": "prone_idle",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 0.98,
+              "max_foot_lift_mm": 0.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 6.11
+            },
+            {
+              "code": "crawl:06",
+              "name": "prone_to_crawl",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 0.63,
+              "max_foot_lift_mm": 0.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 5.14
+            }
+          ]
+        },
+        "disturbance": {
+          "total_pass": "60/60",
+          "pass_rate": 100.0,
+          "mean_roll_p95_deg": 0.86,
+          "peak_tau_nm": 7.21,
+          "skills": [
+            {
+              "code": "crawl:01",
+              "name": "crawl_idle",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 0.88,
+              "max_foot_lift_mm": 4.25,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 5.82
+            },
+            {
+              "code": "crawl:02",
+              "name": "crawl_rhythm",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 0.81,
+              "max_foot_lift_mm": 2.86,
+              "max_hand_lift_mm": 0.08,
+              "peak_tau_nm": 7.21
+            },
+            {
+              "code": "crawl:03",
+              "name": "crawl_stretch",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 1.13,
+              "max_foot_lift_mm": 8.6,
+              "max_hand_lift_mm": 1.7,
+              "peak_tau_nm": 7.07
+            },
+            {
+              "code": "crawl:04",
+              "name": "crawl_to_prone",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 0.78,
+              "max_foot_lift_mm": 0.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 4.13
+            },
+            {
+              "code": "crawl:05",
+              "name": "prone_idle",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 0.96,
+              "max_foot_lift_mm": 0.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 5.28
+            },
+            {
+              "code": "crawl:06",
+              "name": "prone_to_crawl",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 0.58,
+              "max_foot_lift_mm": 0.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 6.26
+            }
+          ]
+        }
+      },
+      "pace_v5": {
+        "nominal": {
+          "total_pass": "6/6",
+          "pass_rate": 100.0,
+          "mean_roll_p95_deg": 2.78,
+          "peak_tau_nm": 7.93,
+          "skills": [
+            {
+              "code": "crawl:01",
+              "name": "crawl_idle",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 3.19,
+              "max_foot_lift_mm": 4.33,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 5.97
+            },
+            {
+              "code": "crawl:02",
+              "name": "crawl_rhythm",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 2.41,
+              "max_foot_lift_mm": 2.27,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 5.37
+            },
+            {
+              "code": "crawl:03",
+              "name": "crawl_stretch",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 3.33,
+              "max_foot_lift_mm": 11.35,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 7.93
+            },
+            {
+              "code": "crawl:04",
+              "name": "crawl_to_prone",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 1.93,
+              "max_foot_lift_mm": 0.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 5.94
+            },
+            {
+              "code": "crawl:05",
+              "name": "prone_idle",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 3.5,
+              "max_foot_lift_mm": 0.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 5.21
+            },
+            {
+              "code": "crawl:06",
+              "name": "prone_to_crawl",
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 2.34,
+              "max_foot_lift_mm": 0.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 5.65
+            }
+          ]
+        },
+        "wide_dr": {
+          "total_pass": "60/60",
+          "pass_rate": 100.0,
+          "mean_roll_p95_deg": 2.49,
+          "peak_tau_nm": 7.23,
+          "skills": [
+            {
+              "code": "crawl:01",
+              "name": "crawl_idle",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 3.05,
+              "max_foot_lift_mm": 3.73,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 6.87
+            },
+            {
+              "code": "crawl:02",
+              "name": "crawl_rhythm",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 1.88,
+              "max_foot_lift_mm": 3.04,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 5.54
+            },
+            {
+              "code": "crawl:03",
+              "name": "crawl_stretch",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 2.64,
+              "max_foot_lift_mm": 4.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 7.23
+            },
+            {
+              "code": "crawl:04",
+              "name": "crawl_to_prone",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 1.68,
+              "max_foot_lift_mm": 0.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 5.86
+            },
+            {
+              "code": "crawl:05",
+              "name": "prone_idle",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 3.09,
+              "max_foot_lift_mm": 0.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 5.73
+            },
+            {
+              "code": "crawl:06",
+              "name": "prone_to_crawl",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 2.58,
+              "max_foot_lift_mm": 0.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 6.58
+            }
+          ]
+        },
+        "disturbance": {
+          "total_pass": "60/60",
+          "pass_rate": 100.0,
+          "mean_roll_p95_deg": 2.49,
+          "peak_tau_nm": 6.63,
+          "skills": [
+            {
+              "code": "crawl:01",
+              "name": "crawl_idle",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 2.95,
+              "max_foot_lift_mm": 3.64,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 6.08
+            },
+            {
+              "code": "crawl:02",
+              "name": "crawl_rhythm",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 1.93,
+              "max_foot_lift_mm": 2.69,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 5.54
+            },
+            {
+              "code": "crawl:03",
+              "name": "crawl_stretch",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 2.93,
+              "max_foot_lift_mm": 3.45,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 6.63
+            },
+            {
+              "code": "crawl:04",
+              "name": "crawl_to_prone",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 1.82,
+              "max_foot_lift_mm": 0.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 5.98
+            },
+            {
+              "code": "crawl:05",
+              "name": "prone_idle",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 3.03,
+              "max_foot_lift_mm": 0.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 5.62
+            },
+            {
+              "code": "crawl:06",
+              "name": "prone_to_crawl",
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "roll_p95_deg": 2.28,
+              "max_foot_lift_mm": 0.0,
+              "max_hand_lift_mm": 0.0,
+              "peak_tau_nm": 6.53
+            }
+          ]
+        }
+      }
+    },
+    "recovery": {
+      "old_pilot": {
+        "nominal": {
+          "total_pass": "50/50",
+          "pass_rate": 100.0,
+          "peak_tau_nm": 10.0,
+          "classes": {
+            "prone": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.001
+            },
+            "side_left": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.001
+            },
+            "side_right": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.001
+            },
+            "sitting": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.001
+            },
+            "supine": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.001
+            }
+          }
+        },
+        "wide_dr": {
+          "total_pass": "50/50",
+          "pass_rate": 100.0,
+          "peak_tau_nm": 10.44,
+          "classes": {
+            "prone": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.003
+            },
+            "side_left": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.002
+            },
+            "side_right": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.01
+            },
+            "sitting": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.002
+            },
+            "supine": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.004
+            }
+          }
+        },
+        "disturbance": {
+          "total_pass": "50/50",
+          "pass_rate": 100.0,
+          "peak_tau_nm": 10.2,
+          "classes": {
+            "prone": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.003
+            },
+            "side_left": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.002
+            },
+            "side_right": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.003
+            },
+            "sitting": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.002
+            },
+            "supine": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.003
+            }
+          }
+        }
+      },
+      "pace_v5": {
+        "nominal": {
+          "total_pass": "49/50",
+          "pass_rate": 98.0,
+          "peak_tau_nm": 10.0,
+          "classes": {
+            "prone": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.003
+            },
+            "side_left": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.003
+            },
+            "side_right": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.003
+            },
+            "sitting": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.003
+            },
+            "supine": {
+              "pass": "9/10",
+              "pass_rate": 90.0,
+              "mean_g_err": 0.131
+            }
+          }
+        },
+        "wide_dr": {
+          "total_pass": "48/50",
+          "pass_rate": 96.0,
+          "peak_tau_nm": 10.44,
+          "classes": {
+            "prone": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.003
+            },
+            "side_left": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.003
+            },
+            "side_right": {
+              "pass": "9/10",
+              "pass_rate": 90.0,
+              "mean_g_err": 0.145
+            },
+            "sitting": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.004
+            },
+            "supine": {
+              "pass": "9/10",
+              "pass_rate": 90.0,
+              "mean_g_err": 0.147
+            }
+          }
+        },
+        "disturbance": {
+          "total_pass": "48/50",
+          "pass_rate": 96.0,
+          "peak_tau_nm": 10.26,
+          "classes": {
+            "prone": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.003
+            },
+            "side_left": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.004
+            },
+            "side_right": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.005
+            },
+            "sitting": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "mean_g_err": 0.003
+            },
+            "supine": {
+              "pass": "8/10",
+              "pass_rate": 80.0,
+              "mean_g_err": 0.258
+            }
+          }
+        }
+      }
+    },
+    "getup": {
+      "old_pilot": {
+        "nominal": {
+          "total_pass": "1/1",
+          "pass_rate": 100.0,
+          "end_z_m": 0.2245,
+          "end_roll_deg": 0.96,
+          "end_foot_lift_mm": 1.08,
+          "end_q_rms_deg": 5.46,
+          "peak_tau_nm": 8.52
+        },
+        "wide_dr": {
+          "total_pass": "20/20",
+          "pass_rate": 100.0,
+          "end_z_m": 0.2247,
+          "end_roll_deg": 0.59,
+          "end_foot_lift_mm": 1.46,
+          "end_q_rms_deg": 5.67,
+          "peak_tau_nm": 9.86
+        },
+        "disturbance": {
+          "total_pass": "20/20",
+          "pass_rate": 100.0,
+          "end_z_m": 0.2256,
+          "end_roll_deg": 0.79,
+          "end_foot_lift_mm": 2.56,
+          "end_q_rms_deg": 5.73,
+          "peak_tau_nm": 9.27
+        }
+      },
+      "pace_v5": {
+        "nominal": {
+          "total_pass": "1/1",
+          "pass_rate": 100.0,
+          "end_z_m": 0.221,
+          "end_roll_deg": 0.02,
+          "end_foot_lift_mm": 0.0,
+          "end_q_rms_deg": 4.68,
+          "peak_tau_nm": 8.12
+        },
+        "wide_dr": {
+          "total_pass": "20/20",
+          "pass_rate": 100.0,
+          "end_z_m": 0.2219,
+          "end_roll_deg": 0.3,
+          "end_foot_lift_mm": 0.06,
+          "end_q_rms_deg": 4.83,
+          "peak_tau_nm": 9.31
+        },
+        "disturbance": {
+          "total_pass": "20/20",
+          "pass_rate": 100.0,
+          "end_z_m": 0.2227,
+          "end_roll_deg": 0.31,
+          "end_foot_lift_mm": 0.33,
+          "end_q_rms_deg": 4.97,
+          "peak_tau_nm": 9.27
+        }
+      }
+    },
+    "getup_getdown": {
+      "old_pilot": {
+        "nominal": {
+          "total_pass": "2/2",
+          "pass_rate": 100.0,
+          "skills": {
+            "getup": {
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "end_z_m": 0.2225,
+              "end_roll_deg": 1.24,
+              "peak_tau_nm": 8.61
+            },
+            "getdown": {
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "end_z_m": 0.0437,
+              "end_roll_deg": 0.4,
+              "peak_tau_nm": 6.07
+            }
+          }
+        },
+        "wide_dr": {
+          "total_pass": "20/20",
+          "pass_rate": 100.0,
+          "skills": {
+            "getup": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "end_z_m": 0.226,
+              "end_roll_deg": 0.85,
+              "peak_tau_nm": 9.59
+            },
+            "getdown": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "end_z_m": 0.044,
+              "end_roll_deg": 0.39,
+              "peak_tau_nm": 8.51
+            }
+          }
+        },
+        "disturbance": {
+          "total_pass": "20/20",
+          "pass_rate": 100.0,
+          "skills": {
+            "getup": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "end_z_m": 0.2237,
+              "end_roll_deg": 1.52,
+              "peak_tau_nm": 9.74
+            },
+            "getdown": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "end_z_m": 0.0442,
+              "end_roll_deg": 0.43,
+              "peak_tau_nm": 7.53
+            }
+          }
+        }
+      },
+      "pace_v5": {
+        "nominal": {
+          "total_pass": "2/2",
+          "pass_rate": 100.0,
+          "skills": {
+            "getup": {
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "end_z_m": 0.2319,
+              "end_roll_deg": 0.78,
+              "peak_tau_nm": 10.0
+            },
+            "getdown": {
+              "pass": "1/1",
+              "pass_rate": 100.0,
+              "end_z_m": 0.0431,
+              "end_roll_deg": 0.18,
+              "peak_tau_nm": 5.26
+            }
+          }
+        },
+        "wide_dr": {
+          "total_pass": "20/20",
+          "pass_rate": 100.0,
+          "skills": {
+            "getup": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "end_z_m": 0.2334,
+              "end_roll_deg": 0.43,
+              "peak_tau_nm": 10.42
+            },
+            "getdown": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "end_z_m": 0.0428,
+              "end_roll_deg": 0.12,
+              "peak_tau_nm": 6.61
+            }
+          }
+        },
+        "disturbance": {
+          "total_pass": "20/20",
+          "pass_rate": 100.0,
+          "skills": {
+            "getup": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "end_z_m": 0.2347,
+              "end_roll_deg": 0.31,
+              "peak_tau_nm": 10.36
+            },
+            "getdown": {
+              "pass": "10/10",
+              "pass_rate": 100.0,
+              "end_z_m": 0.0427,
+              "end_roll_deg": 0.1,
+              "peak_tau_nm": 7.1
+            }
+          }
+        }
+      }
+    }
+  }
+}
