@@ -1,4 +1,10 @@
 <section class="r2s-dock" data-r2s-dock aria-label="实机 vs 仿真短时推演数据对比">
+  <div class="r2s-resize-n" data-r2s-resize="n" title="上下拖动缩放面板高度（双击恢复默认）">
+    <span class="r2s-resize-grip"></span>
+  </div>
+  <div class="r2s-resize-e" data-r2s-resize="e" title="左右拖动缩放面板宽度（双击恢复默认）"></div>
+  <div class="r2s-resize-ne" data-r2s-resize="ne" title="拖动右上角同时缩放面板宽与高（双击恢复默认）"></div>
+
   <div class="r2s-bar">
     <div class="r2s-title">
       <span class="r2s-badge" data-r2s-badge>L1</span>
@@ -13,6 +19,7 @@
       <button class="r2s-tab" data-tab="rpy">姿态 RPY</button>
       <button class="r2s-tab" data-tab="pg">重力投影</button>
       <button class="r2s-tab" data-tab="gyro">陀螺仪 ω</button>
+      <button class="r2s-tab" data-tab="cmd">遥控指令</button>
       <button class="r2s-tab" data-tab="l0">L0 策略核对</button>
       <button class="r2s-tab" data-tab="bars">23 轴误差排行</button>
     </div>
@@ -21,7 +28,8 @@
       <button class="r2s-btn" data-r2s-play title="播放 / 暂停 (Space)">播放</button>
       <button class="r2s-btn" data-r2s-joints-btn title="选择要对比的关节">关节 (Top-3)</button>
       <label class="r2s-chk" title="叠加显示下发目标 q_des"><input type="checkbox" data-r2s-show-des checked /><span>q_des</span></label>
-      <button class="r2s-btn" data-r2s-tall title="切换面板高度">加高</button>
+      <button class="r2s-btn r2s-btn-zoom" data-r2s-reset-zoom title="恢复时间轴完整视图 (或双击图表)" hidden>1.0× 重置</button>
+      <button class="r2s-btn" data-r2s-tall title="快速切换面板高度（也可直接拖动上边缘/右上角缩放）">加高</button>
       <button class="r2s-icon-btn" data-r2s-min title="收起数据面板">−</button>
     </div>
   </div>
@@ -46,6 +54,19 @@
   <div class="r2s-canvas-wrap" data-r2s-canvas-wrap>
     <canvas data-r2s-canvas></canvas>
     <div class="r2s-tooltip" data-r2s-tooltip hidden></div>
+  </div>
+
+  <div class="r2s-scrubber" data-r2s-scrubber aria-label="回放时间轴拖动条">
+    <span class="r2s-scrub-time" data-r2s-scrub-cur>+0.00s</span>
+    <div class="r2s-scrub-track" data-r2s-scrub-track title="鼠标点击或拖动滑动条实时跳转 3D 帧与曲线位置（滚轮微调）">
+      <div class="r2s-scrub-rail"></div>
+      <div class="r2s-scrub-view" data-r2s-scrub-view hidden></div>
+      <div class="r2s-scrub-fill" data-r2s-scrub-fill></div>
+      <div class="r2s-scrub-thumb" data-r2s-scrub-thumb></div>
+      <div class="r2s-scrub-hover" data-r2s-scrub-hover hidden></div>
+    </div>
+    <span class="r2s-scrub-time r2s-scrub-total" data-r2s-scrub-total>/ 0.00s</span>
+    <span class="r2s-scrub-abs" data-r2s-scrub-abs>录包 0.00s</span>
   </div>
 </section>
 

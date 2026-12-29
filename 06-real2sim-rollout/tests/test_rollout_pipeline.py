@@ -138,12 +138,30 @@ def test_viser_viewer_builds_scene_and_payload() -> None:
         assert "pikachu-rollout-cursor" in viewer._cursor_bridge_html.content
         script = _build_browser_script(viewer.engine.topology_meta)
         assert "__R2S_ASSETS__" not in script
-        # Test event queue actions without browser
+        assert "input[type='text']" not in script
+        assert "data-r2s-resize" in script
+        assert "data-r2s-reset-zoom" in script
+        # Test event queue actions without browser (including scrub_start / scrub_end)
         viewer._enqueue({"type": "display_mode", "mode": "side_by_side"})
-        viewer._enqueue({"type": "seek_t", "t": 0.2})
-        viewer._enqueue({"type": "step_cmd", "cmd": "+5ms"})
+        viewer._enqueue({"type": "scrub_start", "t": 0.2})
         viewer._process_events()
         assert viewer._display_mode == "side_by_side"
+        assert viewer._scrubbing is True
+        assert viewer._frame_idx > 0
+        viewer._enqueue({"type": "scrub_end", "t": 0.25})
+        viewer._enqueue({"type": "step_cmd", "cmd": "+5ms"})
+        viewer._process_events()
+        assert viewer._scrubbing is False
+        assert viewer._frame_idx > 0
+        # Test switching to pure REAL full-segment playback
+        viewer._enqueue({"type": "play_full_segment"})
+        viewer._process_events()
+        assert viewer.cfg.mode == "REAL"
+        assert viewer.result.t_window[-1] > 5.0
+        assert viewer.metrics.real_roll_p2p_deg >= 0.0
+        assert "REAL 纯数据回放" in viewer._diag_html.content
+        viewer._enqueue({"type": "seek_t", "t": 1.0})
+        viewer._process_events()
         assert viewer._frame_idx > 0
         time.sleep(0.05)
     finally:

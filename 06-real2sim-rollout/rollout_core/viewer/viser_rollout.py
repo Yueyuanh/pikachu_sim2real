@@ -71,6 +71,7 @@ class Real2SimViserViewer:
     """Interactive Viser 3D dual-robot viewer + Real-vs-Sim chart dock."""
 
     MODE_LABELS: dict[str, str] = {
+        "REAL · 纯实机数据回放 (无仿真推演)": "REAL",
         "L0+L1 · 开环推演 + L0 策略核对": "L0+L1",
         "L1 · 纯开环动作推演": "L1",
         "L2 · 闭环 ONNX 策略推演": "L2",
@@ -141,10 +142,10 @@ class Real2SimViserViewer:
         self.cfg = RolloutConfig(
             mode=initial_mode.upper(),
             start_idx=start_idx,
-            horizon_s=float(np.clip(initial_horizon, 0.2, 3.0)),
+            horizon_s=float(np.clip(initial_horizon, 0.2, 60.0 if initial_mode.upper() == "REAL" else 3.0)),
             bundle_version=bundle_version,
             ground_friction=self.engine.default_ground_friction,
-            compute_ghost=True,
+            compute_ghost=(initial_mode.upper() != "REAL"),
         )
         self.result: RolloutResult = self.engine.run_rollout(self.rec, self.cfg)
         self.metrics: RolloutMetrics = compute_rollout_metrics(self.result, soft_limits=self.engine.soft_limits)
@@ -158,6 +159,8 @@ class Real2SimViserViewer:
         self._frame_idx = 0
         self._play_accum = 0.0
         self._paused = False
+        self._scrubbing = False
+        self._sidebar_seek_hold_until = 0.0
         self._loop = True
         self._speed = 0.5
         self._display_mode = "overlay"
@@ -166,6 +169,7 @@ class Real2SimViserViewer:
         self._show_dock = True
         self._data_seq = 0
         self._cursor_seq = 0
+        self._last_cursor_state: tuple[int, bool, bool] | None = None
         self._last_slider_sync_idx = -1
         self._scene_offset = np.zeros(3, dtype=np.float64)
         self._grid_section_size = 2.0
@@ -297,13 +301,21 @@ class Real2SimViserViewer:
         self._frame_idx = k
 
         m = self.engine.model
-        self._vis_sim_data.qpos[:] = res.sim_qpos[k]
-        mujoco.mj_kinematics(m, self._vis_sim_data)
-
-        has_ghost = res.ghost_qpos is not None
-        if has_ghost:
-            self._vis_real_data.qpos[:] = res.ghost_qpos[k]
-            mujoco.mj_kinematics(m, self._vis_real_data)
+        is_real_only = res.config.mode.upper() == "REAL"
+        if is_real_only:
+            qpos_k, com_k = self.engine.compute_real_frame_qpos_and_com(res.q_real[k], res.quat_real[k])
+            self._vis_sim_data.qpos[:] = qpos_k
+            mujoco.mj_kinematics(m, self._vis_sim_data)
+            has_ghost = False
+            com_sim_k = com_k
+        else:
+            self._vis_sim_data.qpos[:] = res.sim_qpos[k]
+            mujoco.mj_kinematics(m, self._vis_sim_data)
+            com_sim_k = res.com_sim[k]
+            has_ghost = res.ghost_qpos is not None
+            if has_ghost:
+                self._vis_real_data.qpos[:] = res.ghost_qpos[k]
+                mujoco.mj_kinematics(m, self._vis_real_data)
 
         root_xy = self._vis_sim_data.xpos[self.engine.root_body_id].astype(np.float64)
         if self._camera_tracking:
@@ -316,8 +328,8 @@ class Real2SimViserViewer:
             grid_pos = np.zeros(3, dtype=np.float32)
         self._scene_offset = offset
 
-        show_sim = self._display_mode in ("overlay", "side_by_side", "sim_only")
-        show_real = has_ghost and self._display_mode in ("overlay", "side_by_side", "real_only")
+        show_sim = True if is_real_only else (self._display_mode in ("overlay", "side_by_side", "sim_only"))
+        show_real = (not is_real_only) and has_ghost and self._display_mode in ("overlay", "side_by_side", "real_only")
         real_shift = np.array([0.0, 0.55, 0.0], dtype=np.float64) if self._display_mode == "side_by_side" else np.zeros(3)
 
         with self.server.atomic():
@@ -334,7 +346,7 @@ class Real2SimViserViewer:
                     h.wxyz = _mat_to_wxyz(self._vis_real_data.geom_xmat[gid]).astype(np.float32)
 
             show_m = self._show_com_markers
-            sim_c = np.array([res.com_sim[k, 0] + offset[0], res.com_sim[k, 1] + offset[1], 0.012], dtype=np.float32)
+            sim_c = np.array([com_sim_k[0] + offset[0], com_sim_k[1] + offset[1], 0.012], dtype=np.float32)
             self._sim_com_dot.visible = show_m and show_sim
             self._sim_com_dot.position = sim_c
 
@@ -390,7 +402,7 @@ class Real2SimViserViewer:
             )
             self._rec_dd = s.gui.add_dropdown("实机录包 (.npz)", options=list(self._rec_map.keys()), initial_value=init_rec_lbl)
             self._rec_dd.on_update(
-                lambda e: None if self._suppress_ui else self._enqueue({"type": "load_rec", "path": self._rec_map[str(e.target.value)]})
+                lambda e: None if (e.client is None or self._suppress_ui) else self._enqueue({"type": "load_rec", "path": self._rec_map[str(e.target.value)]})
             )
 
             self._seg_map = self._segment_options()
@@ -400,7 +412,7 @@ class Real2SimViserViewer:
             )
             self._seg_dd = s.gui.add_dropdown("连续段 (FSM/策略)", options=list(self._seg_map.keys()), initial_value=init_seg_lbl)
             self._seg_dd.on_update(
-                lambda e: None if self._suppress_ui else self._enqueue({"type": "select_seg", "label": str(e.target.value)})
+                lambda e: None if (e.client is None or self._suppress_ui) else self._enqueue({"type": "select_seg", "label": str(e.target.value)})
             )
 
             jump_grp = s.gui.add_button_group("快捷定位", options=["段中点", "急停前2s", "CAN最差点", "批量最差窗"])
@@ -411,28 +423,37 @@ class Real2SimViserViewer:
             init_mode_lbl = next((k for k, v in self.MODE_LABELS.items() if v == self.cfg.mode), next(iter(self.MODE_LABELS)))
             self._mode_dd = s.gui.add_dropdown("推演模式", options=list(self.MODE_LABELS.keys()), initial_value=init_mode_lbl)
             self._mode_dd.on_update(
-                lambda e: None if self._suppress_ui else self._enqueue({"type": "set_cfg", "mode": self.MODE_LABELS[str(e.target.value)]})
+                lambda e: None if (e.client is None or self._suppress_ui) else self._enqueue({"type": "set_cfg", "mode": self.MODE_LABELS[str(e.target.value)]})
             )
 
             self._ver_map: dict[str, str] = {}
-            for k, lbl in (("v3", "V3 · 纯本体部署包 (推荐)"), ("v4", "V4 · R08 双足承重"), ("v2", "V2 · 含特权观测")):
+            for k, lbl in (("v4opt", "V4-Opt · R12 双足实机优化版 (推荐)"), ("v4", "V4 · R08 双足承重"), ("v3", "V3 · 纯本体部署包"), ("v2", "V2 · 含特权观测")):
                 p = BUNDLE_DIRS.get(k)
                 if p is not None and (p / "policy_meta.yaml").is_file():
                     self._ver_map[lbl] = k
             init_v_lbl = next((lbl for lbl, k in self._ver_map.items() if k == self.cfg.bundle_version), next(iter(self._ver_map)))
             self._ver_dd = s.gui.add_dropdown("仿真模型包", options=list(self._ver_map.keys()), initial_value=init_v_lbl)
             self._ver_dd.on_update(
-                lambda e: None if self._suppress_ui else self._enqueue({"type": "set_cfg", "bundle_version": self._ver_map[str(e.target.value)]})
+                lambda e: None if (e.client is None or self._suppress_ui) else self._enqueue({"type": "set_cfg", "bundle_version": self._ver_map[str(e.target.value)]})
             )
 
             seg_lo = self._active_seg.t_start_s if self._active_seg else 0.0
             seg_hi = max(seg_lo + 0.2, (self._active_seg.t_end_s if self._active_seg else self.rec.duration_s) - 0.2)
             t0_init = float(np.clip(self.rec.t_rel[self.cfg.start_idx], seg_lo, seg_hi))
             self._t0_sl = s.gui.add_slider("窗口起点 t0 (s)", min=round(seg_lo, 2), max=round(seg_hi, 2), step=0.05, initial_value=round(t0_init, 2))
-            self._t0_sl.on_update(lambda e: None if self._suppress_ui else self._enqueue({"type": "set_t0", "t0": float(e.target.value)}))
+            self._t0_sl.on_update(lambda e: None if (e.client is None or self._suppress_ui) else self._enqueue({"type": "set_t0", "t0": float(e.target.value)}))
 
-            self._horizon_sl = s.gui.add_slider("推演时长 H (s)", min=0.2, max=3.0, step=0.1, initial_value=round(self.cfg.horizon_s, 1))
-            self._horizon_sl.on_update(lambda e: None if self._suppress_ui else self._enqueue({"type": "set_cfg", "horizon_s": float(e.target.value)}))
+            self._horizon_sl = s.gui.add_slider(
+                "窗口时长 H (s)",
+                min=0.2,
+                max=60.0 if self.cfg.mode == "REAL" else 3.0,
+                step=0.2,
+                initial_value=round(self.cfg.horizon_s, 1),
+            )
+            self._horizon_sl.on_update(lambda e: None if (e.client is None or self._suppress_ui) else self._enqueue({"type": "set_cfg", "horizon_s": float(e.target.value), "end_idx": None}))
+            s.gui.add_button("纯回放当前整段 (REAL Full Segment)", icon=Icon.HISTORY, color="green").on_click(
+                lambda _e: self._enqueue({"type": "play_full_segment"})
+            )
 
             self._vel_dd = s.gui.add_dropdown("初速度估计", options=list(self.VEL_LABELS.keys()), initial_value=next(iter(self.VEL_LABELS)))
             self._vel_dd.on_update(
@@ -467,7 +488,9 @@ class Real2SimViserViewer:
                 step=0.005,
                 initial_value=0.0,
             )
-            self._cursor_sl.on_update(lambda e: None if self._suppress_ui else self._enqueue({"type": "seek_t", "t": float(e.target.value)}))
+            self._cursor_sl.on_update(
+                lambda e: None if e.client is None else self._enqueue({"type": "sidebar_seek_t", "t": float(e.target.value)})
+            )
 
             self._speed_sl = s.gui.add_slider("播放倍速", min=0.1, max=2.0, step=0.1, initial_value=self._speed)
             self._speed_sl.on_update(lambda e: self._enqueue({"type": "speed", "value": float(e.target.value)}))
@@ -518,14 +541,19 @@ class Real2SimViserViewer:
             bridge_inp = s.gui.add_text(BRIDGE_LABEL, initial_value="")
 
             @bridge_inp.on_update
-            def _on_bridge(_ev) -> None:
+            def _on_bridge(ev) -> None:
                 try:
-                    pkt = json.loads(bridge_inp.value)
+                    raw = ev.target.value if hasattr(ev, "target") else bridge_inp.value
+                    pkt = json.loads(raw)
                     if not isinstance(pkt, dict):
                         return
                     act = pkt.get("action")
                     if act == "seek" and "t" in pkt:
                         self._enqueue({"type": "seek_t", "t": float(pkt["t"])})
+                    elif act == "scrub_start" and "t" in pkt:
+                        self._enqueue({"type": "scrub_start", "t": float(pkt["t"])})
+                    elif act == "scrub_end" and "t" in pkt:
+                        self._enqueue({"type": "scrub_end", "t": float(pkt["t"])})
                     elif act == "toggle_play":
                         self._enqueue({"type": "toggle_play"})
                 except Exception:
@@ -547,13 +575,14 @@ class Real2SimViserViewer:
         res = self.result
         m = self.metrics
         self._data_seq += 1
-        # Downsample 200Hz -> 100Hz for light fast JSON (~25-45 KB)
-        stride = 2 if len(res.t_window) > 120 else 1
-        sl = slice(0, len(res.t_window), stride)
+        # Adaptive downsampling so even 300s full-segment REAL playback stays ~400-800 chart points (fast JSON)
+        n_pts = len(res.t_window)
+        stride = max(1, int(math.ceil(n_pts / 600))) if res.config.mode.upper() == "REAL" else (2 if n_pts > 120 else 1)
+        sl = slice(0, n_pts, stride)
         r2d = 180.0 / math.pi
 
         rpy_real = [_quat_wxyz_to_rpy_deg(q) for q in res.quat_real[sl]]
-        rpy_sim = [_quat_wxyz_to_rpy_deg(q) for q in res.quat_sim[sl]]
+        rpy_sim = rpy_real if res.config.mode.upper() == "REAL" else [_quat_wxyz_to_rpy_deg(q) for q in res.quat_sim[sl]]
 
         l0_obj: dict[str, Any] | None = None
         if res.l0_parity is not None:
@@ -568,6 +597,8 @@ class Real2SimViserViewer:
             "mode": res.config.mode,
             "policy": res.policy_name,
             "recording": res.recording_name,
+            "t_rec_start_s": round(float(res.t_recording[0]), 3),
+            "duration_s": round(float(res.t_window[-1]), 3),
             "t": [round(float(x), 3) for x in res.t_window[sl]],
             "q_real": np.round(res.q_real[sl] * r2d, 2).tolist(),
             "q_sim": np.round(res.q_sim[sl] * r2d, 2).tolist(),
@@ -582,6 +613,7 @@ class Real2SimViserViewer:
             "pg_sim": np.round(res.proj_grav_sim[sl], 3).tolist(),
             "gyro_real": np.round(res.gyro_real[sl], 3).tolist(),
             "gyro_sim": np.round(res.gyro_sim[sl], 3).tolist(),
+            "cmd_vel": np.round(res.cmd_vel[sl], 3).tolist(),
             "per_joint_q_rmse_deg": [round(v, 2) for v in m.per_joint_q_rmse_deg],
             "per_joint_tau_rmse_nm": [round(v, 2) for v in m.per_joint_tau_rmse_nm],
             "l0": l0_obj,
@@ -593,16 +625,24 @@ class Real2SimViserViewer:
             f'<div id="pikachu-rollout-data" data-seq="{self._data_seq}" data-payload="{encoded}"></div>'
         )
 
-    def _publish_cursor(self, *, force: bool = False) -> None:
+    def _publish_cursor(self, *, force: bool = False, sync_sidebar_slider: bool = True) -> None:
         if self.server is None:
             return
+        cur_state = (self._frame_idx, self._paused, self._show_dock)
+        if not force and cur_state == self._last_cursor_state:
+            return
+        self._last_cursor_state = cur_state
         t_cur = float(self.result.t_window[self._frame_idx])
         self._cursor_seq += 1
         self._cursor_bridge_html.content = (
             f'<div id="pikachu-rollout-cursor" data-seq="{self._cursor_seq}" '
             f'data-t="{t_cur:.4f}" data-paused="{int(self._paused)}" data-show="{int(self._show_dock)}"></div>'
         )
-        if force or abs(self._frame_idx - self._last_slider_sync_idx) >= 2:
+        if (
+            sync_sidebar_slider
+            and time.monotonic() >= self._sidebar_seek_hold_until
+            and (force or abs(self._frame_idx - self._last_slider_sync_idx) >= 2)
+        ):
             self._last_slider_sync_idx = self._frame_idx
             self._suppress_ui = True
             try:
@@ -639,6 +679,21 @@ class Real2SimViserViewer:
         )
         contacts_str = ", ".join(res.support_contacts) if res.support_contacts else "无"
         v0 = res.init_base_vel
+        if res.config.mode.upper() == "REAL":
+            self._diag_html.content = (
+                '<div style="font-size:12px;line-height:1.6;font-variant-numeric:tabular-nums">'
+                f'<div style="display:flex;justify-content:space-between"><span>模式 / 策略</span><b>REAL 纯数据回放 · {html.escape(res.policy_name)}</b></div>'
+                f'<div style="display:flex;justify-content:space-between"><span>回放时间 (绝对)</span><b>{res.t_recording[0]:.2f}s → {res.t_recording[-1]:.2f}s ({res.t_window[-1]:.2f}s)</b></div>'
+                f'<div style="display:flex;justify-content:space-between"><span>左右晃动 Roll std / 峰峰值</span><b>{m.real_roll_std_deg:.2f}° / {m.real_roll_p2p_deg:.2f}°</b></div>'
+                f'<div style="display:flex;justify-content:space-between"><span>Roll 晃动主频 / Pitch 均值</span><b>{m.real_roll_peak_hz:.2f} Hz · {m.real_pitch_mean_deg:+.2f}°</b></div>'
+                f'<div style="display:flex;justify-content:space-between"><span>实机跟踪 RMSE (q_des-q)</span><b>{m.real_track_rmse_dm20_deg:.2f}° · 峰值力矩 {m.real_peak_tau_nm:.2f} Nm</b></div>'
+                '<div style="margin-top:6px;padding-top:5px;border-top:1px solid rgba(128,128,128,0.28)">'
+                '<div style="font-size:11px;opacity:0.75;margin-bottom:2px">实机跟踪误差最大关节 Top-3（q_des - q）：</div>'
+                f"{top_rows}</div>"
+                f"{warn_html}"
+                "</div>"
+            )
+            return
         self._diag_html.content = (
             '<div style="font-size:12px;line-height:1.6;font-variant-numeric:tabular-nums">'
             f'<div style="display:flex;justify-content:space-between"><span>模式 / 策略 / 稳定</span><b>{html.escape(res.config.mode)} · {html.escape(res.policy_name)} · {fell_badge}</b></div>'
@@ -665,6 +720,8 @@ class Real2SimViserViewer:
         self.metrics = compute_rollout_metrics(self.result, soft_limits=self.engine.soft_limits)
         self._frame_idx = 0
         self._play_accum = 0.0
+        self._scrubbing = False
+        self._last_cursor_state = None
         if self.server is not None:
             self._suppress_ui = True
             try:
@@ -700,6 +757,8 @@ class Real2SimViserViewer:
             return
 
         need_rerun = False
+        pending_seek_t: float | None = None
+        pending_seek_from_sidebar = False
         for ev in events:
             et = ev["type"]
             if et == "load_rec":
@@ -769,10 +828,41 @@ class Real2SimViserViewer:
                 need_rerun = True
             elif et == "set_t0":
                 s_idx = self.rec.index_at_time(ev["t0"])
-                self.cfg = replace(self.cfg, start_idx=s_idx)
+                self.cfg = replace(self.cfg, start_idx=s_idx, end_idx=None)
+                need_rerun = True
+            elif et == "play_full_segment":
+                seg = self._active_seg
+                s0 = seg.start_idx if seg else 0
+                s1 = seg.end_idx if seg else self.rec.num_frames
+                dur = max(0.2, float(self.rec.t_rel[s1 - 1] - self.rec.t_rel[s0]))
+                self.cfg = replace(self.cfg, mode="REAL", start_idx=s0, end_idx=s1, horizon_s=dur, compute_ghost=False)
+                if self.server is not None:
+                    self._suppress_ui = True
+                    try:
+                        real_lbl = next(k for k, v in self.MODE_LABELS.items() if v == "REAL")
+                        self._mode_dd.value = real_lbl
+                        self._horizon_sl.max = max(60.0, round(dur, 1))
+                        self._horizon_sl.value = round(dur, 1)
+                        self._t0_sl.value = round(float(self.rec.t_rel[s0]), 2)
+                    finally:
+                        self._suppress_ui = False
                 need_rerun = True
             elif et == "set_cfg":
                 updates = {k: v for k, v in ev.items() if k != "type"}
+                if "mode" in updates:
+                    is_r = str(updates["mode"]).upper() == "REAL"
+                    updates["compute_ghost"] = not is_r
+                    updates["end_idx"] = None
+                    if not is_r and self.cfg.horizon_s > 3.0:
+                        updates["horizon_s"] = 1.0
+                    if self.server is not None:
+                        self._suppress_ui = True
+                        try:
+                            self._horizon_sl.max = 60.0 if is_r else 3.0
+                            if not is_r and self._horizon_sl.value > 3.0:
+                                self._horizon_sl.value = 1.0
+                        finally:
+                            self._suppress_ui = False
                 self.cfg = replace(self.cfg, **updates)
                 need_rerun = True
             elif et == "apply_physics":
@@ -867,12 +957,14 @@ class Real2SimViserViewer:
                         f"{lines}</div>"
                     )
             elif et == "toggle_play":
+                self._scrubbing = False
                 self._paused = not self._paused
                 if self.server is not None:
                     self._play_btn.name = "播放" if self._paused else "暂停"
                     self._play_btn.icon = Icon.PLAYER_PLAY if self._paused else Icon.PLAYER_PAUSE
                 self._publish_cursor(force=True)
             elif et == "step_cmd":
+                self._scrubbing = False
                 cmd = ev["cmd"]
                 n = len(self.result.t_window)
                 if cmd == "起点":
@@ -891,13 +983,21 @@ class Real2SimViserViewer:
                     self._play_btn.icon = Icon.PLAYER_PLAY
                 self._sync_3d_frame(self._frame_idx)
                 self._publish_cursor(force=True)
+            elif et == "scrub_start":
+                self._scrubbing = True
+                pending_seek_t = float(ev["t"])
+                pending_seek_from_sidebar = False
+            elif et == "scrub_end":
+                self._scrubbing = False
+                pending_seek_t = float(ev["t"])
+                pending_seek_from_sidebar = False
+            elif et == "sidebar_seek_t":
+                self._sidebar_seek_hold_until = time.monotonic() + 0.45
+                pending_seek_t = float(ev["t"])
+                pending_seek_from_sidebar = True
             elif et == "seek_t":
-                t_val = float(ev["t"])
-                idx = int(np.searchsorted(self.result.t_window, t_val, side="left"))
-                idx = max(0, min(len(self.result.t_window) - 1, idx))
-                self._frame_idx = idx
-                self._sync_3d_frame(idx)
-                self._publish_cursor(force=True)
+                pending_seek_t = float(ev["t"])
+                pending_seek_from_sidebar = False
             elif et == "speed":
                 self._speed = max(0.1, min(2.0, float(ev["value"])))
             elif et == "loop":
@@ -920,6 +1020,13 @@ class Real2SimViserViewer:
 
         if need_rerun:
             self._recompute_rollout()
+        elif pending_seek_t is not None:
+            idx = int(np.searchsorted(self.result.t_window, pending_seek_t, side="left"))
+            idx = max(0, min(len(self.result.t_window) - 1, idx))
+            self._frame_idx = idx
+            self._play_accum = 0.0
+            self._sync_3d_frame(idx)
+            self._publish_cursor(force=True, sync_sidebar_slider=not pending_seek_from_sidebar)
 
     def run(self) -> None:
         assert self.server is not None
@@ -934,7 +1041,12 @@ class Real2SimViserViewer:
                 dt_wall = min(0.1, max(0.0, now - last_t))
                 last_t = now
                 self._process_events()
-                if not self._paused and len(self.result.t_window) > 1:
+                if (
+                    not self._paused
+                    and not self._scrubbing
+                    and now >= self._sidebar_seek_hold_until
+                    and len(self.result.t_window) > 1
+                ):
                     self._play_accum += dt_wall * self._speed
                     advance = int(self._play_accum / dt_step)
                     if advance > 0:

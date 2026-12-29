@@ -31,9 +31,10 @@ from policy_core.onnx_runner import OnnxPolicySession  # noqa: E402
 class RolloutConfig:
     """Configuration for one short-horizon rollout window."""
 
-    mode: str = "L1"                             # "L1" | "L2" | "L0+L1"
+    mode: str = "L1"                             # "REAL" | "L1" | "L2" | "L0+L1"
     start_idx: int = 0
-    horizon_s: float = 1.0
+    horizon_s: float = 1.0                       # <= 0 in REAL mode means full segment/recording
+    end_idx: int | None = None                   # optional explicit exclusive end index (used in REAL full-segment)
     bundle_version: str = "v3"                   # "v3" | "v4" | "v2"
     policy_override: str = "auto"                # "auto" | "biped" | "crawl"
     vel_init_mode: str = "kinematic_contact"     # "kinematic_contact" | "zero"
@@ -450,8 +451,124 @@ class ShortHorizonRolloutEngine:
             worst_joint=worst_j,
         )
 
+    def compute_real_frame_qpos_and_com(self, q_joint: np.ndarray, quat_wxyz: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Fast single-frame FK grounded placement for lazy 3D real-only playback."""
+        q_j = np.asarray(q_joint, dtype=np.float64)
+        quat = quat_normalize(np.asarray(quat_wxyz, dtype=np.float64))
+        z_k, _ = compute_grounded_z0(
+            self.model, self._ghost_data, self._collision_cache, q_j, quat, self.qpos_adr
+        )
+        self._ghost_data.qpos[0:3] = np.array([0.0, 0.0, z_k], dtype=np.float64)
+        self._ghost_data.qpos[3:7] = quat
+        self._ghost_data.qpos[self.qpos_adr] = q_j
+        mujoco.mj_kinematics(self.model, self._ghost_data)
+        mujoco.mj_comPos(self.model, self._ghost_data)
+        com = self._ghost_data.subtree_com[self.root_body_id].copy()
+        return self._ghost_data.qpos.copy(), com
+
+    def run_real_playback(self, rec: RealRecording, cfg: RolloutConfig) -> RolloutResult:
+        """Pure real-robot log playback (no MuJoCo physics rollout; supports full-segment durations)."""
+        self.load_bundle_version(cfg.bundle_version)
+        sim_dt = float(self.bundle.sim_dt)
+        start_idx = max(0, min(rec.num_frames - 2, int(cfg.start_idx)))
+        if cfg.end_idx is not None:
+            end_idx = max(start_idx + 2, min(rec.num_frames, int(cfg.end_idx)))
+        elif cfg.horizon_s <= 0.0:
+            end_idx = rec.num_frames
+        else:
+            n_steps = max(4, int(round(float(cfg.horizon_s) / sim_dt)))
+            end_idx = min(rec.num_frames, start_idx + n_steps)
+
+        policy_name = self._detect_policy_name(rec, start_idx, end_idx, cfg.policy_override)
+        gain_diffs = self._detect_gain_diffs(rec, start_idx, end_idx)
+        warnings: list[str] = []
+        if gain_diffs:
+            warnings.append(f"实机增益与训练默认存在差异 ({len(gain_diffs)} 轴)")
+        _, max_age_val, max_age_j = rec.max_can_age_index(start_idx, end_idx)
+        if max_age_val > 25.0:
+            warnings.append(f"窗口内存在 CAN 延迟毛刺: {max_age_j} 达 {max_age_val:.1f} ms")
+        if np.any(rec.estop[start_idx:end_idx] > 0) or np.any(rec.fsm_state[start_idx:end_idx] == "E_STOP"):
+            warnings.append("窗口包含 E_STOP 急停事件")
+
+        q_real = rec.q[start_idx:end_idx].copy()
+        dq_real = rec.dq[start_idx:end_idx].copy()
+        tau_real = rec.tau[start_idx:end_idx].copy()
+        q_des_real = rec.q_des[start_idx:end_idx].copy()
+        kp_real = rec.kp[start_idx:end_idx].copy()
+        kd_real = rec.kd[start_idx:end_idx].copy()
+        quat_real = rec.quat_wxyz[start_idx:end_idx].copy()
+        gyro_real = rec.gyro_b[start_idx:end_idx].copy()
+        cmd_vel_arr = rec.cmd_vel[start_idx:end_idx].copy()
+        data_age = rec.data_age_ms[start_idx:end_idx].copy()
+        t_rec = rec.t_rel[start_idx:end_idx].copy()
+        t_win = t_rec - t_rec[0]
+
+        # Vectorized projected gravity (R(q)^T * [0, 0, -1]) for instant long-segment loading
+        qn = quat_real.astype(np.float64)
+        norms = np.linalg.norm(qn, axis=1, keepdims=True)
+        qn = qn / np.maximum(norms, 1e-8)
+        w, x, y, z = qn[:, 0], qn[:, 1], qn[:, 2], qn[:, 3]
+        pg_real = np.stack(
+            (
+                -2.0 * (x * z - w * y),
+                -2.0 * (y * z + w * x),
+                -(1.0 - 2.0 * (x * x + y * y)),
+            ),
+            axis=-1,
+        ).astype(np.float32)
+
+        qpos0, com0 = self.compute_real_frame_qpos_and_com(q_real[0], quat_real[0])
+        k_len = len(t_win)
+        root_pos = np.zeros((k_len, 3), dtype=np.float64)
+        root_pos[:, 2] = float(qpos0[2])
+        com_arr = np.broadcast_to(com0, (k_len, 3)).copy()
+
+        return RolloutResult(
+            config=cfg,
+            recording_name=rec.name,
+            bundle_version=self.bundle.short_version,
+            policy_name=policy_name,
+            joint_names=self.bundle.joint_names,
+            start_idx=start_idx,
+            end_idx=end_idx,
+            t_window=t_win,
+            t_recording=t_rec,
+            init_z0=float(qpos0[2]),
+            init_base_vel=np.zeros(3, dtype=np.float64),
+            support_contacts=["real_playback"],
+            q_real=q_real,
+            dq_real=dq_real,
+            tau_real=tau_real,
+            q_des_real=q_des_real,
+            kp_real=kp_real,
+            kd_real=kd_real,
+            quat_real=quat_real,
+            gyro_real=gyro_real,
+            proj_grav_real=pg_real,
+            cmd_vel=cmd_vel_arr,
+            data_age_ms=data_age,
+            # In REAL mode, sim fields mirror real (lazy 3D FK avoids precomputing 27k frames)
+            q_sim=q_real,
+            dq_sim=dq_real,
+            tau_sim=tau_real,
+            q_des_sim=q_des_real,
+            root_pos_sim=root_pos,
+            quat_sim=quat_real,
+            gyro_sim=gyro_real,
+            proj_grav_sim=pg_real,
+            com_sim=com_arr,
+            sim_qpos=np.empty((0, self.model.nq), dtype=np.float64),
+            ghost_qpos=None,
+            ghost_com=None,
+            l0_parity=None,
+            gain_diffs=gain_diffs,
+            warnings=warnings,
+        )
+
     def run_rollout(self, rec: RealRecording, cfg: RolloutConfig) -> RolloutResult:
-        """Execute a short-horizon rollout (L1 open-loop, L2 closed-loop, or L0+L1)."""
+        """Execute a short-horizon rollout (REAL playback, L1 open-loop, L2 closed-loop, or L0+L1)."""
+        if cfg.mode.upper() == "REAL":
+            return self.run_real_playback(rec, cfg)
         self.load_bundle_version(cfg.bundle_version)
         self._apply_physics_overrides(cfg)
 

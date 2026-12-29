@@ -40,6 +40,13 @@ class RolloutMetrics:
     soft_limit_violations: int
     fell_in_sim: bool
     composite_loss: float
+    # Real oscillation & tracking diagnostics (always populated, especially useful in REAL mode)
+    real_roll_std_deg: float = 0.0
+    real_roll_p2p_deg: float = 0.0
+    real_roll_peak_hz: float = 0.0
+    real_pitch_mean_deg: float = 0.0
+    real_track_rmse_dm20_deg: float = 0.0
+    real_peak_tau_nm: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -62,6 +69,12 @@ class RolloutMetrics:
             "soft_limit_violations": self.soft_limit_violations,
             "fell_in_sim": self.fell_in_sim,
             "composite_loss": round(self.composite_loss, 4),
+            "real_roll_std_deg": round(self.real_roll_std_deg, 2),
+            "real_roll_p2p_deg": round(self.real_roll_p2p_deg, 2),
+            "real_roll_peak_hz": round(self.real_roll_peak_hz, 2),
+            "real_pitch_mean_deg": round(self.real_pitch_mean_deg, 2),
+            "real_track_rmse_dm20_deg": round(self.real_track_rmse_dm20_deg, 2),
+            "real_peak_tau_nm": round(self.real_peak_tau_nm, 2),
             "top_worst_joints": self.top_worst_joints,
         }
 
@@ -80,18 +93,47 @@ def compute_rollout_metrics(
     soft_limits: np.ndarray | None = None,
     warmup_s: float = 0.05,
 ) -> RolloutMetrics:
-    """Compute comprehensive Sim-vs-Real gap metrics for a rollout window."""
-    mask = res.t_window >= float(warmup_s)
+    """Compute comprehensive Sim-vs-Real gap (or Real tracking/sway in REAL mode) metrics."""
+    is_real_only = res.config.mode.upper() == "REAL"
+    mask = np.ones(len(res.t_window), dtype=bool) if is_real_only else (res.t_window >= float(warmup_s))
     if int(np.sum(mask)) < 4:
         mask = np.ones(len(res.t_window), dtype=bool)
         eff_warmup = 0.0
     else:
-        eff_warmup = float(warmup_s)
+        eff_warmup = 0.0 if is_real_only else float(warmup_s)
+
+    # Real roll/pitch oscillation & tracking stats (always computed)
+    qr_w = res.quat_real[mask].astype(np.float64)
+    w, x, y, z = qr_w[:, 0], qr_w[:, 1], qr_w[:, 2], qr_w[:, 3]
+    roll_deg = np.degrees(np.arctan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y)))
+    pitch_deg = np.degrees(np.arcsin(np.clip(2.0 * (w * y - z * x), -1.0, 1.0)))
+    real_roll_std = float(np.std(roll_deg))
+    real_roll_p2p = float(np.max(roll_deg) - np.min(roll_deg))
+    real_pitch_mean = float(np.mean(pitch_deg))
+    real_roll_peak_hz = 0.0
+    if len(roll_deg) >= 32:
+        dt_est = float(np.median(np.diff(res.t_window[mask]))) if len(roll_deg) > 1 else 0.005
+        if dt_est > 1e-5:
+            freqs = np.fft.rfftfreq(len(roll_deg), d=dt_est)
+            fmask = (freqs >= 0.3) & (freqs <= 10.0)
+            if np.any(fmask):
+                spec = np.abs(np.fft.rfft(roll_deg - np.mean(roll_deg)))[fmask]
+                real_roll_peak_hz = float(freqs[fmask][int(np.argmax(spec))])
+
+    track_err = res.q_des_real[mask] - res.q_real[mask]
+    real_track_rmse_dm20 = float(np.degrees(np.sqrt(np.mean(track_err[:, :20] ** 2))))
+    real_peak_tau = float(np.max(np.abs(res.tau_real[mask, :20])))
 
     dm_slice = slice(0, 20)
-    q_err = res.q_sim[mask] - res.q_real[mask]
-    dq_err = res.dq_sim[mask] - res.dq_real[mask]
-    tau_err = res.tau_sim[mask] - res.tau_real[mask]
+    if is_real_only:
+        # In REAL playback mode, report real tracking error (q_des - q) in per-joint ranking!
+        q_err = track_err
+        dq_err = res.dq_real[mask]
+        tau_err = res.tau_real[mask]
+    else:
+        q_err = res.q_sim[mask] - res.q_real[mask]
+        dq_err = res.dq_sim[mask] - res.dq_real[mask]
+        tau_err = res.tau_sim[mask] - res.tau_real[mask]
 
     per_j_q_rmse = np.degrees(np.sqrt(np.mean(q_err ** 2, axis=0)))
     per_j_q_bias = np.degrees(np.mean(q_err, axis=0))
@@ -175,6 +217,12 @@ def compute_rollout_metrics(
         soft_limit_violations=soft_viol,
         fell_in_sim=fell,
         composite_loss=float(composite),
+        real_roll_std_deg=real_roll_std,
+        real_roll_p2p_deg=real_roll_p2p,
+        real_roll_peak_hz=real_roll_peak_hz,
+        real_pitch_mean_deg=real_pitch_mean,
+        real_track_rmse_dm20_deg=real_track_rmse_dm20,
+        real_peak_tau_nm=real_peak_tau,
     )
 
 
