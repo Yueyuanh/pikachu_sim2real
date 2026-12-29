@@ -654,8 +654,9 @@ class StandaloneViserViewer:
         with s.gui.add_folder("仿真信息", expand_by_default=True):
             self._version_options: dict[str, str] = {}
             for key, label in (
-                ("v4h15", "V4 · R07 双足承重 (15 帧)"),
+                ("v4opt", "V4-Opt · R12 实机优化版 (单帧·推荐)"),
                 ("v4", "V4 · R08 双足承重 (单帧)"),
+                ("v4h15", "V4 · R07 双足承重 (15 帧)"),
                 ("v3", "V3 · 纯本体可部署 (BAM head_yaw)"),
                 ("v2", "V2 · 含特权观测"),
             ):

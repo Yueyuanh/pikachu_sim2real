@@ -15,6 +15,7 @@ BUNDLE_DIRS: dict[str, Path] = {
     "v3": REPO_ROOT / "03-model-bridge/imported/v038_pace_v3",
     "v4h15": REPO_ROOT / "03-model-bridge/imported/v038_pace_v4h15",
     "v4": REPO_ROOT / "03-model-bridge/imported/v038_pace_v4",
+    "v4opt": REPO_ROOT / "03-model-bridge/imported/v038_pace_v4opt",
 }
 DEFAULT_VERSION = "v3"
 DEFAULT_BUNDLE_DIR = BUNDLE_DIRS[DEFAULT_VERSION]
@@ -94,6 +95,8 @@ class BundleMeta:
 
     @property
     def short_version(self) -> str:
+        if self.bundle_id == "v038_pace_v4opt":
+            return "v4opt"
         if self.bundle_id == "v038_pace_v4h15":
             return "v4h15"
         if self.bundle_id == "v038_pace_v4":
@@ -106,6 +109,8 @@ class BundleMeta:
 
     @property
     def display_label(self) -> str:
+        if self.short_version == "v4opt":
+            return "PACE V4-Opt R12 (双足抗晃/重心自适应/柔步后退)"
         if self.short_version == "v4h15":
             return "PACE V4 R07 (双足承重 · 15 帧)"
         if self.short_version == "v4":

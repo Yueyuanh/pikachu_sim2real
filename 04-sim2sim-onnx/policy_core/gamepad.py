@@ -283,8 +283,9 @@ class DriveGate:
         *,
         deadzone: float | None = None,
         filter_alpha: float | None = None,
+        ramp_seconds: float | None = None,
     ) -> DriveMapping:
-        """Update deadzone and/or LPF coefficient in-place without disarming."""
+        """Update deadzone, LPF coefficient, and/or trapezoidal ramp duration without disarming."""
         m = self.mapping
         new_dz = m.deadzone if deadzone is None else _clamp_float(deadzone, 0.0, 0.45, m.deadzone)
         new_alpha = (
@@ -292,7 +293,12 @@ class DriveGate:
             if filter_alpha is None
             else _clamp_float(filter_alpha, 0.05, 1.0, m.filter_alpha)
         )
-        self.mapping = replace(m, deadzone=new_dz, filter_alpha=new_alpha)
+        new_ramp = (
+            m.ramp_seconds
+            if ramp_seconds is None
+            else _clamp_float(ramp_seconds, 0.05, 5.0, m.ramp_seconds)
+        )
+        self.mapping = replace(m, deadzone=new_dz, filter_alpha=new_alpha, ramp_seconds=new_ramp)
         return self.mapping
 
     def step(self, snapshot: GamepadSnapshot, enabled: bool, blocked: bool, limits, dt: float):
@@ -441,8 +447,13 @@ class GamepadCommandBackend:
         *,
         deadzone: float | None = None,
         filter_alpha: float | None = None,
+        ramp_seconds: float | None = None,
     ) -> DriveMapping:
-        return self._gate.update_tuning(deadzone=deadzone, filter_alpha=filter_alpha)
+        return self._gate.update_tuning(
+            deadzone=deadzone,
+            filter_alpha=filter_alpha,
+            ramp_seconds=ramp_seconds,
+        )
 
     def save_config(self, path: str | Path | None = None) -> Path:
         return save_drive_mapping(self._gate.mapping, path or self.config_path)
