@@ -26,7 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8090)
     p.add_argument("--twin-port", type=int, default=8082)
-    p.add_argument("--bundle", default=None, help="初始模型包 (v4opt / v4 / v4h15 / v3 或目录路径，默认读取 deploy_safety.yaml)")
+    p.add_argument("--bundle", default=None, help="初始模型包 (v5 / v4opt / v4 / v4h15 / v3 或目录路径，默认读取 deploy_safety.yaml)")
     p.add_argument("--no-gamepad", action="store_true")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--offline", action="store_true", help="仅开放仿真，锁定实机入口")

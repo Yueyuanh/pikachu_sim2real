@@ -24,7 +24,7 @@ def test_config_loads_and_matches_ssot_mit_limits():
     assert len(cfg.servo_joints) == 3
     assert cfg.external_gear_ratio == 1.0
     assert cfg.low_level_freq_hz >= 200.0
-    assert cfg.default_mode == "crawl-only"
+    assert cfg.default_mode == "full"
     assert cfg.default_servo_mode == "full"
 
     # DM3507 redline
@@ -35,7 +35,8 @@ def test_config_loads_and_matches_ssot_mit_limits():
         assert abs(j.mit_limits.p_max - 12.566) < 1e-3
         assert j.mit_limits.v_max == 50.0
         assert j.mit_limits.t_max == 5.0
-        assert abs(j.kp_nom - 11.6502) < 1e-2
+        # V3/V4 nominal kp=11.6502; V4-Opt/V5 real-deploy aligned kp=7.0
+        assert abs(j.kp_nom - 7.0) < 1e-2 or abs(j.kp_nom - 11.6502) < 1e-2
 
     # DM4310/P redline
     for j in cfg.dm_joints:

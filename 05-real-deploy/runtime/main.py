@@ -24,7 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--mode",
         choices=("crawl-only", "biped-crawl", "allow-down", "allow-up", "full", "biped-only"),
-        default="crawl-only",
+        default="full",
     )
     p.add_argument("--servo-mode", choices=("full", "hold_zero", "readonly"), default="full")
     p.add_argument("--record", action="store_true", help="Enable full-rate blackbox recording")

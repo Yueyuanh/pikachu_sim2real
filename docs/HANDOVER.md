@@ -1,6 +1,6 @@
 # Pikachu Sim2Real 交接首页
 
-最后更新时间 `2026-12-25 22:06 (+08:00)`
+最后更新时间 `2026-12-29 20:04 (+08:00)`
 
 **Stage 05 协作交接**　慢速保持的接入与插值已完成离线验证。请负责限位与 RL 接管的协作者核对 `test_root_skips_wizard_but_starts_disabled` 对 `rl_policy_mode` 的断言与实机策略路径，见[测试记录](handover/test_matrix.md) 21:58 条目。
 
@@ -9,9 +9,9 @@
 | 阶段 | 状态 |
 | :--- | :--- |
 | 01 电机与传感器 | 20 达妙方向三源已统一（仅 `left_arm_yaw=+1`，其余 `-1`），HI13 IMU 实机四足姿态重力对齐误差 `1.4°~2.3°`；DSPower 舵机比例待核实（BUG-077）。 |
-| 02 PACE | 20 DM + BAM `head_yaw`（`m1`, `0.871°`）已辨识并注入 PACE V3。 |
-| 03 模型桥接 | **PACE V3 纯本体感知包** `v038_pace_v3` 就绪（`biped` 78 / `crawl` 80 / `down` 124 / `up` 124），契约校验 19/19 PASS。 |
-| 04 Sim2Sim | 四模型连续门控串联（`biped→down→crawl→up→biped`，含头部 1° 背隙）零摔倒通过。 |
+| 02 PACE | 20 DM + BAM `head_yaw`（`m1`, `0.871°`）已辨识并注入 PACE V5（`v0385` 实机称重质量/惯量，Body01 `11.833 kg`）。 |
+| 03 模型桥接 | **PACE V5 纯本体感知包** `v0385_pace_v5` 已设为默认就绪（`biped` 78 / `crawl` 80 / `down` 124 / `up` 124），契约校验 19/19 PASS，详见 [training.md](handover/training.md)。 |
+| 04 Sim2Sim | `v0385_pace_v5` 四模型连续门控串联（`biped→down→crawl→up→biped`，含头部 1° 背隙）零摔倒、零跳闸通过。 |
 | 05 实机部署 | 联调中。已修复未装尾部屏蔽（BUG-098）、影子重力符号/抖动（BUG-099）及 BUG-017 状态码对齐；实机四足影子录包复演 0 触发、`2.3°` 重力对齐、`0.13°` 稳态抖动。 |
 
 ## 活跃问题（7 项，详见 [活跃台账](handover/bug_tracker.md)）

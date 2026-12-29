@@ -18,7 +18,7 @@
 
     <div class="conn-bar">
       <select id="sel-bundle" onchange="changeBundle(this.value)" title="切换双足/整机策略模型（须在断开状态下切换）">
-        <option value="v038_pace_v4opt">V4-Opt · R12 实机优化版 (单帧·默认)</option>
+        <option value="v0385_pace_v5">V5 · v0385 实机称重全套 (单帧·默认)</option>
       </select>
       <select id="sel-target" title="运行目标（L0 仿真与 L4 实机共用同一套 DeployRuntime 代码）">
         <option value="twin-limits">数字孪生（实机配置）</option>
@@ -369,11 +369,11 @@
               <div class="form-row">
                 <label>部署姿态 <select id="l4-mode" onchange="changeMode(this.value)">
                   <option value="biped-only">只有双足</option>
-                  <option value="crawl-only" selected>只有四足（默认）</option>
+                  <option value="crawl-only">只有四足</option>
                   <option value="biped-crawl">四足双足（独立，不含过渡）</option>
                   <option value="allow-down">允许趴下（双足 → 四足）</option>
                   <option value="allow-up">允许起立（四足 → 双足）</option>
-                  <option value="full">全量（双足 + 四足 + 趴下 + 起立）</option>
+                  <option value="full" selected>全量（双足 + 四足 + 趴下 + 起立 · 默认）</option>
                 </select></label>
                 <label>舵机控制 <select id="l4-servo" onchange="changeServo(this.value)">
                   <option value="full" selected>主动控制 + 实时反馈（3 颗舵机）</option>

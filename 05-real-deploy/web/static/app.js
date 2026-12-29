@@ -34,7 +34,7 @@ async function connectTarget() {
   const target = document.getElementById("sel-target").value;
   const twin_port = +document.getElementById("inp-twin-port").value || 8082;
   if (target === "real" && !confirm("即将连接实体机器人并发送失能指令。请确认吊架承重、物理急停就绪、无其他控制程序。")) return;
-  const deploy_mode = byId("l4-mode")?.value || "crawl-only";
+  const deploy_mode = byId("l4-mode")?.value || "full";
   const servo_mode = byId("l4-servo")?.value || byId("l0-servo")?.value || "full";
   toast("连接中，请等待设备反馈…");
   byId("btn-connect").disabled = true;

@@ -33,10 +33,11 @@ REAL2TWIN_MAPPING_PATH = REPO_ROOT / "digital_twin" / "configs" / "real2twin_map
 DSPOWER_CAL_PATH = REPO_ROOT / "digital_twin" / "configs" / "dspower_calibration.yaml"
 DEPLOY_SAFETY_PATH = REPO_ROOT / "configs" / "deploy" / "deploy_safety.yaml"
 GAMEPAD_VELOCITY_PATH = REPO_ROOT / "configs" / "deploy" / "gamepad_velocity.yaml"
-DEFAULT_BUNDLE_DIR = REPO_ROOT / "03-model-bridge" / "imported" / "v038_pace_v4opt"
+DEFAULT_BUNDLE_DIR = REPO_ROOT / "03-model-bridge" / "imported" / "v0385_pace_v5"
 
 DEPLOY_BUNDLE_CATALOG: tuple[tuple[str, str, str, str], ...] = (
-    ("v4opt", "v038_pace_v4opt", "03-model-bridge/imported/v038_pace_v4opt", "V4-Opt · R12 实机优化版 (单帧·默认)"),
+    ("v5", "v0385_pace_v5", "03-model-bridge/imported/v0385_pace_v5", "V5 · v0385 实机称重全套 (单帧·默认)"),
+    ("v4opt", "v038_pace_v4opt", "03-model-bridge/imported/v038_pace_v4opt", "V4-Opt · R12 实机优化版 (单帧)"),
     ("v4", "v038_pace_v4", "03-model-bridge/imported/v038_pace_v4", "V4 · R08 双足承重 (单帧)"),
     ("v4h15", "v038_pace_v4h15", "03-model-bridge/imported/v038_pace_v4h15", "V4 · R07 双足承重 (15 帧)"),
     ("v3", "v038_pace_v3", "03-model-bridge/imported/v038_pace_v3", "V3 · 纯本体基线 (BAM)"),
@@ -445,7 +446,7 @@ def load_deploy_config(
     )
 
     if bundle_dir is None:
-        rel = deploy_raw.get("policy", {}).get("bundle_dir", "03-model-bridge/imported/v038_pace_v4opt")
+        rel = deploy_raw.get("policy", {}).get("bundle_dir", "03-model-bridge/imported/v0385_pace_v5")
         bdir = (REPO_ROOT / rel).resolve()
     else:
         bdir = resolve_deploy_bundle_dir(bundle_dir)
@@ -644,7 +645,7 @@ def load_deploy_config(
         policy_freq_hz=float(rt_cfg.get("policy_freq_hz", meta.get("control_freq_hz", 50))),
         low_level_freq_hz=float(rt_cfg.get("low_level_freq_hz", 200)),
         servo_freq_hz=float(rt_cfg.get("servo_freq_hz", 50)),
-        default_mode=str(rt_cfg.get("default_mode", "crawl-only")),
+        default_mode=str(rt_cfg.get("default_mode", "full")),
         default_servo_mode=str(rt_cfg.get("default_servo_mode", "full")),
         biped_reverse_mps=reverse,
         mirror_twin_hz=float(rt_cfg.get("mirror_twin_hz", 30)),
