@@ -84,5 +84,9 @@ digital_twin/logs/
 04-sim2sim-onnx/reports/
 04-sim2sim-onnx/config/gamepad.yaml
 
+# Structural analysis raw telemetry/sim captures (keep logs/README.md & logs/summary/)
+logs/real/
+logs/sim/
+
 # DSPower vendor reference (manual PDFs and original examples stay local)
 01-motors/dspower/DSpower/
