@@ -42,7 +42,14 @@ from fsm.watchdog import MultiChannelWatchdog  # noqa: E402
 from telemetry.blackbox import BlackboxRecorder  # noqa: E402
 
 from .field_validation import GamepadLinkMonitor
-from .config import DeployConfig, load_deploy_config  # noqa: E402
+from .config import (  # noqa: E402
+    DeployConfig,
+    PostureVelocityLimits,
+    clamp_posture_velocity_limits,
+    default_gamepad_velocity_limits,
+    load_deploy_config,
+    save_gamepad_velocity_limits,
+)
 from .hardware_io import (  # noqa: E402
     HardwareSnapshot,
     LocalSimTransport,
@@ -158,10 +165,25 @@ class DeployRuntime:
             joint_names=self.bundle.joint_names,
             max_frames=self.cfg.ring_buffer_frames,
         )
+        self.gamepad_velocity_limits: dict[str, PostureVelocityLimits] = (
+            dict(self.cfg.gamepad_velocity_limits)
+            if self.cfg.gamepad_velocity_limits
+            else default_gamepad_velocity_limits(
+                {k: tuple((float(a), float(b)) for a, b in v) for k, v in self.bundle.twist_ranges.items()},  # type: ignore[misc]
+                biped_reverse_mps=self.cfg.biped_reverse_mps,
+            )
+        )
         if self.enable_gamepad:
             base_mapping, _ = load_drive_mapping(DEFAULT_GAMEPAD_CONFIG_PATH)
-            # Operator preference: keep vx/vy at 0.75x, unlock wz to full 1.0x (±0.20 rad/s in crawl)
-            deploy_mapping = replace(base_mapping, fraction=0.75, turn_fraction=1.0)
+            # Explicit per-posture velocity ceilings (m/s, rad/s) + pure trapezoidal ramp (filter_alpha=1.0).
+            init_ramp = self.gamepad_velocity_limits["biped"].ramp_seconds
+            deploy_mapping = replace(
+                base_mapping,
+                fraction=1.0,
+                turn_fraction=1.0,
+                filter_alpha=1.0,
+                ramp_seconds=init_ramp,
+            )
             self.gamepad_backend = GamepadCommandBackend(
                 mapping=deploy_mapping,
                 config_path=DEFAULT_GAMEPAD_CONFIG_PATH,
@@ -897,11 +919,82 @@ class DeployRuntime:
             self._last_gamepad_snap = gp.snapshot
         return {"connected": gp.snapshot.connected, "name": gp.snapshot.name, "error": gp.snapshot.error}
 
-    def update_gamepad_tuning(self, *, deadzone: float | None = None, filter_alpha: float | None = None) -> dict[str, Any]:
+    def update_gamepad_tuning(
+        self,
+        *,
+        deadzone: float | None = None,
+        filter_alpha: float | None = None,
+        ramp_seconds: float | None = None,
+    ) -> dict[str, Any]:
         if self.gamepad_backend is None:
             return {}
-        m = self.gamepad_backend.update_tuning(deadzone=deadzone, filter_alpha=filter_alpha)
-        return {"deadzone": m.deadzone, "filter_alpha": m.filter_alpha}
+        m = self.gamepad_backend.update_tuning(
+            deadzone=deadzone,
+            filter_alpha=filter_alpha,
+            ramp_seconds=ramp_seconds,
+        )
+        return {"deadzone": m.deadzone, "filter_alpha": m.filter_alpha, "ramp_seconds": m.ramp_seconds}
+
+    def get_gamepad_velocity_limits_dict(self) -> dict[str, Any]:
+        tr = self.cfg.twist_ranges or {
+            k: tuple((float(a), float(b)) for a, b in v) for k, v in self.bundle.twist_ranges.items()
+        }
+        return {
+            "biped": self.gamepad_velocity_limits["biped"].to_dict(),
+            "crawl": self.gamepad_velocity_limits["crawl"].to_dict(),
+            "model_max": {
+                k: {
+                    "vx_fwd": round(float(tr[k][0][1]), 3),
+                    "vx_rev": round(abs(float(tr[k][0][0])), 3),
+                    "vy_max": round(min(abs(float(tr[k][1][0])), float(tr[k][1][1])), 3),
+                    "wz_max": round(min(abs(float(tr[k][2][0])), float(tr[k][2][1])), 3),
+                }
+                for k in ("biped", "crawl")
+            },
+            "profile": "trapezoid",
+            "config_path": str(self.cfg.gamepad_velocity_path),
+        }
+
+    def update_gamepad_velocity_limits(
+        self,
+        payload: dict[str, Any],
+        *,
+        save: bool = False,
+        reset_defaults: bool = False,
+    ) -> dict[str, Any]:
+        if self.transport.is_real_hardware and self.fsm.state == DeployState.RL_POLICY:
+            raise RuntimeError("策略运行时禁止更改手柄速度上限")
+        tr = self.cfg.twist_ranges or {
+            k: tuple((float(a), float(b)) for a, b in v) for k, v in self.bundle.twist_ranges.items()
+        }
+        if reset_defaults:
+            updated = default_gamepad_velocity_limits(tr, biped_reverse_mps=self.cfg.biped_reverse_mps)
+        else:
+            updated = dict(self.gamepad_velocity_limits)
+            for posture in ("biped", "crawl"):
+                if posture in payload and isinstance(payload[posture], dict):
+                    updated[posture] = clamp_posture_velocity_limits(
+                        posture, payload[posture], tr, updated[posture]
+                    )
+        saved_path: Any = None
+        if save:
+            updated, saved_path = save_gamepad_velocity_limits(
+                updated,
+                tr,
+                path=self.cfg.gamepad_velocity_path,
+                biped_reverse_mps=self.cfg.biped_reverse_mps,
+            )
+        with self._lock:
+            self.gamepad_velocity_limits = updated
+            self.cfg.gamepad_velocity_limits = dict(updated)
+            if self.gamepad_backend is not None and hasattr(self.gamepad_backend, "update_tuning"):
+                mode_key = "crawl" if self.gated.active_mode == "crawl" else "biped"
+                self.gamepad_backend.update_tuning(ramp_seconds=updated[mode_key].ramp_seconds)
+        out = self.get_gamepad_velocity_limits_dict()
+        out["saved"] = bool(save)
+        if saved_path is not None:
+            out["saved_path"] = str(saved_path)
+        return out
 
     def request_posture_switch(self, posture: str) -> None:
         if posture not in ("quad", "biped"):
@@ -1145,16 +1238,13 @@ class DeployRuntime:
         # Poll gamepad (if enabled)
         if self.gamepad_backend is not None:
             mode = self.gated.active_mode
-            raw_limits = self.bundle.twist_ranges["crawl" if mode == "crawl" else "biped"]
-            if self.real_limits and mode != "crawl":
-                # Clamp DriveGate's reverse limit before integration/LPF to prevent release windup lag.
-                limits = (
-                    (max(raw_limits[0][0], -self.cfg.biped_reverse_mps), raw_limits[0][1]),
-                    raw_limits[1],
-                    raw_limits[2],
-                )
-            else:
-                limits = raw_limits
+            posture_key = "crawl" if mode == "crawl" else "biped"
+            with self._lock:
+                posture_lim = self.gamepad_velocity_limits[posture_key]
+            limits = posture_lim.to_twist_limits()
+            gp_map = getattr(self.gamepad_backend, "mapping", None)
+            if gp_map is not None and abs(gp_map.ramp_seconds - posture_lim.ramp_seconds) > 1e-6:
+                self.gamepad_backend.update_tuning(ramp_seconds=posture_lim.ramp_seconds)
             transitioning = (self.gated.direction is not None) or (self.gated._pending_request is not None)
             blocked = (fsm_state != DeployState.RL_POLICY) or self.safety_policy.monitor.latched or transitioning
             gp = self.gamepad_backend.poll_command(
@@ -1242,7 +1332,8 @@ class DeployRuntime:
                 return self._trip(str(exc), snap)
 
         if self.real_limits and self.gated.active_mode == "biped":
-            cmd_vel[0] = max(cmd_vel[0], -self.cfg.biped_reverse_mps)
+            biped_rev = self.gamepad_velocity_limits["biped"].vx_rev
+            cmd_vel[0] = max(cmd_vel[0], -biped_rev)
         with self._lock:
             self._active_cmd_vel = cmd_vel
             dm_cmds, servo_tgts, should_disable, disable_slew = self.fsm.compute_commands(
@@ -1637,7 +1728,9 @@ class DeployRuntime:
                 "active": gp_active,
                 "link_healthy": self._gamepad_link_ok,
                 "error": self._gamepad_link.error if self.transport.is_real_hardware else gp.error,
-                "deadzone": round(self.gamepad_backend.mapping.deadzone, 3) if self.gamepad_backend else 0.12,
-                "filter_alpha": round(self.gamepad_backend.mapping.filter_alpha, 3) if self.gamepad_backend else 0.30,
+                "deadzone": round(getattr(getattr(self.gamepad_backend, "mapping", None), "deadzone", 0.12), 3),
+                "filter_alpha": round(getattr(getattr(self.gamepad_backend, "mapping", None), "filter_alpha", 1.0), 3),
+                "ramp_seconds": round(getattr(getattr(self.gamepad_backend, "mapping", None), "ramp_seconds", 0.80), 3),
+                "velocity_limits": self.get_gamepad_velocity_limits_dict(),
             },
         }

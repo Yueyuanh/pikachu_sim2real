@@ -224,6 +224,8 @@ class RealDeployWebServer:
                         res = wb.disconnect_runtime()
                     finally:
                         srv._owner = None
+                elif path == "/api/bundle":
+                    res = wb.select_bundle(str(data.get("bundle", "")))
                 elif path == "/api/stage":
                     res = wb.set_stage(str(data.get("stage", "L0")))
                 elif path == "/api/clear_estop":
@@ -242,6 +244,8 @@ class RealDeployWebServer:
                     res = wb.l2_action(data)
                 elif path == "/api/runtime/action":
                     res = wb.runtime_action(data)
+                elif path == "/api/gamepad/velocity":
+                    res = wb.update_gamepad_velocity(data)
                 elif path == "/api/stamp/generate":
                     res = wb.generate_stamp(data)
                 elif path == "/api/recording/replay_twin":

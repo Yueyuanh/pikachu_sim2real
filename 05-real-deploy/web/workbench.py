@@ -16,7 +16,15 @@ from preflight.check_static_pose import build_static_pose_summary, compute_pose_
 from preflight.check_static_ssot import run_l0_audit  # noqa: E402
 from preflight.rehearsal import run_rehearsal  # noqa: E402
 from preflight.stamp import verify_stamp, write_stamp  # noqa: E402
-from runtime.config import DeployConfig, load_deploy_config  # noqa: E402
+from runtime.config import (  # noqa: E402
+    DeployConfig,
+    clamp_posture_velocity_limits,
+    default_gamepad_velocity_limits,
+    list_deploy_bundles,
+    load_deploy_config,
+    resolve_deploy_bundle_dir,
+    save_gamepad_velocity_limits,
+)
 from runtime.control_loop import DeployRuntime  # noqa: E402
 from runtime.hardware_io import RealHardwareTransport, push_twin_mirror_frame  # noqa: E402
 from telemetry.replay_compare import summarize_recording  # noqa: E402
@@ -226,6 +234,27 @@ class RealDeployWorkbench:
         self.close()
         self.last_message = "已安全断开并发送失能指令"
         return {"ok": True}
+
+    def select_bundle(self, bundle_spec: str) -> dict[str, Any]:
+        """Switch active policy bundle while disconnected/disarmed (resets L0/rehearsal)."""
+        with self._lock:
+            if self.runtime is not None:
+                raise RuntimeError("请先断开当前连接（确保电机失能）再切换策略模型")
+            bdir = resolve_deploy_bundle_dir(bundle_spec)
+            if not (bdir / "policy_meta.yaml").is_file():
+                raise ValueError(f"未找到模型包: {bundle_spec}")
+            self.cfg = load_deploy_config(bundle_dir=bdir)
+            self.l0_result = None
+            self.rehearsal = None
+            self._reset_checks()
+            if not self.root:
+                try:
+                    self.l0_result = run_l0_audit(self.cfg, run_contract_script=False)
+                except Exception as exc:
+                    self.last_error = f"L0 初始化失败: {exc}"
+            self.last_error = ""
+            self.last_message = f"已切换策略模型为 {self.cfg.bundle_id}（连接后生效）"
+            return {"ok": True, "bundle_id": self.cfg.bundle_id}
 
     def emergency_stop(self, reason: str = "Web 界面触发紧急急停") -> dict[str, Any]:
         rt = self._require_runtime()
@@ -543,8 +572,11 @@ class RealDeployWorkbench:
             res_gt = rt.update_gamepad_tuning(
                 deadzone=float(payload["deadzone"]) if "deadzone" in payload else None,
                 filter_alpha=float(payload["filter_alpha"]) if "filter_alpha" in payload else None,
+                ramp_seconds=float(payload["ramp_seconds"]) if "ramp_seconds" in payload else None,
             )
             return {"ok": True, **res_gt}
+        if act == "gamepad_velocity":
+            return self.update_gamepad_velocity(payload)
         if act == "walk_briefly":
             rt.walk_briefly(reverse=payload.get("reverse") is True)
             return {"ok": True}
@@ -637,6 +669,72 @@ class RealDeployWorkbench:
         )
         return {"ok": True, "summary": summary, "twin_pushed": pushed}
 
+    def get_gamepad_velocity_state(self) -> dict[str, Any]:
+        if self.runtime is not None:
+            return self.runtime.get_gamepad_velocity_limits_dict()
+        tr = self.cfg.twist_ranges
+        lims = self.cfg.gamepad_velocity_limits or default_gamepad_velocity_limits(
+            tr, biped_reverse_mps=self.cfg.biped_reverse_mps
+        )
+        return {
+            "biped": lims["biped"].to_dict(),
+            "crawl": lims["crawl"].to_dict(),
+            "model_max": {
+                k: {
+                    "vx_fwd": round(float(tr[k][0][1]), 3),
+                    "vx_rev": round(abs(float(tr[k][0][0])), 3),
+                    "vy_max": round(min(abs(float(tr[k][1][0])), float(tr[k][1][1])), 3),
+                    "wz_max": round(min(abs(float(tr[k][2][0])), float(tr[k][2][1])), 3),
+                }
+                for k in ("biped", "crawl")
+            },
+            "profile": "trapezoid",
+            "config_path": str(self.cfg.gamepad_velocity_path),
+        }
+
+    def update_gamepad_velocity(self, payload: dict[str, Any]) -> dict[str, Any]:
+        save = bool(payload.get("save", False))
+        reset_defaults = bool(payload.get("reset_defaults", False))
+        rt = self.runtime
+        if rt is not None:
+            res = rt.update_gamepad_velocity_limits(payload, save=save, reset_defaults=reset_defaults)
+        else:
+            tr = self.cfg.twist_ranges
+            if reset_defaults:
+                updated = default_gamepad_velocity_limits(tr, biped_reverse_mps=self.cfg.biped_reverse_mps)
+            else:
+                updated = dict(
+                    self.cfg.gamepad_velocity_limits
+                    or default_gamepad_velocity_limits(tr, biped_reverse_mps=self.cfg.biped_reverse_mps)
+                )
+                for posture in ("biped", "crawl"):
+                    if posture in payload and isinstance(payload[posture], dict):
+                        updated[posture] = clamp_posture_velocity_limits(
+                            posture, payload[posture], tr, updated[posture]
+                        )
+            saved_path = None
+            if save:
+                updated, saved_path = save_gamepad_velocity_limits(
+                    updated,
+                    tr,
+                    path=self.cfg.gamepad_velocity_path,
+                    biped_reverse_mps=self.cfg.biped_reverse_mps,
+                )
+            self.cfg.gamepad_velocity_limits = dict(updated)
+            res = self.get_gamepad_velocity_state()
+            res["saved"] = save
+            if saved_path is not None:
+                res["saved_path"] = str(saved_path)
+        bi = res["biped"]
+        cr = res["crawl"]
+        tag = "并保存为默认配置" if save else "（当前会话生效）"
+        self.last_message = (
+            f"遥控器梯形速度范围已更新{tag} · "
+            f"双足 vx[{bi['vx_rev']:.2f}/{bi['vx_fwd']:.2f}] vy±{bi['vy_max']:.2f} wz±{bi['wz_max']:.2f} · "
+            f"四足 vx[{cr['vx_rev']:.2f}/{cr['vx_fwd']:.2f}] vy±{cr['vy_max']:.2f} wz±{cr['wz_max']:.2f}"
+        )
+        return {"ok": True, "gamepad_velocity": res}
+
     # ------------------------------------------------------------------
     # Unified polled state snapshot
     # ------------------------------------------------------------------
@@ -665,6 +763,7 @@ class RealDeployWorkbench:
             "message": self.last_message,
             "error": self.last_error or (tel.get("last_error", "") if tel else ""),
             "bundle_id": self.cfg.bundle_id,
+            "available_bundles": list_deploy_bundles(),
             "pace_version": self.cfg.pace_version,
             "low_level_freq_hz": self.cfg.low_level_freq_hz,
             "servo_stop_wait_ms": round(1000 * RealHardwareTransport.SERVO_WRITE_ACK_WAIT_S * len(self.cfg.servo_joints), 2),
@@ -684,6 +783,7 @@ class RealDeployWorkbench:
                 "crawl_overflows": crawl_overflows,
             },
             "telemetry": tel,
+            "gamepad_velocity": self.get_gamepad_velocity_state(),
             "shadow_eval": self.last_shadow_eval,
             "recordings": self.list_recordings()[:15],
         }

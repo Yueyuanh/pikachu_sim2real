@@ -17,6 +17,9 @@
     </div>
 
     <div class="conn-bar">
+      <select id="sel-bundle" onchange="changeBundle(this.value)" title="切换双足/整机策略模型（须在断开状态下切换）">
+        <option value="v038_pace_v4opt">V4-Opt · R12 实机优化版 (单帧·默认)</option>
+      </select>
       <select id="sel-target" title="运行目标（L0 仿真与 L4 实机共用同一套 DeployRuntime 代码）">
         <option value="twin-limits">数字孪生（实机配置）</option>
         <option value="twin">数字孪生（策略预览）</option>
@@ -433,8 +436,8 @@
             <div class="gp-wrap mt-10">
               <svg id="gp-svg" viewBox="0 0 380 190" class="gp-svg"></svg>
               <div class="gp-legend">
-                <div><b>左摇杆</b>：前进 / 后退 / 横移</div>
-                <div><b>右摇杆</b>：原地左转 / 右转</div>
+                <div><b>左摇杆</b>：前进 / 后退 / 横移（梯形加减速斜坡）</div>
+                <div><b>右摇杆</b>：原地左转 / 右转（梯形加减速斜坡）</div>
                 <div><b>X</b>：姿态自动切换（双足 ↔ 四足，过渡期间禁止重复触发）</div>
                 <div><b>RB + 短按 A</b>：四足静态到位后，先按住 RB 再短按 A 进入四足 RL（全程按住 RB，松手急停）</div>
                 <div><b>RB + 短按 Y</b>：双足静态到位后，先按住 RB 再短按 Y 进入双足 RL（全程按住 RB，松手急停）</div>
@@ -442,6 +445,45 @@
                 <div><b>RT</b>：<span class="txt-warn">纯阻尼（四足增强），仍使能，不保持姿态</span></div>
                 <div><b>B</b>：复位（仅仿真）</div>
                 <div class="mt-8"><b id="gp-state-text">手柄状态：等待接入</b></div>
+              </div>
+            </div>
+
+            <div class="vel-cfg-wrap mt-14" id="gp-vel-panel">
+              <div class="card-head-row">
+                <div>
+                  <b>遥控器速度范围（梯形斜坡 · 双足 / 四足独立配置）</b>
+                  <span class="chip chip-blue">梯形加减速</span>
+                </div>
+                <span class="hint" id="gp-vel-status">默认配置文件：configs/deploy/gamepad_velocity.yaml</span>
+              </div>
+              <div class="grid-2 mt-8">
+                <div class="vel-cfg-box">
+                  <div class="vel-cfg-head"><b>双足 Biped</b><span class="hint" id="gp-biped-max-hint">模型上限 --</span></div>
+                  <div class="vel-cfg-grid">
+                    <label><span>前进 vx+ (m/s)</span><input type="number" id="gp-biped-vx-fwd" min="0" max="0.8" step="0.05" value="0.30" oninput="markVelDirty()" /></label>
+                    <label><span>后退 vx- (m/s)</span><input type="number" id="gp-biped-vx-rev" min="0" max="0.6" step="0.05" value="0.20" oninput="markVelDirty()" /></label>
+                    <label><span>横移 ±vy (m/s)</span><input type="number" id="gp-biped-vy-max" min="0" max="0.5" step="0.02" value="0.20" oninput="markVelDirty()" /></label>
+                    <label><span>转向 ±wz (r/s)</span><input type="number" id="gp-biped-wz-max" min="0" max="0.5" step="0.05" value="0.30" oninput="markVelDirty()" /></label>
+                    <label><span>梯形斜坡 T (s)</span><input type="number" id="gp-biped-ramp" min="0.1" max="3.0" step="0.1" value="0.80" oninput="markVelDirty()" /></label>
+                  </div>
+                  <div class="hint mt-8" id="gp-biped-slope">梯形加速度 --</div>
+                </div>
+                <div class="vel-cfg-box">
+                  <div class="vel-cfg-head"><b>四足 Crawl</b><span class="hint" id="gp-crawl-max-hint">模型上限 --</span></div>
+                  <div class="vel-cfg-grid">
+                    <label><span>前进 vx+ (m/s)</span><input type="number" id="gp-crawl-vx-fwd" min="0" max="0.5" step="0.05" value="0.30" oninput="markVelDirty()" /></label>
+                    <label><span>后退 vx- (m/s)</span><input type="number" id="gp-crawl-vx-rev" min="0" max="0.15" step="0.01" value="0.15" oninput="markVelDirty()" /></label>
+                    <label><span>横移 ±vy (m/s)</span><input type="number" id="gp-crawl-vy-max" min="0" max="0.08" step="0.01" value="0.08" oninput="markVelDirty()" /></label>
+                    <label><span>转向 ±wz (r/s)</span><input type="number" id="gp-crawl-wz-max" min="0" max="0.2" step="0.02" value="0.20" oninput="markVelDirty()" /></label>
+                    <label><span>梯形斜坡 T (s)</span><input type="number" id="gp-crawl-ramp" min="0.1" max="3.0" step="0.1" value="0.80" oninput="markVelDirty()" /></label>
+                  </div>
+                  <div class="hint mt-8" id="gp-crawl-slope">梯形加速度 --</div>
+                </div>
+              </div>
+              <div class="btn-row mt-10">
+                <button class="btn btn-sm btn-primary" id="btn-gp-vel-apply" onclick="saveGamepadVelocity(false)">应用到当前运行</button>
+                <button class="btn btn-sm btn-ok" id="btn-gp-vel-save" onclick="saveGamepadVelocity(true)">保存为默认配置</button>
+                <button class="btn btn-sm btn-secondary" id="btn-gp-vel-reset" onclick="resetGamepadVelocity()">恢复默认 (0.3 / 0.2 / 0.3)</button>
               </div>
             </div>
         </div>

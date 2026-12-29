@@ -62,6 +62,18 @@ async function disconnectTarget() {
   }
 }
 
+async function changeBundle(bundleId) {
+  if (!bundleId) return;
+  try {
+    const res = await api("/api/bundle", { bundle: bundleId });
+    toast(`已切换模型包：${res.bundle_id}`);
+    refresh();
+  } catch (e) {
+    toast("切换模型失败: " + e.message, true);
+    refresh();
+  }
+}
+
 function showStage(stage) {
   ACTIVE_STAGE = stage;
   const shadow = byId("shadow-step");
@@ -455,6 +467,19 @@ function render(st) {
   LIVE_IMG_TICK += 1;
 
   document.getElementById("bundle-sub").textContent = `${st.bundle_id} · ${st.low_level_freq_hz} Hz 底层 / ${st.policy_freq_hz} Hz 策略 · 同源部署引擎`;
+  const selBundle = byId("sel-bundle");
+  if (selBundle && Array.isArray(st.available_bundles) && st.available_bundles.length) {
+    const sig = st.available_bundles.map(b => b.bundle_id).join(",");
+    if (selBundle.dataset.sig !== sig) {
+      selBundle.innerHTML = st.available_bundles
+        .map(b => `<option value="${b.bundle_id}">${b.label}</option>`)
+        .join("");
+      selBundle.dataset.sig = sig;
+    }
+    selBundle.value = st.bundle_id;
+    selBundle.disabled = !!st.connected;
+    selBundle.title = st.connected ? "请先断开当前连接再切换模型" : "切换策略模型（V4-Opt / V4 R08 / V4 R07 / V3）";
+  }
   document.getElementById("link-twin").href = `http://127.0.0.1:${st.twin_port}`;
   document.getElementById("btn-disconnect").hidden = !st.connected;
   document.getElementById("btn-connect").hidden = st.connected;
@@ -474,7 +499,10 @@ function render(st) {
   byId("sel-target").title = st.connected ? "请先断开当前目标再切换" : "选择连接目标";
   byId("sel-target").disabled = byId("inp-twin-port").disabled = st.connected;
   if (tel) byId("sel-target").value = strictTwin ? "twin-limits" : tel.target;
-  byId("l4-velocity").textContent = tel ? `当前纵向指令 ${tel.cmd_vel[0].toFixed(2)} m/s` : "";
+  byId("l4-velocity").textContent = tel
+    ? `当前指令 vx ${tel.cmd_vel[0] >= 0 ? "+" : ""}${tel.cmd_vel[0].toFixed(2)} · vy ${tel.cmd_vel[1] >= 0 ? "+" : ""}${tel.cmd_vel[1].toFixed(2)} m/s · wz ${tel.cmd_vel[2] >= 0 ? "+" : ""}${tel.cmd_vel[2].toFixed(2)} r/s`
+    : "";
+  renderGamepadVelocityPanel(st.gamepad_velocity, real && fsmState === "RL_POLICY");
   const guide = byId("guide");
   guide.className = "guide" + (locked || tel?.disable_error ? " alarm" : real ? " real" : "");
   const micros = tel?.micro_passed?.length || 0;
@@ -764,6 +792,114 @@ function render(st) {
         `<tr><td>${r.file}</td><td>${r.target}</td><td>${r.num_frames}</td><td>${r.duration_s}</td><td>${r.avg_hz ?? "—"}</td><td>${r.period_p99_ms ?? "—"}</td><td>${r.max_tilt_deg}</td><td>${r.max_abs_tau_nm}</td><td>${r.estop_frames}</td><td><button class="btn btn-sm btn-secondary" onclick="replayToTwin('${r.file}')">推送末帧</button></td></tr>`
       ).join("")
     : `<tr><td class="hint">暂无日志文件</td></tr>`;
+}
+
+let VEL_CFG_DIRTY = false;
+let VEL_CFG_SIG = "";
+
+function markVelDirty() {
+  VEL_CFG_DIRTY = true;
+  updateVelSlopeHints();
+  const status = byId("gp-vel-status");
+  if (status) status.textContent = "有未应用修改 · 请点击「应用」或「保存为默认配置」";
+}
+
+function updateVelSlopeHints() {
+  for (const p of ["biped", "crawl"]) {
+    const vxF = Number(byId(`gp-${p}-vx-fwd`)?.value || 0);
+    const vxR = Number(byId(`gp-${p}-vx-rev`)?.value || 0);
+    const vy = Number(byId(`gp-${p}-vy-max`)?.value || 0);
+    const wz = Number(byId(`gp-${p}-wz-max`)?.value || 0);
+    const ramp = Math.max(0.1, Number(byId(`gp-${p}-ramp`)?.value || 0.8));
+    const el = byId(`gp-${p}-slope`);
+    if (el) {
+      const ax = (Math.max(vxF, vxR) / ramp).toFixed(2);
+      const ay = (vy / ramp).toFixed(2);
+      const aw = (wz / ramp).toFixed(2);
+      el.textContent = `梯形斜率：ax ${ax} m/s² · ay ${ay} m/s² · αz ${aw} rad/s²`;
+    }
+  }
+}
+
+function renderGamepadVelocityPanel(gv, lockInRealRl) {
+  if (!gv || !byId("gp-vel-panel")) return;
+  const sig = JSON.stringify({ b: gv.biped, c: gv.crawl });
+  const anyFocused = !!document.activeElement?.id?.startsWith("gp-");
+  if (!VEL_CFG_DIRTY && !anyFocused && sig !== VEL_CFG_SIG) {
+    VEL_CFG_SIG = sig;
+    for (const p of ["biped", "crawl"]) {
+      const d = gv[p] || {};
+      const m = gv.model_max?.[p] || {};
+      const map = [
+        [`gp-${p}-vx-fwd`, d.vx_fwd, m.vx_fwd],
+        [`gp-${p}-vx-rev`, d.vx_rev, m.vx_rev],
+        [`gp-${p}-vy-max`, d.vy_max, m.vy_max],
+        [`gp-${p}-wz-max`, d.wz_max, m.wz_max],
+        [`gp-${p}-ramp`, d.ramp_seconds, 3.0],
+      ];
+      for (const [id, val, hi] of map) {
+        const el = byId(id);
+        if (!el) continue;
+        if (val != null) el.value = Number(val).toFixed(2);
+        if (hi != null) el.max = String(hi);
+      }
+      const hint = byId(`gp-${p}-max-hint`);
+      if (hint && m.vx_fwd != null) {
+        hint.textContent = `模型上限 vx[-${m.vx_rev}, +${m.vx_fwd}] · vy±${m.vy_max} · wz±${m.wz_max}`;
+      }
+    }
+    updateVelSlopeHints();
+    const status = byId("gp-vel-status");
+    if (status) {
+      status.textContent = lockInRealRl
+        ? "实机 RL 运行中已锁定（退出 RL 后可调整）"
+        : "已同步 · 点击「保存为默认配置」持久化到 configs/deploy/gamepad_velocity.yaml";
+    }
+  }
+  for (const el of document.querySelectorAll("#gp-vel-panel input, #btn-gp-vel-apply, #btn-gp-vel-save, #btn-gp-vel-reset")) {
+    el.disabled = !!lockInRealRl;
+  }
+}
+
+function readGamepadVelocityForm() {
+  const out = {};
+  for (const p of ["biped", "crawl"]) {
+    out[p] = {
+      vx_fwd: Number(byId(`gp-${p}-vx-fwd`).value),
+      vx_rev: Number(byId(`gp-${p}-vx-rev`).value),
+      vy_max: Number(byId(`gp-${p}-vy-max`).value),
+      wz_max: Number(byId(`gp-${p}-wz-max`).value),
+      ramp_seconds: Number(byId(`gp-${p}-ramp`).value),
+    };
+  }
+  return out;
+}
+
+async function saveGamepadVelocity(saveToDisk) {
+  try {
+    const payload = { ...readGamepadVelocityForm(), save: !!saveToDisk };
+    const res = await api("/api/gamepad/velocity", payload);
+    VEL_CFG_DIRTY = false;
+    VEL_CFG_SIG = "";
+    renderGamepadVelocityPanel(res.gamepad_velocity, false);
+    toast(saveToDisk ? "已保存双足/四足遥控器默认速度配置" : "已应用双足/四足遥控器速度范围");
+    await refresh();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function resetGamepadVelocity() {
+  try {
+    const res = await api("/api/gamepad/velocity", { reset_defaults: true, save: true });
+    VEL_CFG_DIRTY = false;
+    VEL_CFG_SIG = "";
+    renderGamepadVelocityPanel(res.gamepad_velocity, false);
+    toast("已恢复并保存默认遥控速度 (0.3 / 0.2 / 0.3)");
+    await refresh();
+  } catch (e) {
+    toast(e.message, true);
+  }
 }
 
 async function refresh() {

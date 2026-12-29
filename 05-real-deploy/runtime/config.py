@@ -32,7 +32,38 @@ JOINT_CAL_PATH = REPO_ROOT / "02-real2sim-pace" / "configs" / "joint_calibration
 REAL2TWIN_MAPPING_PATH = REPO_ROOT / "digital_twin" / "configs" / "real2twin_mapping.yaml"
 DSPOWER_CAL_PATH = REPO_ROOT / "digital_twin" / "configs" / "dspower_calibration.yaml"
 DEPLOY_SAFETY_PATH = REPO_ROOT / "configs" / "deploy" / "deploy_safety.yaml"
-DEFAULT_BUNDLE_DIR = REPO_ROOT / "03-model-bridge" / "imported" / "v038_pace_v4"
+GAMEPAD_VELOCITY_PATH = REPO_ROOT / "configs" / "deploy" / "gamepad_velocity.yaml"
+DEFAULT_BUNDLE_DIR = REPO_ROOT / "03-model-bridge" / "imported" / "v038_pace_v4opt"
+
+DEPLOY_BUNDLE_CATALOG: tuple[tuple[str, str, str, str], ...] = (
+    ("v4opt", "v038_pace_v4opt", "03-model-bridge/imported/v038_pace_v4opt", "V4-Opt · R12 实机优化版 (单帧·默认)"),
+    ("v4", "v038_pace_v4", "03-model-bridge/imported/v038_pace_v4", "V4 · R08 双足承重 (单帧)"),
+    ("v4h15", "v038_pace_v4h15", "03-model-bridge/imported/v038_pace_v4h15", "V4 · R07 双足承重 (15 帧)"),
+    ("v3", "v038_pace_v3", "03-model-bridge/imported/v038_pace_v3", "V3 · 纯本体基线 (BAM)"),
+)
+
+
+def list_deploy_bundles() -> list[dict[str, str]]:
+    """Return installed deployable policy bundles in UI display order."""
+    out: list[dict[str, str]] = []
+    for short, bid, rel, label in DEPLOY_BUNDLE_CATALOG:
+        bdir = (REPO_ROOT / rel).resolve()
+        if (bdir / "policy_meta.yaml").is_file():
+            out.append({"key": short, "bundle_id": bid, "label": label, "path": str(bdir)})
+    return out
+
+
+def resolve_deploy_bundle_dir(spec: Path | str) -> Path:
+    """Resolve short key (v4opt/v4/v4h15/v3), bundle_id, or explicit path to bundle directory."""
+    raw = str(spec).strip()
+    low = raw.lower()
+    for short, bid, rel, _label in DEPLOY_BUNDLE_CATALOG:
+        if low in (short, bid.lower()):
+            return (REPO_ROOT / rel).resolve()
+    p = Path(raw)
+    if not p.is_absolute() and (REPO_ROOT / p).is_dir():
+        return (REPO_ROOT / p).resolve()
+    return p.resolve()
 
 ZH_NAMES: dict[str, str] = {
     "left_hip_pitch": "左髋俯仰",
@@ -143,6 +174,131 @@ class SafetyThresholds:
     rl_dm3507_kd_max: float = 0.35
 
 
+@dataclass(frozen=True)
+class PostureVelocityLimits:
+    """Per-posture gamepad velocity limits & trapezoidal ramp duration."""
+
+    vx_fwd: float
+    vx_rev: float
+    vy_max: float
+    wz_max: float
+    ramp_seconds: float = 0.80
+
+    def to_twist_limits(self) -> tuple[tuple[float, float], tuple[float, float], tuple[float, float]]:
+        return (
+            (-float(self.vx_rev), float(self.vx_fwd)),
+            (-float(self.vy_max), float(self.vy_max)),
+            (-float(self.wz_max), float(self.wz_max)),
+        )
+
+    def to_dict(self) -> dict[str, float]:
+        return {
+            "vx_fwd": round(float(self.vx_fwd), 3),
+            "vx_rev": round(float(self.vx_rev), 3),
+            "vy_max": round(float(self.vy_max), 3),
+            "wz_max": round(float(self.wz_max), 3),
+            "ramp_seconds": round(float(self.ramp_seconds), 3),
+        }
+
+
+def default_gamepad_velocity_limits(
+    twist_ranges: dict[str, tuple[tuple[float, float], tuple[float, float], tuple[float, float]]],
+    *,
+    biped_reverse_mps: float = 0.20,
+) -> dict[str, PostureVelocityLimits]:
+    """Factory defaults capped at (0.30, 0.20, 0.30) and within each posture's trained twist_ranges."""
+    bi = twist_ranges["biped"]
+    cr = twist_ranges["crawl"]
+    return {
+        "biped": PostureVelocityLimits(
+            vx_fwd=min(0.30, float(bi[0][1])),
+            vx_rev=min(float(biped_reverse_mps), 0.30, abs(float(bi[0][0]))),
+            vy_max=min(0.20, float(bi[1][1]), abs(float(bi[1][0]))),
+            wz_max=min(0.30, float(bi[2][1]), abs(float(bi[2][0]))),
+            ramp_seconds=0.80,
+        ),
+        "crawl": PostureVelocityLimits(
+            vx_fwd=min(0.30, float(cr[0][1])),
+            vx_rev=min(0.30, abs(float(cr[0][0]))),
+            vy_max=min(0.20, float(cr[1][1]), abs(float(cr[1][0]))),
+            wz_max=min(0.30, float(cr[2][1]), abs(float(cr[2][0]))),
+            ramp_seconds=0.80,
+        ),
+    }
+
+
+def _safe_bound(value: object, lo: float, hi: float, fallback: float) -> float:
+    try:
+        v = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return fallback
+    if not math.isfinite(v):
+        return fallback
+    return max(lo, min(hi, v))
+
+
+def clamp_posture_velocity_limits(
+    posture: str,
+    raw: dict[str, Any] | PostureVelocityLimits,
+    twist_ranges: dict[str, tuple[tuple[float, float], tuple[float, float], tuple[float, float]]],
+    fallback: PostureVelocityLimits,
+) -> PostureVelocityLimits:
+    tr = twist_ranges["crawl" if posture == "crawl" else "biped"]
+    src = raw.to_dict() if isinstance(raw, PostureVelocityLimits) else (raw if isinstance(raw, dict) else {})
+    return PostureVelocityLimits(
+        vx_fwd=_safe_bound(src.get("vx_fwd"), 0.0, float(tr[0][1]), fallback.vx_fwd),
+        vx_rev=_safe_bound(src.get("vx_rev"), 0.0, abs(float(tr[0][0])), fallback.vx_rev),
+        vy_max=_safe_bound(src.get("vy_max"), 0.0, min(abs(float(tr[1][0])), float(tr[1][1])), fallback.vy_max),
+        wz_max=_safe_bound(src.get("wz_max"), 0.0, min(abs(float(tr[2][0])), float(tr[2][1])), fallback.wz_max),
+        ramp_seconds=_safe_bound(src.get("ramp_seconds"), 0.10, 3.00, fallback.ramp_seconds),
+    )
+
+
+def load_gamepad_velocity_limits(
+    twist_ranges: dict[str, tuple[tuple[float, float], tuple[float, float], tuple[float, float]]],
+    *,
+    path: Path | str = GAMEPAD_VELOCITY_PATH,
+    biped_reverse_mps: float = 0.20,
+) -> dict[str, PostureVelocityLimits]:
+    defaults = default_gamepad_velocity_limits(twist_ranges, biped_reverse_mps=biped_reverse_mps)
+    cfg_path = Path(path)
+    if not cfg_path.is_file():
+        return defaults
+    try:
+        raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+    except Exception:
+        return defaults
+    if not isinstance(raw, dict):
+        return defaults
+    return {
+        posture: clamp_posture_velocity_limits(posture, raw.get(posture, {}), twist_ranges, defaults[posture])
+        for posture in ("biped", "crawl")
+    }
+
+
+def save_gamepad_velocity_limits(
+    limits: dict[str, PostureVelocityLimits],
+    twist_ranges: dict[str, tuple[tuple[float, float], tuple[float, float], tuple[float, float]]],
+    *,
+    path: Path | str = GAMEPAD_VELOCITY_PATH,
+    biped_reverse_mps: float = 0.20,
+) -> tuple[dict[str, PostureVelocityLimits], Path]:
+    defaults = default_gamepad_velocity_limits(twist_ranges, biped_reverse_mps=biped_reverse_mps)
+    clamped = {
+        posture: clamp_posture_velocity_limits(posture, limits.get(posture, defaults[posture]), twist_ranges, defaults[posture])
+        for posture in ("biped", "crawl")
+    }
+    cfg_path = Path(path)
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {posture: clamped[posture].to_dict() for posture in ("biped", "crawl")}
+    header = (
+        "# Pikachu V038 遥控器速度范围与梯形斜坡默认配置（双足 / 四足分开配置）\n"
+        "# 由 05-real-deploy 调试界面「保存为默认配置」自动维护，加载时自动按模型 twist_ranges 安全钳位。\n"
+    )
+    cfg_path.write_text(header + yaml.safe_dump(payload, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    return clamped, cfg_path.resolve()
+
+
 @dataclass
 class DeployConfig:
     bundle_dir: Path
@@ -180,6 +336,9 @@ class DeployConfig:
     auto_record_in_l4: bool = True
     ring_buffer_frames: int = 60000
     hardware_validation: dict[str, Any] = field(default_factory=dict)
+    twist_ranges: dict[str, tuple[tuple[float, float], tuple[float, float], tuple[float, float]]] = field(default_factory=dict)
+    gamepad_velocity_limits: dict[str, PostureVelocityLimits] = field(default_factory=dict)
+    gamepad_velocity_path: Path = GAMEPAD_VELOCITY_PATH
 
     @property
     def policy_dt(self) -> float:
@@ -286,10 +445,10 @@ def load_deploy_config(
     )
 
     if bundle_dir is None:
-        rel = deploy_raw.get("policy", {}).get("bundle_dir", "03-model-bridge/imported/v038_pace_v4")
+        rel = deploy_raw.get("policy", {}).get("bundle_dir", "03-model-bridge/imported/v038_pace_v4opt")
         bdir = (REPO_ROOT / rel).resolve()
     else:
-        bdir = Path(bundle_dir).resolve()
+        bdir = resolve_deploy_bundle_dir(bundle_dir)
 
     meta_path = bdir / "policy_meta.yaml"
     meta = yaml.safe_load(meta_path.read_text(encoding="utf-8"))
@@ -465,6 +624,19 @@ def load_deploy_config(
     reverse = float(rt_cfg["biped_reverse_mps"])
     if not 0 < reverse <= -float(meta["twist_ranges"]["biped"]["lin_vel_x"][0]):
         raise ValueError("双足后退指令须在模型速度范围内")
+    twist_ranges: dict[str, tuple[tuple[float, float], tuple[float, float], tuple[float, float]]] = {}
+    for mode_key in ("biped", "crawl"):
+        tr = meta["twist_ranges"][mode_key]
+        twist_ranges[mode_key] = (
+            (float(tr["lin_vel_x"][0]), float(tr["lin_vel_x"][1])),
+            (float(tr["lin_vel_y"][0]), float(tr["lin_vel_y"][1])),
+            (float(tr["ang_vel_z"][0]), float(tr["ang_vel_z"][1])),
+        )
+    gp_vel_limits = load_gamepad_velocity_limits(
+        twist_ranges,
+        path=GAMEPAD_VELOCITY_PATH,
+        biped_reverse_mps=reverse,
+    )
     return DeployConfig(
         bundle_dir=bdir,
         bundle_id=str(meta.get("bundle_id", bdir.name)),
@@ -501,4 +673,7 @@ def load_deploy_config(
         auto_record_in_l4=bool(tel_cfg.get("auto_record_in_l4", True)),
         ring_buffer_frames=int(tel_cfg.get("ring_buffer_frames", 60000)),
         hardware_validation=dict(deploy_raw.get("hardware_validation", {}) or {}),
+        twist_ranges=twist_ranges,
+        gamepad_velocity_limits=gp_vel_limits,
+        gamepad_velocity_path=GAMEPAD_VELOCITY_PATH,
     )

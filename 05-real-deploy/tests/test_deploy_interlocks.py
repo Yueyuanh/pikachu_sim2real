@@ -844,25 +844,81 @@ def test_real_servo_active_control_streaming_and_gamepad_split_fractions(cfg, mo
     tr._servo_stop.set()
     thr.join(timeout=1.0)
 
-    # 2) Gamepad split scaling: vx=0.75, wz=1.0 in crawl mode
+    # 2) Explicit per-posture gamepad velocity limits (default max 0.3 / 0.2 / 0.3) & pure trapezoidal ramp
     rt = DeployRuntime(cfg, target="sim", deploy_mode="crawl-only", enable_gamepad=True, install_process_hooks=False)
     try:
         m = rt.gamepad_backend.mapping
-        assert m.fraction == pytest.approx(0.75)
+        assert m.fraction == pytest.approx(1.0)
         assert m.turn_fraction == pytest.approx(1.0)
-        limits = rt.bundle.twist_ranges["crawl"]  # vx=(-0.15, 0.5), vy=(-0.08, 0.08), wz=(-0.2, 0.2)
+        assert m.filter_alpha == pytest.approx(1.0)
+        bi_lim = rt.gamepad_velocity_limits["biped"]
+        cr_lim = rt.gamepad_velocity_limits["crawl"]
+        assert (bi_lim.vx_fwd, bi_lim.vx_rev, bi_lim.vy_max, bi_lim.wz_max) == pytest.approx((0.30, 0.20, 0.20, 0.30))
+        assert (cr_lim.vx_fwd, cr_lim.vx_rev, cr_lim.vy_max, cr_lim.wz_max) == pytest.approx((0.30, 0.15, 0.08, 0.20))
+
+        limits = cr_lim.to_twist_limits()
         neutral = GamepadSnapshot(connected=True, axes=(0.0,) * 8, buttons=(False,) * 16)
         rt.gamepad_backend._gate.step(neutral, True, False, limits, 0.02)
         # Full forward (axis 1 = -1 -> +vx) + full left turn (axis 2 = -1 -> +wz)
         full_stick = GamepadSnapshot(connected=True, axes=(0.0, -1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0), buttons=(False,) * 16)
-        out = None
-        for _ in range(150):
+        trace = []
+        for _ in range(80):
             out = rt.gamepad_backend._gate.step(full_stick, True, False, limits, 0.02)
-        assert out is not None
-        assert out[0] == pytest.approx(0.5 * 0.75, abs=1e-2)  # vx = 0.375 m/s
-        assert out[2] == pytest.approx(0.2 * 1.0, abs=1e-2)   # wz = 0.200 rad/s
+            trace.append(out)
+        # Verify linear trapezoidal ramp slope (dv/dt = vx_fwd / ramp_seconds) and flat top
+        expected_step_dv = cr_lim.vx_fwd / cr_lim.ramp_seconds * 0.02
+        assert trace[1][0] - trace[0][0] == pytest.approx(expected_step_dv, abs=1e-4)
+        assert trace[10][0] - trace[9][0] == pytest.approx(expected_step_dv, abs=1e-4)
+        assert trace[-1][0] == pytest.approx(0.30, abs=1e-3)
+        assert trace[-1][2] == pytest.approx(0.20, abs=1e-3)
     finally:
         rt.stop()
+
+
+def test_gamepad_velocity_limits_persistence_clamping_and_web_api(tmp_path):
+    """Verify separate biped/crawl velocity limits save to YAML, clamp to model twist_ranges, and work via Web API."""
+    import http.client
+    import json
+    from runtime.config import load_deploy_config, load_gamepad_velocity_limits
+    from web.workbench import RealDeployWorkbench
+    from web.server import RealDeployWebServer
+
+    cfg = load_deploy_config()
+    cfg.recordings_dir = tmp_path
+    cfg.gamepad_velocity_path = tmp_path / "gamepad_velocity.yaml"
+
+    wb = RealDeployWorkbench(cfg, enable_gamepad=False, install_process_hooks=False, run_initial_l0=False)
+    srv = RealDeployWebServer(wb, port=0)
+    port = srv.start()
+    try:
+        # POST updated biped & crawl limits (including out-of-range values that must clamp to model max)
+        payload = {
+            "biped": {"vx_fwd": 0.45, "vx_rev": 0.25, "vy_max": 0.18, "wz_max": 0.35, "ramp_seconds": 1.0},
+            "crawl": {"vx_fwd": 0.99, "vx_rev": 0.99, "vy_max": 0.99, "wz_max": 0.99, "ramp_seconds": 0.6},
+            "save": True,
+        }
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3.0)
+        body = json.dumps(payload).encode("utf-8")
+        conn.request("POST", "/api/gamepad/velocity", body=body, headers={"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{port}"})
+        resp = conn.getresponse()
+        res = json.loads(resp.read().decode("utf-8"))
+        conn.close()
+        assert resp.status == 200 and res["ok"] is True
+        gv = res["gamepad_velocity"]
+        assert gv["saved"] is True
+        assert gv["biped"] == {"vx_fwd": 0.45, "vx_rev": 0.25, "vy_max": 0.18, "wz_max": 0.35, "ramp_seconds": 1.0}
+        # Crawl must clamp cleanly to model twist_ranges (0.50 / 0.15 / 0.08 / 0.20)
+        assert gv["crawl"] == {"vx_fwd": 0.5, "vx_rev": 0.15, "vy_max": 0.08, "wz_max": 0.2, "ramp_seconds": 0.6}
+        assert cfg.gamepad_velocity_path.is_file()
+
+        # Reload from saved YAML and confirm exact persistence
+        reloaded = load_gamepad_velocity_limits(cfg.twist_ranges, path=cfg.gamepad_velocity_path)
+        assert reloaded["biped"].vx_fwd == pytest.approx(0.45)
+        assert reloaded["biped"].ramp_seconds == pytest.approx(1.0)
+        assert reloaded["crawl"].vx_fwd == pytest.approx(0.50)
+        assert reloaded["crawl"].ramp_seconds == pytest.approx(0.6)
+    finally:
+        srv.stop()
 
 
 def test_biped_rb_short_a_handoff_no_windup_and_dm_only_near_static(cfg, monkeypatch):

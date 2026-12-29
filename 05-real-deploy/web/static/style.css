@@ -456,6 +456,50 @@ details > summary { cursor: pointer; font-weight: 650; color: #165798; }
 
 #l1-shadow .flow-step { display: block; padding-bottom: 0; }
 #l1-shadow .flow-step h3 { display: none; }
+
+.vel-cfg-wrap {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.vel-cfg-box {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 12px 14px;
+}
+.vel-cfg-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.vel-cfg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 8px 10px;
+}
+.vel-cfg-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  font-weight: 600;
+}
+.vel-cfg-grid input[type="number"] {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 13.5px;
+  font-weight: 700;
+}
 @media (max-width: 1200px) {
   .layout, .grid-2, .grid-l2, .gp-wrap, .render-trio { grid-template-columns: minmax(0, 1fr); }
   .main, .glass-card, .sidebar { min-width: 0; }
