@@ -33,15 +33,167 @@ REAL2TWIN_MAPPING_PATH = REPO_ROOT / "digital_twin" / "configs" / "real2twin_map
 DSPOWER_CAL_PATH = REPO_ROOT / "digital_twin" / "configs" / "dspower_calibration.yaml"
 DEPLOY_SAFETY_PATH = REPO_ROOT / "configs" / "deploy" / "deploy_safety.yaml"
 GAMEPAD_VELOCITY_PATH = REPO_ROOT / "configs" / "deploy" / "gamepad_velocity.yaml"
+GAMEPAD_MOTIONS_PATH = REPO_ROOT / "configs" / "deploy" / "gamepad_motions.yaml"
 DEFAULT_BUNDLE_DIR = REPO_ROOT / "03-model-bridge" / "imported" / "v0385_pace_v5"
 
 DEPLOY_BUNDLE_CATALOG: tuple[tuple[str, str, str, str], ...] = (
-    ("v5", "v0385_pace_v5", "03-model-bridge/imported/v0385_pace_v5", "V5 · v0385 实机称重全套 (单帧·默认)"),
+    ("v5", "v0385_pace_v5", "03-model-bridge/imported/v0385_pace_v5", "V5 · v0385 实机称重全套 (9模型·默认)"),
     ("v4opt", "v038_pace_v4opt", "03-model-bridge/imported/v038_pace_v4opt", "V4-Opt · R12 实机优化版 (单帧)"),
     ("v4", "v038_pace_v4", "03-model-bridge/imported/v038_pace_v4", "V4 · R08 双足承重 (单帧)"),
     ("v4h15", "v038_pace_v4h15", "03-model-bridge/imported/v038_pace_v4h15", "V4 · R07 双足承重 (15 帧)"),
     ("v3", "v038_pace_v3", "03-model-bridge/imported/v038_pace_v3", "V3 · 纯本体基线 (BAM)"),
 )
+
+
+@dataclass(frozen=True)
+class DeployModeCapabilities:
+    key: str
+    label: str
+    level: int  # 1..7 for incremental ladder; 0 for legacy compatibility aliases
+    allow_crawl: bool
+    allow_biped: bool
+    allow_down: bool
+    allow_up: bool
+    allow_power: bool
+    allow_motion_crawl: bool
+    allow_motion_biped: bool
+    allow_recovery: bool
+    incremental: bool = True
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "key": self.key,
+            "label": self.label,
+            "level": self.level,
+            "incremental": self.incremental,
+            "allow_crawl": self.allow_crawl,
+            "allow_biped": self.allow_biped,
+            "allow_down": self.allow_down,
+            "allow_up": self.allow_up,
+            "allow_transition": self.allow_down or self.allow_up,
+            "allow_power": self.allow_power,
+            "allow_motion_crawl": self.allow_motion_crawl,
+            "allow_motion_biped": self.allow_motion_biped,
+            "allow_motions": self.allow_motion_crawl or self.allow_motion_biped,
+            "allow_recovery": self.allow_recovery,
+        }
+
+
+INCREMENTAL_DEPLOY_MODES: tuple[DeployModeCapabilities, ...] = (
+    DeployModeCapabilities("crawl-only", "1. 四足", 1, True, False, False, False, False, False, False, False),
+    DeployModeCapabilities("biped-crawl", "2. +双足（四足 + 双足）", 2, True, True, False, False, False, False, False, False),
+    DeployModeCapabilities("allow-transition", "3. +姿态转换（双足 ↔ 四足）", 3, True, True, True, True, False, False, False, False),
+    DeployModeCapabilities("allow-power", "4. +开关机（B 键关机/开机）", 4, True, True, True, True, True, False, False, False),
+    DeployModeCapabilities("allow-motions", "5. +四足双足表演动作", 5, True, True, True, True, True, True, True, False),
+    DeployModeCapabilities("allow-recovery", "6. +倒地恢复", 6, True, True, True, True, True, True, True, True),
+    DeployModeCapabilities("full", "7. 全量（全部能力 · 默认）", 7, True, True, True, True, True, True, True, True),
+)
+
+LEGACY_DEPLOY_MODES: tuple[DeployModeCapabilities, ...] = (
+    DeployModeCapabilities("biped-only", "兼容 · 仅双足", 0, False, True, False, False, False, False, False, False, incremental=False),
+    DeployModeCapabilities("allow-down", "兼容 · 允许趴下", 0, True, True, True, False, False, False, False, False, incremental=False),
+    DeployModeCapabilities("allow-up", "兼容 · 允许起立", 0, True, True, False, True, False, False, False, False, incremental=False),
+)
+
+DEPLOY_MODE_MAP: dict[str, DeployModeCapabilities] = {
+    m.key: m for m in (*INCREMENTAL_DEPLOY_MODES, *LEGACY_DEPLOY_MODES)
+}
+VALID_DEPLOY_MODE_KEYS: tuple[str, ...] = tuple(DEPLOY_MODE_MAP.keys())
+
+
+def get_deploy_mode_capabilities(mode: str) -> DeployModeCapabilities:
+    cap = DEPLOY_MODE_MAP.get(str(mode))
+    if cap is None:
+        raise ValueError(f"Unsupported deploy_mode: {mode!r}; valid: {VALID_DEPLOY_MODE_KEYS}")
+    return cap
+
+
+def list_incremental_deploy_modes() -> list[dict[str, Any]]:
+    return [m.to_dict() for m in INCREMENTAL_DEPLOY_MODES]
+
+
+@dataclass(frozen=True)
+class GamepadMotionBindings:
+    dpad_x_axis: int = 6
+    dpad_y_axis: int = 7
+    dpad_threshold: float = 0.5
+    biped: dict[str, str] = field(default_factory=dict)
+    crawl: dict[str, str] = field(default_factory=dict)
+
+    def skill_for(self, posture: str, direction: str) -> str:
+        table = self.crawl if posture == "crawl" else self.biped
+        return str(table.get(direction, "") or "").strip()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "dpad": {
+                "x_axis": self.dpad_x_axis,
+                "y_axis": self.dpad_y_axis,
+                "threshold": self.dpad_threshold,
+            },
+            "biped": {d: self.biped.get(d, "") for d in ("up", "down", "left", "right")},
+            "crawl": {d: self.crawl.get(d, "") for d in ("up", "down", "left", "right")},
+        }
+
+
+def default_gamepad_motion_bindings() -> GamepadMotionBindings:
+    return GamepadMotionBindings(
+        dpad_x_axis=6,
+        dpad_y_axis=7,
+        dpad_threshold=0.5,
+        biped={
+            "up": "biped:06",
+            "down": "biped:01",
+            "left": "biped:03",
+            "right": "biped:02",
+        },
+        crawl={
+            "up": "crawl:02",
+            "down": "crawl:01",
+            "left": "crawl:03",
+            "right": "crawl:04",
+        },
+    )
+
+
+def load_gamepad_motion_bindings(path: Path | str = GAMEPAD_MOTIONS_PATH) -> GamepadMotionBindings:
+    defaults = default_gamepad_motion_bindings()
+    cfg_path = Path(path)
+    if not cfg_path.is_file():
+        return defaults
+    try:
+        raw = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+    except Exception:
+        return defaults
+    if not isinstance(raw, dict):
+        return defaults
+    dpad_cfg = raw.get("dpad") if isinstance(raw.get("dpad"), dict) else {}
+    x_axis = int(dpad_cfg.get("x_axis", defaults.dpad_x_axis))
+    y_axis = int(dpad_cfg.get("y_axis", defaults.dpad_y_axis))
+    # Never let D-pad read analog joystick axes 0..3
+    if x_axis < 4:
+        x_axis = defaults.dpad_x_axis
+    if y_axis < 4:
+        y_axis = defaults.dpad_y_axis
+    thresh = _safe_bound(dpad_cfg.get("threshold"), 0.2, 0.95, defaults.dpad_threshold)
+    out_tables: dict[str, dict[str, str]] = {}
+    for posture in ("biped", "crawl"):
+        src = raw.get(posture)
+        base_tbl = defaults.biped if posture == "biped" else defaults.crawl
+        if isinstance(src, dict):
+            out_tables[posture] = {
+                d: str(src.get(d, base_tbl.get(d, "")) or "").strip()
+                for d in ("up", "down", "left", "right")
+            }
+        else:
+            out_tables[posture] = dict(base_tbl)
+    return GamepadMotionBindings(
+        dpad_x_axis=x_axis,
+        dpad_y_axis=y_axis,
+        dpad_threshold=thresh,
+        biped=out_tables["biped"],
+        crawl=out_tables["crawl"],
+    )
 
 
 def list_deploy_bundles() -> list[dict[str, str]]:
@@ -104,6 +256,41 @@ class MitLimits:
     kd_max: float = 5.0
 
 
+# Deploy static prone-ready pose (平趴状态·开机准备):
+# Arms pitched ±90° (same sign as crawl ±121.6°) so arms rest flat on the floor instead of T-pose edge-on.
+# Note: recovery.onnx keeps policy_meta.yaml init_states.prone (0° arm_pitch) as its NN observation offset.
+DEPLOY_PRONE_ARM_PITCH_RAD: dict[str, float] = {
+    "left_arm_pitch_joint": math.pi / 2.0,
+    "right_arm_pitch_joint": -math.pi / 2.0,
+}
+
+DEFAULT_PRONE_FALLBACK_RAD: dict[str, float] = {
+    "left_arm_pitch_joint": math.pi / 2.0,
+    "left_arm_roll_joint": 0.0,
+    "left_arm_yaw_joint": 0.0,
+    "left_elbow_joint": 0.0,
+    "right_arm_pitch_joint": -math.pi / 2.0,
+    "right_arm_roll_joint": 0.0,
+    "right_arm_yaw_joint": 0.0,
+    "right_elbow_joint": 0.0,
+    "left_hip_pitch_joint": -0.2767727972,
+    "left_hip_roll_joint": -0.0119203139,
+    "left_hip_yaw_joint": 0.0009707858,
+    "left_knee_joint": 0.0405897695,
+    "left_ankle_joint": 0.4712906023,
+    "right_hip_pitch_joint": 0.2820509793,
+    "right_hip_roll_joint": -0.099754462,
+    "right_hip_yaw_joint": 0.0094283306,
+    "right_knee_joint": -0.0275312893,
+    "right_ankle_joint": -0.4786633308,
+    "head_pitch_joint": 0.0,
+    "head_roll_joint": 0.0,
+    "head_yaw_joint": 0.0,
+    "tail_pitch_joint": -0.2286079055,
+    "tail_yaw_joint": 0.0,
+}
+
+
 @dataclass(frozen=True)
 class JointDeploySpec:
     real_idx: int
@@ -129,6 +316,7 @@ class JointDeploySpec:
     jnt_range_rad: tuple[float, float]
     default_pos_biped: float
     default_pos_crawl: float
+    default_pos_prone: float
     kp_nom: float
     kd_nom: float
     effort_limit_nm: float
@@ -326,6 +514,7 @@ class DeployConfig:
     jnt_limits_policy: np.ndarray                     # (23, 2)
     default_biped_policy: np.ndarray                  # (23,)
     default_crawl_policy: np.ndarray                  # (23,)
+    default_prone_policy: np.ndarray                  # (23,)
     kp_policy: np.ndarray                             # (23,)
     kd_policy: np.ndarray                             # (23,)
     effort_limits_policy: np.ndarray                  # (23,)
@@ -340,6 +529,8 @@ class DeployConfig:
     twist_ranges: dict[str, tuple[tuple[float, float], tuple[float, float], tuple[float, float]]] = field(default_factory=dict)
     gamepad_velocity_limits: dict[str, PostureVelocityLimits] = field(default_factory=dict)
     gamepad_velocity_path: Path = GAMEPAD_VELOCITY_PATH
+    gamepad_motion_bindings: GamepadMotionBindings = field(default_factory=default_gamepad_motion_bindings)
+    gamepad_motions_path: Path = GAMEPAD_MOTIONS_PATH
 
     @property
     def policy_dt(self) -> float:
@@ -362,6 +553,26 @@ class DeployConfig:
 
     def policy_to_real(self, policy_vec: np.ndarray) -> np.ndarray:
         return np.asarray(policy_vec)[self.policy_to_real_perm]
+
+    def compute_prone_pose(self) -> tuple[np.ndarray, list[dict[str, Any]]]:
+        """Return limp-prone power-on ready pose (policy order) checked against scene.xml limits."""
+        raw = self.default_prone_policy.copy()
+        overflows: list[dict[str, Any]] = []
+        for j in self.policy_joints:
+            val = float(raw[j.policy_idx])
+            lo, hi = j.jnt_range_rad
+            if val < lo - 1e-6 or val > hi + 1e-6:
+                overflow_deg = math.degrees((val - lo) if val < lo else (val - hi))
+                overflows.append(
+                    {
+                        "name": j.name,
+                        "zh_name": j.zh_name,
+                        "raw_deg": round(math.degrees(val), 2),
+                        "soft_limit_deg": [round(math.degrees(lo), 2), round(math.degrees(hi), 2)],
+                        "overflow_deg": round(overflow_deg, 2),
+                    }
+                )
+        return raw, overflows
 
     def compute_crawl_pose(self, clamped: bool = False) -> tuple[np.ndarray, list[dict[str, Any]]]:
         """Return crawl initial pose (policy order) checked against scene.xml joint limits."""
@@ -462,6 +673,7 @@ def load_deploy_config(
     meta_acts = meta.get("actuators", {})
     biped_init = meta["init_states"]["biped"]["joint_pos"]
     crawl_init = meta["init_states"]["crawl"]["joint_pos"]
+    prone_init = meta["init_states"].get("prone", {}).get("joint_pos", DEFAULT_PRONE_FALLBACK_RAD)
 
     policy_order = list(topo["policy_joint_order"])
     policy_idx_map = {n: i for i, n in enumerate(policy_order)}
@@ -594,6 +806,12 @@ def load_deploy_config(
                 jnt_range_rad=jnt_range,
                 default_pos_biped=float(biped_init[mjcf_name]),
                 default_pos_crawl=float(crawl_init[mjcf_name]),
+                default_pos_prone=float(
+                    DEPLOY_PRONE_ARM_PITCH_RAD.get(
+                        mjcf_name,
+                        prone_init.get(mjcf_name, DEFAULT_PRONE_FALLBACK_RAD.get(mjcf_name, 0.0)),
+                    )
+                ),
                 kp_nom=float(ma.get("kp", 0.0)),
                 kd_nom=float(ma.get("kd", 0.0)),
                 effort_limit_nm=float(ma.get("effort_limit_nm", 2.0 if is_servo else 10.0)),
@@ -638,6 +856,7 @@ def load_deploy_config(
         path=GAMEPAD_VELOCITY_PATH,
         biped_reverse_mps=reverse,
     )
+    gp_motion_bindings = load_gamepad_motion_bindings(GAMEPAD_MOTIONS_PATH)
     return DeployConfig(
         bundle_dir=bdir,
         bundle_id=str(meta.get("bundle_id", bdir.name)),
@@ -663,6 +882,7 @@ def load_deploy_config(
         jnt_limits_policy=np.array([j.jnt_range_rad for j in policy_joints], dtype=np.float32),
         default_biped_policy=np.array([j.default_pos_biped for j in policy_joints], dtype=np.float32),
         default_crawl_policy=np.array([j.default_pos_crawl for j in policy_joints], dtype=np.float32),
+        default_prone_policy=np.array([j.default_pos_prone for j in policy_joints], dtype=np.float32),
         kp_policy=np.array([j.kp_nom for j in policy_joints], dtype=np.float32),
         kd_policy=np.array([j.kd_nom for j in policy_joints], dtype=np.float32),
         effort_limits_policy=np.array([j.effort_limit_nm for j in policy_joints], dtype=np.float32),
@@ -677,4 +897,6 @@ def load_deploy_config(
         twist_ranges=twist_ranges,
         gamepad_velocity_limits=gp_vel_limits,
         gamepad_velocity_path=GAMEPAD_VELOCITY_PATH,
+        gamepad_motion_bindings=gp_motion_bindings,
+        gamepad_motions_path=GAMEPAD_MOTIONS_PATH,
     )

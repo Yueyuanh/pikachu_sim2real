@@ -27,6 +27,10 @@ bootstrap_paths()
 
 from dataclasses import replace
 from policy_core.bundle import load_bundle  # noqa: E402
+from policy_core.extended_orchestrator import (  # noqa: E402
+    ExtendedPolicyOrchestrator,
+    resolve_skill,
+)
 from policy_core.gamepad import (  # noqa: E402
     DEFAULT_GAMEPAD_CONFIG_PATH,
     GamepadCommandBackend,
@@ -45,8 +49,10 @@ from .field_validation import GamepadLinkMonitor
 from .config import (  # noqa: E402
     DeployConfig,
     PostureVelocityLimits,
+    VALID_DEPLOY_MODE_KEYS,
     clamp_posture_velocity_limits,
     default_gamepad_velocity_limits,
+    get_deploy_mode_capabilities,
     load_deploy_config,
     save_gamepad_velocity_limits,
 )
@@ -124,18 +130,17 @@ class DeployRuntime:
             self.transport = LocalSimTransport(self.cfg, head_backlash=head_backlash)
 
         self.real_limits = self.transport.is_real_hardware or self.target == "real" or self.simulate_real_limits
-        VALID_DEPLOY_MODES = ("crawl-only", "biped-crawl", "allow-down", "allow-up", "full", "biped-only")
-        if self.servo_mode not in ("readonly", "hold_zero", "full") or self.deploy_mode not in VALID_DEPLOY_MODES:
+        if self.servo_mode not in ("readonly", "hold_zero", "full") or self.deploy_mode not in VALID_DEPLOY_MODE_KEYS:
             raise ValueError("部署模式或舵机模式无效")
 
-        # Load Stage 04 policy_core verbatim (100% parity with Sim2Sim!)
+        # Load Stage 04 policy_core verbatim (100% parity with Sim2Sim + V5 extended 9-model orchestrator!)
         self.bundle = load_bundle(self.cfg.bundle_dir)
         self.obs_adapter = ObsAdapter(self.cfg)
         # Local/twin MuJoCo deploy rigs lock the two absent tail axes; real hardware controls all 3 servos.
         self._mask_tail = (not self.transport.is_real_hardware) and isinstance(
             self.transport, (LocalSimTransport, TwinDeployTransport)
         )
-        self.gated = GatedController(
+        base_gated = GatedController(
             self.bundle,
             GateConfig(
                 up_playback_speed=1.0,
@@ -149,6 +154,7 @@ class DeployRuntime:
             start_posture="biped",
             transitions_yaml=self.bundle.default_transitions_yaml,
         )
+        self.gated = ExtendedPolicyOrchestrator(base_gated, self.bundle)
         self.safety_policy = SafetyPolicy(
             self.gated,
             joint_names=self.bundle.joint_names,
@@ -214,6 +220,12 @@ class DeployRuntime:
         self._policy_kp_scale: float = 1.0
         self._policy_kd_scale: float = 1.0
         self._policy_step_index: int = 0
+        self._policy_decimation: int = max(
+            1, int(round(self.cfg.policy_dt / max(self.cfg.low_level_dt, 1e-6)))
+        )
+        self._policy_tick_counter: int = 0
+        self._policy_hz_ticks: int = 0
+        self._policy_hz_win_t: float = 0.0
         self._manual_cmd_vel = np.zeros(3, dtype=np.float32)
         self._active_cmd_vel = np.zeros(3, dtype=np.float32)
         self._gamepad_link = GamepadLinkMonitor(self.cfg.hardware_validation.get("gamepad_link"),
@@ -230,6 +242,10 @@ class DeployRuntime:
         self._gp_y_armed_with_rb: bool = False
         self._gp_prev_x: bool = False
         self._gp_x_ready: bool = False
+        self._gp_prev_b: bool = False
+        self._gp_b_ready: bool = False
+        self._gp_prev_dpad: str | None = None
+        self._gp_dpad_ready: bool = False
         self._gp_short_btn_max_s: float = 0.6
         self._last_q_target_sent = self.cfg.default_biped_policy.copy()
         self._last_command = np.zeros((len(self.cfg.policy_joints), 4), dtype=np.float32)
@@ -265,13 +281,16 @@ class DeployRuntime:
         self.watchdog.kick_policy(now)
         self.watchdog.start()
 
-        self._policy_thread = threading.Thread(
-            target=self._policy_loop, name="deploy-policy-50hz", daemon=True
-        )
+        # Run 50 Hz RL policy synchronously inside the 200 Hz control loop every
+        # `_policy_decimation` ticks (ONNX inference takes ~0.34 ms), eliminating
+        # the ~10 ms asynchronous thread handoff lag.
+        self._policy_thread = None
+        self._policy_tick_counter = 0
+        self._policy_hz_ticks = 0
+        self._policy_hz_win_t = now
         self._control_thread = threading.Thread(
             target=self._control_loop, name="deploy-ctrl-ll", daemon=True
         )
-        self._policy_thread.start()
         self._control_thread.start()
         if self.mirror_twin:
             self._ensure_mirror_thread()
@@ -444,7 +463,7 @@ class DeployRuntime:
                 or not abs(np.linalg.norm(q) - 1) <= saf.imu_quat_norm_tol
                 or not all(np.isfinite(a).all() for a in (snap.q_policy, snap.dq_policy, imu.gyro_rad_s, imu.acc_m_s2))):
             raise RuntimeError("IMU 或关节数据无效、过期")
-        if not self.bypass_policy_guard:
+        if not self.bypass_policy_guard and not self.gated.suppress_attitude_trip:
             # Crawl & transition peaks on real hardware reach ~111° pitch; allow up to 125° outside biped-only.
             tilt_limit_deg = saf.max_tilt_deg if self.deploy_mode == "biped-only" else max(saf.max_tilt_deg, 125.0)
             if 1 - 2 * (q[1]**2 + q[2]**2) < math.cos(math.radians(tilt_limit_deg)):
@@ -526,8 +545,7 @@ class DeployRuntime:
         return self.servo_mode
 
     def set_deploy_mode(self, mode: str) -> str:
-        valid = ("crawl-only", "biped-crawl", "allow-down", "allow-up", "full", "biped-only")
-        if mode not in valid:
+        if mode not in VALID_DEPLOY_MODE_KEYS:
             raise ValueError(f"Unsupported deploy_mode: {mode!r}")
         if self.fsm.state.is_armed:
             raise RuntimeError("请先失能再切换部署模式")
@@ -600,7 +618,7 @@ class DeployRuntime:
         slow_pd_mode: bool = False,
     ) -> dict[str, Any]:
         generation = self._guard_motion("static_test" if static_test else "stand_up")
-        if self.transport.is_real_hardware and pose_name in ("crawl", "crawl_clamped", "crawl_raw"):
+        if self.transport.is_real_hardware and pose_name in ("crawl", "crawl_clamped", "crawl_raw", "prone"):
             slow_pd_mode = True
         if static_test and auto_enter_rl:
             raise RuntimeError("吊装静态测试禁止自动接管")
@@ -611,11 +629,14 @@ class DeployRuntime:
                 raise RuntimeError("L3 吊装静态测试仅允许双足静态")
             if self.fsm.state not in (DeployState.DAMPING, DeployState.STAND_UP) or self.fsm.micro_step is not None:
                 raise RuntimeError("请先进入纯阻尼")
-            base_dur = 6.0 if slow_pd_mode else self.cfg.safety.stand_up_transition_s
+            base_dur = (
+                3.0 if (slow_pd_mode and pose_name == "prone")
+                else (6.0 if slow_pd_mode else self.cfg.safety.stand_up_transition_s)
+            )
             duration_s = max(base_dur, float(duration_s or 0.0))
             pose_tol_deg = 5.0
         elif slow_pd_mode:
-            duration_s = max(6.0, float(duration_s or 0.0))
+            duration_s = max(3.0 if pose_name == "prone" else 6.0, float(duration_s or 0.0))
         overflows: list[dict[str, Any]] = []
         if pose_name == "biped":
             target = self.cfg.default_biped_policy.copy()
@@ -624,6 +645,10 @@ class DeployRuntime:
             target, overflows = self.cfg.compute_crawl_pose()
             pose_name = "crawl"
             sim_posture = "crawl"
+        elif pose_name == "prone":
+            target, overflows = self.cfg.compute_prone_pose()
+            pose_name = "prone"
+            sim_posture = "prone"
         else:
             raise ValueError(f"Unknown pose_name: {pose_name!r}")
 
@@ -666,7 +691,7 @@ class DeployRuntime:
                 pose_name=pose_name,
                 static_test=static_test,
                 duration_s=duration_s,
-                max_speed_deg_s=8.0,
+                max_speed_deg_s=16.0 if pose_name == "prone" else 8.0,
                 auto_enter_rl=auto_enter_rl,
                 pose_tol_rad=math.radians(float(pose_tol_deg)),
             )
@@ -694,28 +719,44 @@ class DeployRuntime:
         Safe to run in IDLE (disabled), DAMPING, or STAND_UP (holding static pose).
         Records the collected trace to an .npz file and returns a full per-joint & IMU audit report.
         """
-        if posture not in ("biped", "crawl", "quad"):
-            raise ValueError("请选择双足或四足姿态")
-        posture_norm = "crawl" if posture in ("crawl", "quad") else "biped"
+        if posture not in ("biped", "crawl", "quad", "getup", "prone"):
+            raise ValueError("请选择开机(Getup)、四足或双足姿态")
+        if posture in ("getup", "prone"):
+            posture_norm = "getup"
+        elif posture in ("crawl", "quad"):
+            posture_norm = "crawl"
+        else:
+            posture_norm = "biped"
+        if posture_norm == "getup" and not (self.bundle.has_extended("getup_getdown") or self.bundle.has_extended("getup")):
+            raise RuntimeError(f"当前模型包 ({self.bundle.bundle_id}) 未包含开机起身模型，请切换至 v0385_pace_v5")
         initial_state = self.fsm.state
         if initial_state not in (DeployState.IDLE, DeployState.DAMPING, DeployState.STAND_UP) or self.fsm.micro_step:
             raise RuntimeError("仅在只读、纯阻尼或静态保持时可评估")
-        if initial_state == DeployState.STAND_UP and (
-            self.fsm.stand_progress < 1 or self.fsm.pose_name.startswith("crawl") != (posture_norm == "crawl")
-        ):
-            raise RuntimeError("请等待过渡完成，并选择与当前静态姿态一致的评估")
+        if initial_state == DeployState.STAND_UP:
+            expected_pose_match = (
+                (posture_norm == "getup" and self.fsm.pose_name == "prone")
+                or (posture_norm == "crawl" and self.fsm.pose_name.startswith("crawl"))
+                or (posture_norm == "biped" and self.fsm.pose_name == "biped")
+            )
+            if self.fsm.stand_progress < 1 or not expected_pose_match:
+                raise RuntimeError("请等待过渡完成，并选择与当前静态姿态一致的评估（平趴→Getup / 四足→四足 / 双足→双足）")
         if not math.isfinite(duration_s) or sample_hz != self.cfg.policy_freq_hz:
             raise ValueError("采样频率须与模型一致，时长须为有限值")
-        start_posture = "quad" if posture_norm == "crawl" else "biped"
+        start_posture = "quad" if posture_norm in ("crawl", "getup") else "biped"
         n_frames = max(10, min(500, int(round(float(duration_s) * float(sample_hz)))))
         dt = 1.0 / max(10.0, float(sample_hz))
 
         # Isolated policy copy so live runtime state is never mutated
-        shadow_gated = GatedController(
+        shadow_base = GatedController(
             self.bundle,
             GateConfig(match_reference_duration=True, handoff_blend_steps=15),
             start_posture=start_posture,
             transitions_yaml=self.bundle.default_transitions_yaml,
+        )
+        shadow_gated: Any = (
+            ExtendedPolicyOrchestrator(shadow_base, self.bundle)
+            if posture_norm == "getup"
+            else shadow_base
         )
         shadow_safety = SafetyPolicy(
             shadow_gated,
@@ -726,6 +767,7 @@ class DeployRuntime:
             head_yaw_lock=(self.servo_mode == "hold_zero"),
         )
         shadow_safety.restart()
+        shadow_getup_armed = False
 
         q_real_arr: list[np.ndarray] = []
         dq_real_arr: list[np.ndarray] = []
@@ -767,8 +809,15 @@ class DeployRuntime:
                     snap.imu.quat_wxyz, snap.imu.gyro_rad_s, snap.imu.acc_m_s2)) or not (
                     abs(np.linalg.norm(snap.imu.quat_wxyz) - 1) <= self.cfg.safety.imu_quat_norm_tol):
                 raise RuntimeError(f"第 {i + 1} 帧传感器数值或四元数异常，已中止影子评估")
-            active_ctrl = shadow_gated.active_mode
-            active_default = self.bundle.controllers[active_ctrl].default_joint_pos
+            if posture_norm == "getup" and not shadow_getup_armed:
+                shadow_gated.request_startup(
+                    allow_recovery=False,
+                    source="影子评估",
+                    seed_q=snap.q_policy,
+                    force_from_prone=True,
+                )
+                shadow_getup_armed = True
+            active_default = self._neutral_reference_pose(shadow_gated)
             rstate = self.obs_adapter.build_robot_state(
                 snap,
                 step_index=i,
@@ -781,7 +830,7 @@ class DeployRuntime:
                 shadow_safety.previous[neutral] = active_default[neutral]
             target_q, kp_s, _kd_s, _zt = shadow_safety.step(rstate, cmd_zero)
             if neutral:
-                active_default = self.bundle.controllers[shadow_gated.active_mode].default_joint_pos
+                active_default = self._neutral_reference_pose(shadow_gated)
                 target_q = target_q.copy()
                 target_q[neutral] = active_default[neutral]
                 if shadow_safety.previous is not None:
@@ -817,7 +866,12 @@ class DeployRuntime:
         q_real_m = np.stack(q_real_arr, axis=0)
         q_tgt_m = np.stack(q_tgt_arr, axis=0)
         imu_q_m = np.stack(imu_q_arr, axis=0)
-        expected = shadow_gated.reference_gravity()
+        if posture_norm == "getup" and "prone" in self.bundle.init_states:
+            from policy_core.math_utils import projected_gravity
+
+            expected = projected_gravity(np.asarray(self.bundle.init_states["prone"]["rot_wxyz"], dtype=np.float64))
+        else:
+            expected = shadow_gated.reference_gravity()
 
         # Save shadow replay trace to recordings directory
         rec_dir = self.cfg.recordings_dir
@@ -856,36 +910,57 @@ class DeployRuntime:
         if self.sim_suspended:
             raise RuntimeError("请退出 L3 吊装测试后在地面演练策略")
         if (require_static_pose or self.transport.is_real_hardware) and self.fsm.state != DeployState.STAND_UP:
-            raise RuntimeError("请先点击「双足静态」或「四足静态」使电机给力就位，再切入 RL 模型！")
+            raise RuntimeError("请先进入「平趴状态（开机准备）」「四足静态」或「双足静态」使电机给力就位，再切入 RL 模型！")
         req = str(posture).lower() if posture else None
         is_crawl_pose = self.fsm.pose_name.startswith("crawl")
+        is_prone_pose = self.fsm.pose_name == "prone"
+        is_getup_flow = req in ("getup", "prone") or (req is None and is_prone_pose)
+        if req in ("getup", "prone") and not is_prone_pose:
+            raise RuntimeError("请先进入「平趴状态（开机准备）」，再执行开机动作 Getup")
         if req in ("crawl", "quad") and not is_crawl_pose:
             raise RuntimeError("请先进入「四足静态」，再切入四足 RL 模型")
-        if req == "biped" and is_crawl_pose:
+        if req == "biped" and (is_crawl_pose or is_prone_pose):
             raise RuntimeError("请先进入「双足静态」，再切入双足 RL 模型")
-        if is_crawl_pose and self.deploy_mode == "biped-only":
-            raise RuntimeError("当前部署模式为 biped-only，禁止在四足静态下切入 RL 模型")
-        if not is_crawl_pose and self.deploy_mode == "crawl-only":
-            raise RuntimeError("当前部署模式为「只有四足」，禁止在双足静态下切入 RL 模型；请先进入四足静态或切换部署模式")
+        caps = get_deploy_mode_capabilities(self.deploy_mode)
+        if is_getup_flow:
+            if not caps.allow_power:
+                raise RuntimeError(f"当前部署模式 ({self.deploy_mode}) 未开启开关机功能；请切换至「4. +开关机」或更高模式")
+            if not (self.bundle.has_extended("getup_getdown") or self.bundle.has_extended("getup")):
+                raise RuntimeError(f"当前模型包 ({self.bundle.bundle_id}) 未包含开机起身模型，请切换至 v0385_pace_v5")
+        elif is_crawl_pose and not caps.allow_crawl:
+            raise RuntimeError(f"当前部署模式 ({self.deploy_mode}) 禁止在四足静态下切入 RL 模型")
+        elif not is_crawl_pose and not caps.allow_biped:
+            raise RuntimeError(f"当前部署模式 ({self.deploy_mode}) 禁止在双足静态下切入 RL 模型；请先进入四足静态或升级部署模式")
         with self._lock:
             snap = self._latest_snapshot
         if snap is None:
             snap = self.open()
-        start_posture = "quad" if self.fsm.pose_name.startswith("crawl") else "biped"
-        ref_pose = self.cfg.default_crawl_policy if start_posture == "quad" else self.cfg.default_biped_policy
-        # Crawl has a cold-start transient, so use the configured blend even near
-        # the reference. Preserve the tested quick handoff for biped balance.
-        # Only check the 20 DM joints so unpowered/passive servos never delay biped handoff.
+        start_posture = "quad" if (is_crawl_pose or is_getup_flow) else "biped"
+        ref_pose = (
+            self.cfg.default_prone_policy
+            if is_getup_flow
+            else (self.cfg.default_crawl_policy if start_posture == "quad" else self.cfg.default_biped_policy)
+        )
+        # Crawl and getup have a cold-start transient, so use the configured blend.
+        # Preserve the tested quick handoff for biped balance.
         dm_err = float(np.max(np.abs(snap.q_policy[self._dm_policy_indices] - ref_pose[self._dm_policy_indices])))
-        near_static = not (self.real_limits and is_crawl_pose) and dm_err < 0.18
+        near_static = (not is_getup_flow) and not (self.real_limits and is_crawl_pose) and dm_err < 0.18
         with self._policy_lock, self._lock:
             self._check_generation(generation)
             self.gated._start_posture = start_posture
             self.safety_policy.restart()
+            if is_getup_flow:
+                self.gated.request_startup(
+                    allow_recovery=False,
+                    source="开机接管",
+                    seed_q=snap.q_policy,
+                    force_from_prone=True,
+                )
             self.arbiter.clear_trip()
             self.arbiter.reset_history()
             self.watchdog.reset_latches()
             self._policy_step_index = 0
+            self._policy_tick_counter = 0
             self._policy_target_q = snap.q_policy.copy()
             self._policy_kp_scale = 1.0
             self._policy_kd_scale = 1.0
@@ -901,12 +976,13 @@ class DeployRuntime:
             self.emergency_stop("首次推理失败")
             raise
         self._last_error = ""
+        reported_posture = "getup" if is_getup_flow else start_posture
         self.blackbox.log_event(
             "INFO", "fsm",
-            f"enter_rl_policy posture={start_posture} mode={self.deploy_mode} servo={self.servo_mode}",
+            f"enter_rl_policy posture={reported_posture} mode={self.deploy_mode} servo={self.servo_mode}",
             extra={"blend_in_s": round(self.fsm._rl_blend_dur_s, 3), "pose_max_err_deg": round(math.degrees(self.fsm.pose_max_err_rad), 2)},
         )
-        return {"start_posture": start_posture}
+        return {"start_posture": reported_posture}
 
     def refresh_gamepad(self) -> dict[str, Any]:
         if self.gamepad_backend is None:
@@ -1001,22 +1077,116 @@ class DeployRuntime:
             raise ValueError("未知切换姿态")
         if self.gated.direction is not None or self.gated._pending_request is not None:
             raise RuntimeError("姿态过渡进行中，请等待稳定完成后再切换")
-        if posture == "quad":
-            if self.deploy_mode in ("biped-only", "biped-crawl", "allow-up"):
-                raise RuntimeError(f"当前部署模式 ({self.deploy_mode}) 禁止趴下过渡")
-        elif posture == "biped":
-            if self.deploy_mode in ("crawl-only", "biped-crawl", "allow-down"):
-                raise RuntimeError(f"当前部署模式 ({self.deploy_mode}) 禁止起立过渡")
-        self.gated.request_posture(posture)
+        caps = get_deploy_mode_capabilities(self.deploy_mode)
+        if posture == "quad" and not caps.allow_down:
+            raise RuntimeError(f"当前部署模式 ({self.deploy_mode}) 未开启双足→四足姿态转换")
+        if posture == "biped" and not caps.allow_up:
+            raise RuntimeError(f"当前部署模式 ({self.deploy_mode}) 未开启四足→双足姿态转换")
+        with self._policy_lock:
+            self.gated.request_posture(posture)
         self.blackbox.log_event("INFO", "fsm", f"request_posture_switch -> {posture} (from {self.gated.active_mode})")
 
     def toggle_posture_switch(self) -> str:
         """Auto-toggle between biped and quad based on current steady posture."""
         if self.gated.direction is not None or self.gated._pending_request is not None:
             raise RuntimeError("姿态过渡进行中，请等待稳定完成后再切换")
-        target = "biped" if self.gated.active_mode == "crawl" else "quad"
+        cur = self.gated.active_mode
+        if cur in ("getdown", "getup", "recovery", "shutdown", "prone"):
+            raise RuntimeError("当前处于开关机或恢复状态，禁止切换站立姿态")
+        target = "biped" if cur in ("crawl", "motion_crawl") else "quad"
         self.request_posture_switch(target)
         return target
+
+    def trigger_motion(self, skill_spec: str, *, source: str = "上位机") -> dict[str, Any]:
+        """Trigger a V5 distilled performance motion (strictly gated by incremental deploy_mode & posture)."""
+        if self.fsm.state != DeployState.RL_POLICY:
+            raise RuntimeError("请先接入 RL 策略后再触发表演动作")
+        if self.safety_policy.monitor.latched:
+            raise RuntimeError("策略风控锁存中，禁止触发表演动作")
+        skill = resolve_skill(skill_spec)
+        if skill is None or skill.group not in ("biped", "crawl"):
+            raise ValueError(f"未知表演动作: {skill_spec!r}")
+        caps = get_deploy_mode_capabilities(self.deploy_mode)
+        if skill.group == "biped" and not caps.allow_motion_biped:
+            raise RuntimeError(f"当前部署模式 ({self.deploy_mode}) 未开启双足表演动作；请切换至「5. +四足双足表演动作」或更高模式")
+        if skill.group == "crawl" and not caps.allow_motion_crawl:
+            raise RuntimeError(f"当前部署模式 ({self.deploy_mode}) 未开启四足表演动作；请切换至「5. +四足双足表演动作」或更高模式")
+        with self._policy_lock, self._lock:
+            self._manual_cmd_vel[:] = 0.0
+            self._active_cmd_vel[:] = 0.0
+            started = self.gated.request_motion(skill.code, source=source)
+        self._last_error = ""
+        self.blackbox.log_event("INFO", "motion", f"{source}触发表演动作 {started.code} ({started.label_zh})")
+        return {"code": started.code, "name": started.name, "label_zh": started.label_zh, "group": started.group}
+
+    def stop_motion(self, *, source: str = "上位机") -> bool:
+        with self._policy_lock:
+            stopped = self.gated.cancel_motion(source=source)
+        if stopped:
+            self.blackbox.log_event("INFO", "motion", f"{source}中止表演动作")
+        return stopped
+
+    def trigger_power(self, command: str = "toggle", *, source: str = "B键") -> dict[str, Any]:
+        """Trigger power-on (from prone STAND_UP or SHUTDOWN -> getup -> crawl) or crawl-only power-off."""
+        caps = get_deploy_mode_capabilities(self.deploy_mode)
+        if not caps.allow_power:
+            raise RuntimeError(f"当前部署模式 ({self.deploy_mode}) 未开启开关机功能；请切换至「4. +开关机」或更高模式")
+        cmd_norm = str(command or "toggle").strip().lower()
+        # Allow power-on (startup) directly from STAND_UP prone ready pose!
+        if self.fsm.state == DeployState.STAND_UP:
+            if cmd_norm in ("toggle", "startup"):
+                if self.fsm.pose_name != "prone":
+                    raise RuntimeError("当前未处于「平趴状态（开机准备）」，请先进入平趴静态到位后再执行开机")
+                self.enter_rl_policy(require_static_pose=True, posture="getup")
+                self.blackbox.log_event("INFO", "power", f"{source}平趴开机接管 -> startup_getup (完成后自动进入四足)")
+                return {"command": "startup", "phase": "startup_getup"}
+            raise RuntimeError("机器人尚未开机，无需关机")
+        if self.fsm.state != DeployState.RL_POLICY:
+            raise RuntimeError("请先进入「平趴状态（开机准备）」到位，或接入四足 RL 策略后再执行开关机")
+        if self.safety_policy.monitor.latched:
+            raise RuntimeError("策略风控锁存中，请先处理保护后再执行开关机")
+        with self._policy_lock, self._lock:
+            self._manual_cmd_vel[:] = 0.0
+            self._active_cmd_vel[:] = 0.0
+            if self.gamepad_backend is not None:
+                self.gamepad_backend.reset()
+            if cmd_norm == "shutdown":
+                phase = self.gated.request_shutdown(allow_down=False, source=source)
+            elif cmd_norm == "startup":
+                phase = self.gated.request_startup(allow_recovery=caps.allow_recovery, source=source)
+            elif cmd_norm == "toggle":
+                phase = self.gated.request_power_toggle(
+                    allow_down=False,
+                    allow_recovery=caps.allow_recovery,
+                    source=source,
+                )
+            else:
+                raise ValueError(f"未知开关机指令: {command!r}")
+        self._last_error = ""
+        self.blackbox.log_event("INFO", "power", f"{source}开关机动作 ({cmd_norm}) -> {phase}")
+        return {"command": cmd_norm, "phase": phase}
+
+    def toggle_power(self, *, source: str = "B键") -> dict[str, Any]:
+        return self.trigger_power("toggle", source=source)
+
+    def trigger_recovery(self, *, source: str = "上位机") -> dict[str, Any]:
+        """Trigger V5 fall recovery (recovery -> getup -> crawl), gated by incremental deploy_mode."""
+        if self.fsm.state != DeployState.RL_POLICY:
+            raise RuntimeError("请先接入 RL 策略后再执行倒地恢复")
+        caps = get_deploy_mode_capabilities(self.deploy_mode)
+        if not caps.allow_recovery:
+            raise RuntimeError(f"当前部署模式 ({self.deploy_mode}) 未开启倒地恢复功能；请切换至「6. +倒地恢复」或「7. 全量」")
+        with self._policy_lock, self._lock:
+            self._manual_cmd_vel[:] = 0.0
+            self._active_cmd_vel[:] = 0.0
+            if self.gamepad_backend is not None:
+                self.gamepad_backend.reset()
+            if self.safety_policy.monitor.latched:
+                self.safety_policy.release_latch_for_recovery()
+            phase = self.gated.request_recovery(source=source)
+        self._last_error = ""
+        self.blackbox.log_event("INFO", "recovery", f"{source}触发倒地恢复 -> {phase}")
+        return {"phase": phase}
 
     def start_micro_step(self, joint_name: str) -> dict[str, Any]:
         j = self.cfg.by_name.get(joint_name)
@@ -1065,11 +1235,16 @@ class DeployRuntime:
     # ------------------------------------------------------------------
     # Deterministic single-step (for headless tests & offline verification)
     # ------------------------------------------------------------------
-    def step_policy_once(self) -> tuple[np.ndarray, float, float]:
+    def step_policy_once(
+        self,
+        *,
+        snap_override: HardwareSnapshot | None = None,
+        cmd_override: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, float, float]:
         with self._policy_lock:
-            return self._step_policy()
+            return self._step_policy(snap_override=snap_override, cmd_override=cmd_override)
 
-    def _neutral_reference_pose(self, gated_ctrl: GatedController) -> np.ndarray:
+    def _neutral_reference_pose(self, gated_ctrl: Any) -> np.ndarray:
         mode = gated_ctrl.active_mode
         if mode == "transition_down":
             player = gated_ctrl.obs_builder.motion_down
@@ -1077,12 +1252,29 @@ class DeployRuntime:
         if mode == "transition_up":
             player = gated_ctrl.obs_builder.motion_up
             return player.joint_pos[player.frame]
-        return self.bundle.controllers[mode].default_joint_pos
+        if mode in self.bundle.controllers:
+            return self.bundle.controllers[mode].default_joint_pos
+        if mode == "motion_biped":
+            return self.bundle.controllers["biped"].default_joint_pos
+        if mode in ("motion_crawl", "getup"):
+            return self.bundle.controllers["crawl"].default_joint_pos
+        if mode in ("getdown", "recovery", "prone", "shutdown") and "prone" in self.bundle.init_states:
+            return self.bundle.init_joint_pos_vec("prone")
+        return self.bundle.controllers["crawl"].default_joint_pos
 
-    def _step_policy(self) -> tuple[np.ndarray, float, float]:
+    def _step_policy(
+        self,
+        *,
+        snap_override: HardwareSnapshot | None = None,
+        cmd_override: np.ndarray | None = None,
+    ) -> tuple[np.ndarray, float, float]:
         with self._lock:
-            snap = self._latest_snapshot
-            cmd = self._active_cmd_vel.copy()
+            snap = snap_override if snap_override is not None else self._latest_snapshot
+            cmd = (
+                np.asarray(cmd_override, dtype=np.float32).copy()
+                if cmd_override is not None
+                else self._active_cmd_vel.copy()
+            )
             idx = self._policy_step_index
         if snap is None:
             snap = self.open()
@@ -1178,21 +1370,85 @@ class DeployRuntime:
         self._gp_prev_x = x_now
         return triggered
 
+    def _poll_b_power_toggle(self, snap: GamepadSnapshot) -> bool:
+        """Return True on B (buttons[1]) rising edge after B has been observed released once."""
+        if not snap.connected or len(snap.buttons) <= 9:
+            self._gp_prev_b = False
+            self._gp_b_ready = False
+            return False
+        b_now = bool(snap.buttons[1])
+        if not self._gp_b_ready:
+            if not b_now:
+                self._gp_b_ready = True
+            self._gp_prev_b = b_now
+            return False
+        triggered = bool(b_now and not self._gp_prev_b and not snap.buttons[8] and not snap.buttons[9])
+        self._gp_prev_b = b_now
+        return triggered
+
+    def _read_dpad_direction(self, snap: GamepadSnapshot) -> str | None:
+        """Decode D-pad (hat axes, NOT analog joysticks) into 'up'|'down'|'left'|'right'|None."""
+        if not snap.connected:
+            return None
+        b = self.cfg.gamepad_motion_bindings
+        if max(b.dpad_x_axis, b.dpad_y_axis) >= len(snap.axes):
+            return None
+        x = float(snap.axes[b.dpad_x_axis])
+        y = float(snap.axes[b.dpad_y_axis])
+        th = float(b.dpad_threshold)
+        if y < -th:
+            return "up"
+        if y > th:
+            return "down"
+        if x < -th:
+            return "left"
+        if x > th:
+            return "right"
+        return None
+
+    def _poll_dpad_direction(self, snap: GamepadSnapshot) -> str | None:
+        """Return D-pad direction once on rising edge from neutral (never fires while LT/RT held)."""
+        if not snap.connected or len(snap.buttons) <= 9:
+            self._gp_prev_dpad = None
+            self._gp_dpad_ready = False
+            return None
+        cur = self._read_dpad_direction(snap)
+        if not self._gp_dpad_ready:
+            if cur is None:
+                self._gp_dpad_ready = True
+            self._gp_prev_dpad = cur
+            return None
+        triggered = (
+            cur
+            if (cur is not None and self._gp_prev_dpad is None and not snap.buttons[8] and not snap.buttons[9])
+            else None
+        )
+        self._gp_prev_dpad = cur
+        return triggered
+
     def _try_enter_rl_from_gamepad(self, posture: str) -> bool:
-        pose_label = "四足" if posture == "crawl" else "双足"
-        key_label = "A" if posture == "crawl" else "Y"
+        pose_label = {"crawl": "四足", "biped": "双足", "getup": "开机(Getup→四足)"}.get(posture, posture)
+        key_label = {"crawl": "A", "biped": "Y", "getup": "B"}.get(posture, "B")
         is_crawl_pose = self.fsm.pose_name.startswith("crawl")
+        is_prone_pose = self.fsm.pose_name == "prone"
+        if posture == "getup" and not is_prone_pose:
+            self._last_error = "请先进入「平趴状态（开机准备）」，再按 B 键执行开机动作"
+            return False
         if posture == "crawl" and not is_crawl_pose:
             self._last_error = "请先进入「四足静态」，再切入四足 RL 模型"
             return False
-        if posture == "biped" and is_crawl_pose:
+        if posture == "biped" and (is_crawl_pose or is_prone_pose):
             self._last_error = "请先进入「双足静态」，再切入双足 RL 模型"
             return False
-        if is_crawl_pose and self.deploy_mode == "biped-only":
-            self._last_error = "当前部署模式为 biped-only，禁止在四足静态下切入 RL 模型"
+        caps = get_deploy_mode_capabilities(self.deploy_mode)
+        if posture == "getup" and not caps.allow_power:
+            self._last_error = f"当前部署模式 ({self.deploy_mode}) 未开启开关机功能；请切换至「4. +开关机」或更高模式"
             return False
-        if not is_crawl_pose and self.deploy_mode == "crawl-only":
-            self._last_error = "当前部署模式为「只有四足」，禁止在双足静态下切入 RL 模型"
+        if is_crawl_pose and not caps.allow_crawl:
+            self._last_error = f"当前部署模式 ({self.deploy_mode}) 禁止在四足静态下切入 RL 模型"
+            return False
+        if not is_crawl_pose and not is_prone_pose and not caps.allow_biped:
+            self._last_error = f"当前部署模式 ({self.deploy_mode}) 禁止在双足静态下切入 RL 模型"
             return False
         started_bb = False
         if self.cfg.auto_record_in_l4 and not self.blackbox.is_recording and not self.blackbox.is_saving:
@@ -1219,8 +1475,15 @@ class DeployRuntime:
             self.blackbox.log_event("WARN", "gamepad", f"RB+短按{key_label} 切入{pose_label} RL 被拒: {exc}")
             return False
 
-    def step_control_once(self, *, substeps: int = 1, now: float | None = None) -> HardwareSnapshot:
+    def step_control_once(
+        self,
+        *,
+        substeps: int = 1,
+        now: float | None = None,
+        sync_policy: bool = False,
+    ) -> HardwareSnapshot:
         ts = time.monotonic() if now is None else now
+        just_entered_rl = False
         with self._lock:
             snap = self._latest_snapshot
             pol_q = self._policy_target_q.copy()
@@ -1238,14 +1501,19 @@ class DeployRuntime:
         # Poll gamepad (if enabled)
         if self.gamepad_backend is not None:
             mode = self.gated.active_mode
-            posture_key = "crawl" if mode == "crawl" else "biped"
+            posture_key = "crawl" if mode in ("crawl", "motion_crawl", "getup", "getdown", "recovery", "prone", "shutdown") else "biped"
             with self._lock:
                 posture_lim = self.gamepad_velocity_limits[posture_key]
             limits = posture_lim.to_twist_limits()
             gp_map = getattr(self.gamepad_backend, "mapping", None)
             if gp_map is not None and abs(gp_map.ramp_seconds - posture_lim.ramp_seconds) > 1e-6:
                 self.gamepad_backend.update_tuning(ramp_seconds=posture_lim.ramp_seconds)
-            transitioning = (self.gated.direction is not None) or (self.gated._pending_request is not None)
+            transitioning = (
+                (self.gated.direction is not None)
+                or (self.gated._pending_request is not None)
+                or self.gated.is_power_or_recovery_busy
+                or self.gated.is_shutdown_damped
+            )
             blocked = (fsm_state != DeployState.RL_POLICY) or self.safety_policy.monitor.latched or transitioning
             gp = self.gamepad_backend.poll_command(
                 enabled=True,
@@ -1272,6 +1540,8 @@ class DeployRuntime:
                 prev_attr="_gp_prev_y", pressed_at_attr="_gp_y_pressed_at", armed_attr="_gp_y_armed_with_rb",
             )
             x_toggle_posture = self._poll_x_posture_toggle(gp.snapshot)
+            b_toggle_power = self._poll_b_power_toggle(gp.snapshot)
+            dpad_dir = self._poll_dpad_direction(gp.snapshot)
             if gp.action == "stop":
                 self.emergency_stop("遥控器 LT 紧急急停")
                 return self._latest_snapshot or snap
@@ -1299,25 +1569,63 @@ class DeployRuntime:
                     self.transport.request_servos_off_async()
                 else:
                     self.transport.set_servo_torque(None, False)
-            if x_toggle_posture and fsm_state == DeployState.RL_POLICY and not self.safety_policy.monitor.latched:
-                try:
-                    self.toggle_posture_switch()
-                except RuntimeError as exc:
-                    self._last_error = str(exc)
-            if (rb_short_a or rb_short_y) and fsm_state == DeployState.STAND_UP:
-                req_posture = "biped" if rb_short_y else "crawl"
-                if self._try_enter_rl_from_gamepad(req_posture):
+            if b_toggle_power and fsm_state == DeployState.STAND_UP and self.fsm.pose_name == "prone":
+                if self._try_enter_rl_from_gamepad("getup"):
+                    just_entered_rl = True
                     with self._lock:
                         pol_q = self._policy_target_q.copy()
                         kp_s = self._policy_kp_scale
                         kd_s = self._policy_kd_scale
                         fsm_state = self.fsm.state
-            if (gp.action == "reset" and not self.transport.is_real_hardware
-                    and fsm_state not in (DeployState.E_STOP, DeployState.DAMPING_LATCHED)):
-                self.reset_simulation("biped_suspended" if self.sim_suspended else "biped")
-                return self._latest_snapshot or snap
+                        cmd_vel.fill(0)
+            elif b_toggle_power and fsm_state == DeployState.RL_POLICY and not self.safety_policy.monitor.latched:
+                try:
+                    self.toggle_power(source="手柄B键")
+                    cmd_vel.fill(0)
+                except (RuntimeError, ValueError) as exc:
+                    self._last_error = str(exc)
+            elif x_toggle_posture and fsm_state == DeployState.RL_POLICY and not self.safety_policy.monitor.latched:
+                try:
+                    self.toggle_posture_switch()
+                except RuntimeError as exc:
+                    self._last_error = str(exc)
+            elif dpad_dir is not None and fsm_state == DeployState.RL_POLICY and not self.safety_policy.monitor.latched:
+                cur_mode = self.gated.active_mode
+                if cur_mode in ("biped", "motion_biped", "crawl", "motion_crawl"):
+                    posture_for_dpad = "crawl" if cur_mode in ("crawl", "motion_crawl") else "biped"
+                    skill_code = self.cfg.gamepad_motion_bindings.skill_for(posture_for_dpad, dpad_dir)
+                    if skill_code:
+                        try:
+                            self.trigger_motion(skill_code, source=f"手柄方向键({dpad_dir})")
+                            cmd_vel.fill(0)
+                        except (RuntimeError, ValueError) as exc:
+                            self._last_error = str(exc)
+            if (rb_short_a or rb_short_y) and fsm_state == DeployState.STAND_UP:
+                req_posture = "biped" if rb_short_y else "crawl"
+                if self._try_enter_rl_from_gamepad(req_posture):
+                    just_entered_rl = True
+                    with self._lock:
+                        pol_q = self._policy_target_q.copy()
+                        kp_s = self._policy_kp_scale
+                        kd_s = self._policy_kd_scale
+                        fsm_state = self.fsm.state
             if gp.velocity_cmd is not None and fsm_state == DeployState.RL_POLICY:
                 cmd_vel = np.asarray(gp.velocity_cmd, dtype=np.float32)
+
+        policy_due = False
+        if sync_policy:
+            if just_entered_rl:
+                self._policy_tick_counter = 0
+                self._record_policy_tick_hz(ts)
+            else:
+                self._policy_tick_counter += 1
+                if self._policy_tick_counter >= self._policy_decimation:
+                    self._policy_tick_counter = 0
+                    policy_due = True
+                    self._record_policy_tick_hz(ts)
+
+        if policy_due and fsm_state == DeployState.RL_POLICY:
+            snap = self.transport.poll_fresh_snapshot(snap)
 
         if self.transport.is_real_hardware and self.fsm.state.is_armed:
             if fsm_state == DeployState.RL_POLICY and self.safety_policy.monitor.latched:
@@ -1334,6 +1642,26 @@ class DeployRuntime:
         if self.real_limits and self.gated.active_mode == "biped":
             biped_rev = self.gamepad_velocity_limits["biped"].vx_rev
             cmd_vel[0] = max(cmd_vel[0], -biped_rev)
+
+        if policy_due:
+            if fsm_state == DeployState.RL_POLICY:
+                try:
+                    pol_q, kp_s, kd_s = self.step_policy_once(snap_override=snap, cmd_override=cmd_vel)
+                    with self._lock:
+                        cmd_vel = self._active_cmd_vel.copy()
+                    if self.transport.is_real_hardware and self.safety_policy.monitor.latched:
+                        self._handle_watchdog_damping("策略保护锁存")
+                        with self._lock:
+                            fsm_state = self.fsm.state
+                except Exception as exc:
+                    self._last_error = f"策略推理异常: {exc}"
+                    self.blackbox.log_event("ERROR", "policy_loop", self._last_error, exc=exc)
+                    self._handle_watchdog_damping(self._last_error)
+                    with self._lock:
+                        fsm_state = self.fsm.state
+            else:
+                self.watchdog.kick_policy(ts)
+
         with self._lock:
             self._active_cmd_vel = cmd_vel
             dm_cmds, servo_tgts, should_disable, disable_slew = self.fsm.compute_commands(
@@ -1530,6 +1858,18 @@ class DeployRuntime:
             else:
                 next_t = now
 
+    def _record_policy_tick_hz(self, now: float) -> None:
+        if self._policy_hz_win_t <= 0.0:
+            self._policy_hz_win_t = now
+            self._policy_hz_ticks = 0
+            return
+        self._policy_hz_ticks += 1
+        dt_win = now - self._policy_hz_win_t
+        if dt_win >= 1.0:
+            self._policy_hz_est = self._policy_hz_ticks / dt_win
+            self._policy_hz_ticks = 0
+            self._policy_hz_win_t = now
+
     def _control_loop(self) -> None:
         dt = self.cfg.low_level_dt
         next_t = time.monotonic()
@@ -1537,7 +1877,7 @@ class DeployRuntime:
         win_t = next_t
         while not self._stop_evt.is_set():
             try:
-                self.step_control_once(substeps=1)
+                self.step_control_once(substeps=1, sync_policy=True)
             except Exception as exc:
                 self._last_error = f"底层控制异常: {exc}"
                 if self.fsm.state != DeployState.E_STOP:
@@ -1690,6 +2030,8 @@ class DeployRuntime:
             "servo_passive": self.servo_mode != "full" or self.fsm.state not in (DeployState.STAND_UP, DeployState.RL_POLICY),
             "reverse_mps": self.cfg.biped_reverse_mps if self.real_limits else None,
             "deploy_mode": self.deploy_mode,
+            "deploy_capabilities": get_deploy_mode_capabilities(self.deploy_mode).to_dict(),
+            "extended": self.gated.status_dict(),
             "servo_mode": self.servo_mode,
             "torque_scale": self.torque_scale,
             "static_kp_scale": self.fsm.static_kp_scale if self.fsm.state == DeployState.STAND_UP else None,
@@ -1724,6 +2066,14 @@ class DeployRuntime:
                 "battery_percent": gp.battery_percent,
                 "axes": [round(float(a), 3) for a in gp.axes],
                 "buttons": list(gp.buttons),
+                "dpad": {
+                    "active": self._read_dpad_direction(gp),
+                    "up": self._read_dpad_direction(gp) == "up",
+                    "down": self._read_dpad_direction(gp) == "down",
+                    "left": self._read_dpad_direction(gp) == "left",
+                    "right": self._read_dpad_direction(gp) == "right",
+                },
+                "motion_bindings": self.cfg.gamepad_motion_bindings.to_dict(),
                 "armed": gp_armed,
                 "active": gp_active,
                 "link_healthy": self._gamepad_link_ok,

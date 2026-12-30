@@ -57,7 +57,7 @@ def _parse_rpy(text: str | None) -> tuple[float, float, float] | None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Read raw HiPNUC IMU frames from serial.")
     parser.add_argument("--port", default="/dev/usb_imu", help="Serial device path (default: /dev/usb_imu)")
-    parser.add_argument("--baudrate", type=int, default=115200, help="Baudrate (default: 115200)")
+    parser.add_argument("--baudrate", type=int, default=921600, help="Baudrate (default: 921600)")
     parser.add_argument("--hz", type=float, default=10.0, help="Terminal print rate in Hz (default: 10)")
     parser.add_argument("--count", type=int, default=0, help="Stop after N printed frames (0 = continuous)")
     parser.add_argument(

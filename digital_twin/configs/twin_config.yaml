@@ -37,7 +37,7 @@ hardware:
 imu:
   auto_connect: false            # 启动时是否自动连接实体 IMU（可通过 --imu 开启）
   port: "/dev/usb_imu"           # 若不存在将自动回退尝试 /dev/ttyUSB0
-  baudrate: 115200
+  baudrate: 921600
   # IMU 传感器坐标系 -> 机器人 base_link (+X前 +Y左 +Z上) 安装旋转偏置 [roll, pitch, yaw] (度)
   # 可在 Viser 液态玻璃面板中实时微调并保存
   mount_rpy_deg: [0.0, 0.0, 0.0]

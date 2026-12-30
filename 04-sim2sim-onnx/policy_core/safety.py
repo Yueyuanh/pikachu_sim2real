@@ -296,6 +296,11 @@ class SafetyPolicy:
             return q.astype(np.float32), 0.0, float(self.protection_damping_scale), True
 
         target, zero_twist = self.policy.step(state, command_b, self)
+        if bool(getattr(self.policy, "is_shutdown_damped", False)):
+            self.stages["output"] = "pass"
+            self.previous = q.astype(np.float32).copy()
+            return q.astype(np.float32), 0.0, 1.0, True
+
         if not np.isfinite(target).all():
             m.trip("策略输出含 NaN/Inf", "output")
             self.stages["output"] = "trip"

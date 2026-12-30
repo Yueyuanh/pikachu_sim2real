@@ -116,17 +116,23 @@
               </label>
             </div>
             <div class="btn-row mt-12">
-              <button class="btn btn-ok" onclick="rtAction({action:'stand_up',pose_name:'biped',duration_s:1.2,auto_enter_rl:true,pose_tol_deg:+(document.getElementById('l0-tol')?.value||5)})">★ 双足静态并接入 RL</button>
+              <button class="btn btn-ok" onclick="rtAction({action:'stand_up',pose_name:'prone',duration_s:1.2,auto_enter_rl:true,pose_tol_deg:+(document.getElementById('l0-tol')?.value||5)})">★ 平趴并开机 (Getup→四足)</button>
               <button class="btn btn-ok" onclick="rtAction({action:'stand_up',pose_name:'crawl',duration_s:1.5,auto_enter_rl:true,pose_tol_deg:+(document.getElementById('l0-tol')?.value||5)})">★ 四足静态并接入 RL</button>
-              <button class="btn btn-primary" onclick="rtAction({action:'stand_up',pose_name:'biped',duration_s:1.2})">双足静态 (保持)</button>
-              <button class="btn btn-warn" onclick="rtAction({action:'stand_up',pose_name:'crawl',duration_s:1.5})">四足静态 (保持)</button>
+              <button class="btn btn-ok" onclick="rtAction({action:'stand_up',pose_name:'biped',duration_s:1.2,auto_enter_rl:true,pose_tol_deg:+(document.getElementById('l0-tol')?.value||5)})">★ 双足静态并接入 RL</button>
+              <button class="btn btn-secondary" onclick="rtAction({action:'damping'})">使能电机（阻尼状态）</button>
+              <button class="btn btn-primary" onclick="rtAction({action:'stand_up',pose_name:'prone',duration_s:1.2})">平趴状态（开机准备）</button>
+              <button class="btn btn-warn" onclick="rtAction({action:'stand_up',pose_name:'crawl',duration_s:1.5})">四足静态</button>
+              <button class="btn btn-primary" onclick="rtAction({action:'stand_up',pose_name:'biped',duration_s:1.2})">双足静态</button>
+              <button class="btn btn-secondary" id="btn-l0-rl-getup" onclick="rtAction({action:'rl_policy',posture:'getup'})" disabled title="请先进入平趴状态（开机准备）">开机 Getup</button>
               <button class="btn btn-secondary" id="btn-l0-rl-crawl" onclick="rtAction({action:'rl_policy',posture:'crawl'})" disabled title="请先点击四足静态">四足 RL</button>
               <button class="btn btn-secondary" id="btn-l0-rl-biped" onclick="rtAction({action:'rl_policy',posture:'biped'})" disabled title="请先点击双足静态">双足 RL</button>
-              <button class="btn btn-secondary" onclick="rtAction({action:'damping'})">纯阻尼</button>
             </div>
             <div class="btn-row mt-12">
               <button class="btn btn-secondary" id="sim-walk" disabled onclick="walkBriefly()">仿真前进 1 秒</button>
               <button class="btn btn-secondary" id="sim-reverse" disabled onclick="walkBriefly(true)">仿真后退 1 秒</button>
+              <button class="btn btn-secondary" id="btn-l0-toggle-posture" disabled onclick="rtAction({action:'toggle_posture'})">X · 姿态切换</button>
+              <button class="btn btn-warn" id="btn-l0-power" disabled onclick="rtAction({action:'power_toggle'})">B · 关机 / 开机</button>
+              <button class="btn btn-secondary" id="btn-l0-recovery" disabled onclick="rtAction({action:'recovery'})">倒地恢复</button>
               <button class="btn btn-secondary" onclick="rtAction({action:'reset_sim'})">复位仿真</button>
             </div>
             <div class="gp-wrap mt-14">
@@ -136,7 +142,7 @@
                 <div>机身高度：<b id="l0-base-z">--</b> m · 倾角 <b id="l0-tilt">--</b>°</div>
                 <div>手柄速度：<code id="l0-cmd">[0.00, 0.00, 0.00]</code></div>
                 <div>手柄状态：<b id="l0-gp-text">等待接入</b></div>
-                <div class="hint">左摇杆移动 · 右摇杆转向 · X 姿态切换 · RB+短按A 四足 RL · RB+短按Y 双足 RL · LT 急停</div>
+                <div class="hint">左/右摇杆移动转向 · X 姿态切换 · B 开关机 · 方向键 ↑↓←→ 表演动作 · RB+A/Y 进 RL · LT 急停</div>
               </div>
             </div>
           </div>
@@ -367,13 +373,14 @@
             <h3><span>1</span>选择模式</h3>
             <div>
               <div class="form-row">
-                <label>部署姿态 <select id="l4-mode" onchange="changeMode(this.value)">
-                  <option value="biped-only">只有双足</option>
-                  <option value="crawl-only">只有四足</option>
-                  <option value="biped-crawl">四足双足（独立，不含过渡）</option>
-                  <option value="allow-down">允许趴下（双足 → 四足）</option>
-                  <option value="allow-up">允许起立（四足 → 双足）</option>
-                  <option value="full" selected>全量（双足 + 四足 + 趴下 + 起立 · 默认）</option>
+                <label>增量部署模式 <select id="l4-mode" onchange="changeMode(this.value)">
+                  <option value="crawl-only">1. 四足</option>
+                  <option value="biped-crawl">2. +双足（四足 + 双足）</option>
+                  <option value="allow-transition">3. +姿态转换（双足 ↔ 四足）</option>
+                  <option value="allow-power">4. +开关机（B 键关机/开机）</option>
+                  <option value="allow-motions">5. +四足双足表演动作</option>
+                  <option value="allow-recovery">6. +倒地恢复</option>
+                  <option value="full" selected>7. 全量（全部能力 · 默认）</option>
                 </select></label>
                 <label>舵机控制 <select id="l4-servo" onchange="changeServo(this.value)">
                   <option value="full" selected>主动控制 + 实时反馈（3 颗舵机）</option>
@@ -391,9 +398,10 @@
             <h3><span>2</span>静态保持</h3>
             <div>
               <div class="btn-row">
-                <button id="l4-damping" class="btn btn-secondary" onclick="rtAction({action:'damping'})" disabled>进入纯阻尼</button>
-                <button class="btn btn-primary" id="l4-static-crawl" onclick="rtAction({action:'stand_up',pose_name:'crawl',slow_pd_mode:true})" disabled>四足慢速保持</button>
-                <button class="btn btn-primary" id="l4-static-biped" onclick="rtAction({action:'stand_up',pose_name:'biped',slow_pd_mode:true})" disabled>双足慢速保持</button>
+                <button id="l4-damping" class="btn btn-secondary" onclick="rtAction({action:'damping'})" disabled>使能电机（阻尼状态）</button>
+                <button class="btn btn-primary" id="l4-static-prone" onclick="rtAction({action:'stand_up',pose_name:'prone',slow_pd_mode:true})" disabled>平趴状态（开机准备）</button>
+                <button class="btn btn-primary" id="l4-static-crawl" onclick="rtAction({action:'stand_up',pose_name:'crawl',slow_pd_mode:true})" disabled>四足静态</button>
+                <button class="btn btn-primary" id="l4-static-biped" onclick="rtAction({action:'stand_up',pose_name:'biped',slow_pd_mode:true})" disabled>双足静态</button>
               </div>
               <div id="pose-readiness" class="hint" role="status">等待连接</div>
               <div id="pose-limits" class="txt-red" role="alert"></div>
@@ -403,6 +411,7 @@
             <h3><span>3</span>影子评估</h3>
             <div>
               <div class="btn-row">
+                <button class="btn btn-secondary" id="btn-shadow-getup" onclick="runShadowEval('getup')" disabled>评估开机 (Getup) · 2 秒</button>
                 <button class="btn btn-secondary" id="btn-shadow-crawl" onclick="runShadowEval('crawl')" disabled>评估四足 · 2 秒</button>
                 <button class="btn btn-secondary" id="btn-shadow-biped" onclick="runShadowEval('biped')" disabled>评估双足 · 2 秒</button>
               </div>
@@ -419,31 +428,66 @@
               <div class="btn-row">
                 <button class="btn btn-secondary" id="btn-rec-toggle" onclick="toggleRecording()" disabled>开始记录日志</button>
                 <button class="btn btn-secondary" onclick="rtAction({action:'gamepad_refresh'})">刷新手柄</button>
+                <button class="btn btn-ok" id="btn-l4-rl-getup" onclick="rtAction({action:'rl_policy',posture:'getup'})" disabled>开机动作 (Getup → 四足)</button>
                 <button class="btn btn-ok" id="btn-l4-rl-crawl" onclick="rtAction({action:'rl_policy',posture:'crawl'})" disabled>四足 RL 接管</button>
                 <button class="btn btn-ok" id="btn-l4-rl-biped" onclick="rtAction({action:'rl_policy',posture:'biped'})" disabled>双足 RL 接管</button>
               </div>
               <p class="hint" id="rl-reason"></p>
               <div id="l4-rec-status" class="hint">日志待机</div>
               <div class="btn-row mt-10" id="sim-handoff" hidden>
+                <button class="btn btn-secondary" onclick="rtAction({action:'stand_up',pose_name:'prone',auto_enter_rl:true,pose_tol_deg:6.0})">仿真 · 平趴开机自动接管</button>
                 <button class="btn btn-secondary" onclick="rtAction({action:'stand_up',pose_name:'crawl',auto_enter_rl:true,pose_tol_deg:6.0})">仿真 · 四足自动接管</button>
                 <button class="btn btn-secondary" onclick="rtAction({action:'stand_up',pose_name:'biped',auto_enter_rl:true,pose_tol_deg:5.0})">仿真 · 双足自动接管</button>
               </div>
             </div>
           </div>
         </div>
+        <div class="glass-card mt-16" id="v5-ext-panel">
+          <div class="card-head-row">
+            <div>
+              <h3>姿态转换 · B 键开关机 · 表演动作点选 · 倒地恢复</h3>
+              <div class="hint" id="ext-status-line">接入 RL 策略后可按当前增量模式触发对应能力；手柄方向键 ↑↓←→ 配置文件：<code>configs/deploy/gamepad_motions.yaml</code></div>
+            </div>
+            <span class="chip chip-blue" id="ext-mode-chip">模式待连接</span>
+          </div>
+
+          <div class="btn-row mt-10">
+            <button class="btn btn-secondary" id="btn-ext-posture" disabled onclick="rtAction({action:'toggle_posture'})">X · 姿态切换 (双足 ↔ 四足)</button>
+            <button class="btn btn-warn" id="btn-ext-power" disabled onclick="rtAction({action:'power_toggle'})">B · 关机趴下</button>
+            <button class="btn btn-secondary" id="btn-ext-recovery" disabled onclick="rtAction({action:'recovery'})">倒地恢复 (Recovery → Getup)</button>
+            <button class="btn btn-danger-soft" id="btn-ext-stop-motion" disabled onclick="rtAction({action:'stop_motion'})">中止当前表演</button>
+          </div>
+
+          <div class="grid-2 mt-12">
+            <div class="vel-cfg-box">
+              <div class="vel-cfg-head">
+                <b>双足表演动作 (motion_biped)</b>
+                <span class="hint" id="ext-biped-hint">仅双足稳态可触发</span>
+              </div>
+              <div class="motion-grid" id="motion-grid-biped"></div>
+            </div>
+            <div class="vel-cfg-box">
+              <div class="vel-cfg-head">
+                <b>四足表演动作 (motion_crawl)</b>
+                <span class="hint" id="ext-crawl-hint">仅四足稳态可触发</span>
+              </div>
+              <div class="motion-grid" id="motion-grid-crawl"></div>
+            </div>
+          </div>
+        </div>
+
         <div class="glass-card mt-16">
           <div class="card-head-row"><h3>手柄与实时指令</h3><b id="l4-velocity"></b></div>
             <div class="gp-wrap mt-10">
               <svg id="gp-svg" viewBox="0 0 380 190" class="gp-svg"></svg>
               <div class="gp-legend">
-                <div><b>左摇杆</b>：前进 / 后退 / 横移（梯形加减速斜坡）</div>
+                <div><b>左摇杆</b>：前进 / 后退 / 横移（梯形加减速斜坡，表演中推摇杆立即切回行走）</div>
                 <div><b>右摇杆</b>：原地左转 / 右转（梯形加减速斜坡）</div>
-                <div><b>X</b>：姿态自动切换（双足 ↔ 四足，过渡期间禁止重复触发）</div>
-                <div><b>RB + 短按 A</b>：四足静态到位后，先按住 RB 再短按 A 进入四足 RL（全程按住 RB，松手急停）</div>
-                <div><b>RB + 短按 Y</b>：双足静态到位后，先按住 RB 再短按 Y 进入双足 RL（全程按住 RB，松手急停）</div>
-                <div><b>LT</b>：<span class="txt-red">紧急急停 (立即 3×0xFD)</span></div>
-                <div><b>RT</b>：<span class="txt-warn">纯阻尼（四足增强），仍使能，不保持姿态</span></div>
-                <div><b>B</b>：复位（仅仿真）</div>
+                <div><b>方向键 ↑↓←→（非摇杆）</b>：按当前姿态触发表演动作（配置见 <code>configs/deploy/gamepad_motions.yaml</code>）</div>
+                <div><b>X</b>：姿态自动切换（双足 ↔ 四足，需 <code>3. +姿态转换</code> 及以上模式）</div>
+                <div><b>B</b>：<span class="txt-warn">开机 / 关机动作</span>（未开机时在平趴就位或关机态按 B 执行开机起身并自动进四足；仅已开机且处于四足态时按 B 执行关机趴下，双足态禁止直接关机）</div>
+                <div><b>RB + 短按 A / Y</b>：静态到位后先按住 RB 再短按 A(四足) / Y(双足) 进 RL（实机全程按住 RB，松手急停）</div>
+                <div><b>LT</b>：<span class="txt-red">紧急急停 (立即 3×0xFD)</span> · <b>RT</b>：<span class="txt-warn">纯阻尼（四足增强）</span></div>
                 <div class="mt-8"><b id="gp-state-text">手柄状态：等待接入</b></div>
               </div>
             </div>

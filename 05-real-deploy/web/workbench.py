@@ -10,6 +10,7 @@ from runtime._paths import bootstrap_paths
 
 bootstrap_paths()
 
+from policy_core.extended_orchestrator import skills_catalog_dict  # noqa: E402
 from preflight.check_align_interactive import JointAlignmentWizard  # noqa: E402
 from preflight.check_hw_readonly import ImuAlignmentSession, _quat_to_rpy_deg, run_l1_health_scan  # noqa: E402
 from preflight.check_static_pose import build_static_pose_summary, compute_pose_table  # noqa: E402
@@ -21,6 +22,7 @@ from runtime.config import (  # noqa: E402
     clamp_posture_velocity_limits,
     default_gamepad_velocity_limits,
     list_deploy_bundles,
+    list_incremental_deploy_modes,
     load_deploy_config,
     resolve_deploy_bundle_dir,
     save_gamepad_velocity_limits,
@@ -512,12 +514,12 @@ class RealDeployWorkbench:
             auto_rl = bool(payload.get("auto_enter_rl", False))
             tol_deg = float(payload.get("pose_tol_deg", 5.0))
             slow_pd = bool(payload.get("slow_pd_mode", False))
-            should_auto_rec = self.cfg.auto_record_in_l4 and (auto_rl or slow_pd or pose.startswith("crawl"))
+            should_auto_rec = self.cfg.auto_record_in_l4 and (auto_rl or slow_pd or pose.startswith("crawl") or pose == "prone")
             started_here = False
             if should_auto_rec and not rt.blackbox.is_recording:
                 tag = (
                     "l4_auto" if auto_rl
-                    else ("l4_crawl_hold" if pose.startswith("crawl") else ("l4_biped_hold" if slow_pd else "l4_stand"))
+                    else ("l4_prone_hold" if pose == "prone" else ("l4_crawl_hold" if pose.startswith("crawl") else ("l4_biped_hold" if slow_pd else "l4_stand")))
                 )
                 rt.blackbox.start(target=rt.target, mode=rt.deploy_mode, servo_mode=rt.servo_mode, tag=tag)
                 started_here = True
@@ -590,6 +592,34 @@ class RealDeployWorkbench:
         if act == "posture":
             rt.request_posture_switch(str(payload.get("posture", "biped")))
             return {"ok": True}
+        if act == "toggle_posture":
+            target_posture = rt.toggle_posture_switch()
+            self.last_message = f"已请求切换姿态 -> {'四足' if target_posture == 'quad' else '双足'}"
+            return {"ok": True, "target": target_posture}
+        if act == "trigger_motion":
+            res_m = rt.trigger_motion(str(payload.get("skill", "")), source="上位机")
+            self.last_message = f"已触发表演动作：{res_m['code']} {res_m['label_zh']}"
+            return {"ok": True, "motion": res_m}
+        if act == "stop_motion":
+            stopped = rt.stop_motion(source="上位机")
+            self.last_message = "已中止表演动作，恢复稳态" if stopped else "当前无正在播放的表演动作"
+            return {"ok": True, "stopped": stopped}
+        if act in ("power", "power_toggle"):
+            cmd = "toggle" if act == "power_toggle" else str(payload.get("command", "toggle"))
+            if (
+                self.cfg.auto_record_in_l4
+                and rt.fsm.state.value == "STAND_UP"
+                and rt.fsm.pose_name == "prone"
+                and not rt.blackbox.is_recording
+            ):
+                rt.blackbox.start(target=rt.target, mode=rt.deploy_mode, servo_mode=rt.servo_mode, tag="l4_auto")
+            res_p = rt.trigger_power(cmd, source="上位机")
+            self.last_message = f"已触发开关机动作 ({cmd}) -> {res_p['phase']}"
+            return {"ok": True, "power": res_p}
+        if act == "recovery":
+            res_r = rt.trigger_recovery(source="上位机")
+            self.last_message = f"已触发倒地恢复 -> {res_r['phase']}"
+            return {"ok": True, "recovery": res_r}
         if act == "reset_sim":
             posture = str(payload.get("posture", "biped"))
             rt.reset_simulation(posture)
@@ -764,6 +794,10 @@ class RealDeployWorkbench:
             "error": self.last_error or (tel.get("last_error", "") if tel else ""),
             "bundle_id": self.cfg.bundle_id,
             "available_bundles": list_deploy_bundles(),
+            "deploy_modes": list_incremental_deploy_modes(),
+            "skills_catalog": skills_catalog_dict(),
+            "gamepad_motion_bindings": self.cfg.gamepad_motion_bindings.to_dict(),
+            "gamepad_motions_path": str(self.cfg.gamepad_motions_path),
             "pace_version": self.cfg.pace_version,
             "low_level_freq_hz": self.cfg.low_level_freq_hz,
             "servo_stop_wait_ms": round(1000 * RealHardwareTransport.SERVO_WRITE_ACK_WAIT_S * len(self.cfg.servo_joints), 2),

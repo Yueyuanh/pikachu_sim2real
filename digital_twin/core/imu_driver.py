@@ -310,7 +310,7 @@ class HipnucSerialImuDriver(BaseImuSource):
     def __init__(
         self,
         port: str = "/dev/usb_imu",
-        baudrate: int = 115200,
+        baudrate: int = 921600,
         *,
         mount_rpy_deg: Sequence[float] = (0.0, 0.0, 0.0),
         zero_yaw_on_connect: bool = True,

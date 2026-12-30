@@ -21,7 +21,7 @@ runtime:
   low_level_freq_hz: 200             # 2× 双路 USB2CANFD_D (4通道) 底层控制目标频率 (支持 200~500 Hz)
   low_level_freq_range_hz: [200, 500]
   servo_freq_hz: 50                  # DSPower 舵机状态轮询目标频率，实机不使能扭矩
-  default_mode: "full"               # 默认全量（双足+四足+趴下+起立，X 键姿态切换）；可选: full | crawl-only | biped-crawl | allow-down | allow-up | biped-only
+  default_mode: "full"               # 增量部署模式：crawl-only(四足) -> biped-crawl(+双足) -> allow-transition(+姿态转换) -> allow-power(+开关机) -> allow-motions(+表演动作) -> allow-recovery(+倒地恢复) -> full(全量)
   default_servo_mode: "full"         # 默认全控；可选: full | hold_zero | readonly
   biped_reverse_mps: 0.20            # BUG-083 实机和实机配置孪生已复测的后退指令幅度
   mirror_twin_hz: 30                 # 实机 -> 数字孪生 3D 同步镜像刷新频率（非阻塞）
@@ -30,7 +30,7 @@ runtime:
 imu:
   model: "HiPNUC_HI13"
   port: "/dev/usb_imu"
-  baudrate: 115200
+  baudrate: 921600
   quaternion_convention: "wxyz"      # 须与 mjlab_pikachu / V3 ONNX 一致（MuJoCo 默认 wxyz）
   gravity_vec_local: [0.0, 0.0, -1.0]
   mount_rpy_deg: [0.0, 0.0, 0.0]

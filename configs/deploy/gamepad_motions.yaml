@@ -1,0 +1,39 @@
+# =============================================================================
+# Pikachu V038 手柄方向键 (D-pad 上/下/左/右按键，非摇杆) 表演动作映射配置
+# -----------------------------------------------------------------------------
+# 按当前稳态姿态（biped 双足 / crawl 四足）分别配置；留空 "" 表示该方向键不绑定。
+# 后续细化动作分配时，只需直接修改本文件并重启/重新连接即可生效。
+#
+# 可选双足表演动作 (motion_biped):
+#   biped:01  stand_idle        站立待机
+#   biped:02  stand_happy       开心晃动
+#   biped:03  stand_curious     好奇歪头
+#   biped:04  stand_look_around 左右张望
+#   biped:05  stand_sway        轻快摇摆
+#   biped:06  stand_wave        挥手打招呼
+#
+# 可选四足表演动作 (motion_crawl):
+#   crawl:01  crawl_idle        四足待机
+#   crawl:02  crawl_rhythm      四足律动
+#   crawl:03  crawl_stretch     四足伸懒腰
+#   crawl:04  crawl_to_prone    四足趴下
+#   crawl:05  prone_idle        趴卧休息
+#   crawl:06  prone_to_crawl    趴卧撑起
+# =============================================================================
+
+dpad:
+  x_axis: 6          # Linux joydev D-pad 左右轴（左=-1，右=+1；非摇杆轴 0~3）
+  y_axis: 7          # Linux joydev D-pad 上下轴（上=-1，下=+1；非摇杆轴 0~3）
+  threshold: 0.5     # 触发阈值
+
+biped:
+  up: "biped:06"     # 上：挥手打招呼 (stand_wave)
+  down: "biped:01"   # 下：站立待机 (stand_idle)
+  left: "biped:03"   # 左：好奇歪头 (stand_curious)
+  right: "biped:02"  # 右：开心晃动 (stand_happy)
+
+crawl:
+  up: "crawl:02"     # 上：四足律动 (crawl_rhythm)
+  down: "crawl:01"   # 下：四足待机 (crawl_idle)
+  left: "crawl:03"   # 左：四足伸懒腰 (crawl_stretch)
+  right: "crawl:04"  # 右：四足趴下 (crawl_to_prone)

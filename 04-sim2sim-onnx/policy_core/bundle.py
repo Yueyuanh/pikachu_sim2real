@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +70,22 @@ class ControllerMeta:
 
 
 @dataclass(frozen=True)
+class ExtendedControllerMeta:
+    name: str
+    kind: str  # "distilled_motion" | "smooth_posture"
+    onnx_path: Path
+    obs_dim: int
+    action_dim: int
+    group: str = ""
+    default_init_state: str = ""
+    duration_s: float = 0.0
+    time_constant_s: float = 0.14
+    max_vel_rad_s: float = 2.0
+    onnx_sha256: str = ""
+    experiment: str = ""
+
+
+@dataclass(frozen=True)
 class BundleMeta:
     bundle_dir: Path
     bundle_id: str
@@ -93,6 +109,15 @@ class BundleMeta:
     crawl_period_s: float
     crawl_moving_threshold: float
     deployable_proprioceptive: bool = False
+    extended_controllers: dict[str, ExtendedControllerMeta] = field(default_factory=dict)
+
+    @property
+    def has_extended_models(self) -> bool:
+        return bool(self.extended_controllers)
+
+    def has_extended(self, name: str) -> bool:
+        meta = self.extended_controllers.get(name)
+        return meta is not None and meta.onnx_path.is_file()
 
     @property
     def short_version(self) -> str:
@@ -171,6 +196,26 @@ def load_bundle(bundle_dir: Path | str = DEFAULT_BUNDLE_DIR) -> BundleMeta:
             (float(tr["ang_vel_z"][0]), float(tr["ang_vel_z"][1])),
         ]
 
+    extended_controllers: dict[str, ExtendedControllerMeta] = {}
+    for name, info in (raw.get("pace_extended_controllers") or {}).items():
+        if not isinstance(info, dict):
+            continue
+        onnx_path = (bdir / info["onnx_path"]).resolve()
+        extended_controllers[str(name)] = ExtendedControllerMeta(
+            name=str(name),
+            kind=str(info["kind"]),
+            onnx_path=onnx_path,
+            obs_dim=int(info["obs_dim"]),
+            action_dim=int(info["action_dim"]),
+            group=str(info.get("group", "")),
+            default_init_state=str(info.get("default_init_state", "")),
+            duration_s=float(info.get("duration_s", 0.0)),
+            time_constant_s=float(info.get("time_constant_s", 0.14)),
+            max_vel_rad_s=float(info.get("max_vel_rad_s", 2.0)),
+            onnx_sha256=str(info.get("onnx_sha256", "")),
+            experiment=str(info.get("experiment", "")),
+        )
+
     sim_dt = float(raw["sim_dt"])
     decimation = int(raw["decimation"])
     gait = raw.get("gait", {})
@@ -203,4 +248,5 @@ def load_bundle(bundle_dir: Path | str = DEFAULT_BUNDLE_DIR) -> BundleMeta:
         crawl_period_s=float(gait.get("crawl_period_s", 0.66)),
         crawl_moving_threshold=float(gait.get("crawl_moving_threshold", 0.04)),
         deployable_proprioceptive=bool(raw.get("deployable_proprioceptive", False)),
+        extended_controllers=extended_controllers,
     )

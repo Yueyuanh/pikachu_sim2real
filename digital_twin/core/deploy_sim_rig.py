@@ -81,7 +81,9 @@ class DeploySimRig:
                     polycoef="0 0 0 0 0",
                 )
         self._supports = {}
-        for key in ("biped", "crawl"):
+        for key in ("biped", "crawl", "prone"):
+            if key not in self.bundle.init_states:
+                continue
             init = self.bundle.init_states[key]
             pose = [*init["pos"], *init["rot_wxyz"]]
             pose[2] += 0.15
@@ -179,7 +181,12 @@ class DeploySimRig:
         with self._lock:
             suspended = posture.endswith("_suspended")
             base_posture = posture.removesuffix("_suspended")
-            key = "crawl" if base_posture in ("quad", "crawl", "crawl_clamped") else "biped"
+            if base_posture == "prone" and "prone" in self.bundle.init_states:
+                key = "prone"
+            elif base_posture in ("quad", "crawl", "crawl_clamped"):
+                key = "crawl"
+            else:
+                key = "biped"
             init = self.bundle.init_states[key]
             mujoco.mj_resetData(self.model, self.data)
             self.model.actuator_gainprm[:] = self.orig_gainprm
@@ -191,6 +198,11 @@ class DeploySimRig:
                 self.data.qpos[:7] = self._supports[key]
                 self.data.eq_active[self.model.equality(f"support_{key}").id] = 1
             q_init = self.bundle.init_joint_pos_vec(key).astype(np.float64)
+            if key == "prone":
+                if "left_arm_pitch_joint" in self.mjcf_to_idx:
+                    q_init[self.mjcf_to_idx["left_arm_pitch_joint"]] = math.pi / 2.0
+                if "right_arm_pitch_joint" in self.mjcf_to_idx:
+                    q_init[self.mjcf_to_idx["right_arm_pitch_joint"]] = -math.pi / 2.0
             for tail_j in ("tail_pitch_joint", "tail_yaw_joint"):
                 if tail_j in self.mjcf_to_idx:
                     q_init[self.mjcf_to_idx[tail_j]] = 0.0

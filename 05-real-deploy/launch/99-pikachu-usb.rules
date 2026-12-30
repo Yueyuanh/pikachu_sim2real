@@ -22,5 +22,5 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="34b7", ATTR{idProduct}=="6632", ATTR{serial}=
 # 3. 德晟 DSPower 总线舵机 USB-TTL：3 颗舵机 (ds_ttl, 115200)
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="7523", KERNELS=="1-2.1.2", SYMLINK+="ds_ttl", MODE="0666"
 
-# 4. HiPNUC HI13 串口 IMU (usb_imu, 115200)
+# 4. HiPNUC HI13 串口 IMU (usb_imu, 921600 / 500 Hz)
 SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", KERNELS=="1-2.1.1", SYMLINK+="usb_imu", MODE="0666"

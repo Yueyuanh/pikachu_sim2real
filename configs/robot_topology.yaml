@@ -60,7 +60,7 @@ buses:
 imu:
   model: "HiPNUC_HI13"
   port: "/dev/usb_imu"
-  baudrate: 115200
+  baudrate: 921600                   # HI13M0N COM0 已烧录 921600 bps / 500 Hz IMU91 (原 115200 / 100 Hz)
   quaternion_convention: "wxyz"
   coordinate_frame: "ROS_FLU"        # HI13M0N 1.3.7 已烧录 URFR 0,1,0,-1,0,0,0,0,1 (+X前 +Y左 +Z上)
 

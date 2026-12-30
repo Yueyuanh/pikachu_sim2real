@@ -117,6 +117,40 @@ init_states:
       head_yaw_joint: 0.0
       tail_pitch_joint: -2.007128639793479
       tail_yaw_joint: 0.0
+  prone:
+    pos:
+    - 0.0
+    - 0.0
+    - 0.046417543
+    rot_wxyz:
+    - 0.8276254077403571
+    - 0.0
+    - 0.5612808427717871
+    - 0.0
+    joint_pos:
+      left_arm_pitch_joint: 0.0
+      left_arm_roll_joint: 0.0
+      left_arm_yaw_joint: 0.0
+      left_elbow_joint: 0.0
+      right_arm_pitch_joint: 0.0
+      right_arm_roll_joint: 0.0
+      right_arm_yaw_joint: 0.0
+      right_elbow_joint: 0.0
+      left_hip_pitch_joint: -0.2767727972
+      left_hip_roll_joint: -0.0119203139
+      left_hip_yaw_joint: 0.0009707858
+      left_knee_joint: 0.0405897695
+      left_ankle_joint: 0.4712906023
+      right_hip_pitch_joint: 0.2820509793
+      right_hip_roll_joint: -0.099754462
+      right_hip_yaw_joint: 0.0094283306
+      right_knee_joint: -0.0275312893
+      right_ankle_joint: -0.4786633308
+      head_pitch_joint: 0.0
+      head_roll_joint: 0.0
+      head_yaw_joint: 0.0
+      tail_pitch_joint: -0.2286079055
+      tail_yaw_joint: 0.0
 twist_ranges:
   biped:
     lin_vel_x:
@@ -780,3 +814,50 @@ gait:
   crawl_moving_threshold: 0.04
   stand_hold_initial_delay_s: 0.2
   stand_hold_reentry_delay_s: 0.5
+pace_extended_controllers:
+  motion_biped:
+    kind: distilled_motion
+    group: biped
+    onnx_path: models_ext/motion_biped.onnx
+    onnx_sha256: 41323e3233ba2445ef88418b44e0e2e5e3aa6f4861b7a3d0a232bebecf4767bc
+    obs_dim: 88
+    action_dim: 23
+    experiment: V5-R02-v5-motion-biped
+  motion_crawl:
+    kind: distilled_motion
+    group: crawl
+    onnx_path: models_ext/motion_crawl.onnx
+    onnx_sha256: 68709fce99ac362732e9162c3c0afb045fce07c1fe0e491f09159810c182808f
+    obs_dim: 88
+    action_dim: 23
+    experiment: V5-R02-v5-motion-crawl
+  getup_getdown:
+    kind: distilled_motion
+    group: getup_getdown
+    onnx_path: models_ext/getup_getdown.onnx
+    onnx_sha256: 60c962f1b5524d9bcb84f5488a6f192dc1626b27e365a24033e9c9955dfcd439
+    obs_dim: 84
+    action_dim: 23
+    experiment: V5-R02-v5-getup-getdown
+  getup:
+    kind: smooth_posture
+    default_init_state: crawl
+    onnx_path: models_ext/getup.onnx
+    onnx_sha256: 05f9a5a08e665631675ec31181ac67a66b7027dfa2cef494f596a347433ba55f
+    obs_dim: 100
+    action_dim: 23
+    duration_s: 3.5
+    time_constant_s: 0.14
+    max_vel_rad_s: 2.0
+    experiment: V5-R01-v5-getup
+  recovery:
+    kind: smooth_posture
+    default_init_state: prone
+    onnx_path: models_ext/recovery.onnx
+    onnx_sha256: d3accddddd44d5d177fe6ac27ccbefc43183252fe64fe1385be7a54e613e80d4
+    obs_dim: 100
+    action_dim: 23
+    duration_s: 4.0
+    time_constant_s: 0.14
+    max_vel_rad_s: 2.0
+    experiment: V5-R02-v5-recovery

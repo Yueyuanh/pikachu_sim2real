@@ -290,6 +290,10 @@ class RobotHardwareInterface:
     def read_snapshot(self) -> HardwareSnapshot:
         raise NotImplementedError
 
+    def poll_fresh_snapshot(self, fallback: HardwareSnapshot) -> HardwareSnapshot:
+        """Non-blocking refresh of latest RX/IMU buffers before synchronous policy inference."""
+        return fallback
+
     def enable_motors(self, joint_names: Sequence[str] | None = None) -> list[str]:
         raise NotImplementedError
 
@@ -800,7 +804,7 @@ class RealHardwareTransport(RobotHardwareInterface):
                 ic = self.cfg.imu_cfg
                 self._imu_driver = HipnucSerialImuDriver(
                     port=str(ic.get("port", "/dev/usb_imu")),
-                    baudrate=int(ic.get("baudrate", 115200)),
+                    baudrate=int(ic.get("baudrate", 921600)),
                     mount_rpy_deg=ic.get("mount_rpy_deg", [0.0, 0.0, 0.0]),
                 )
                 self._imu_driver.start()
@@ -1153,6 +1157,15 @@ class RealHardwareTransport(RobotHardwareInterface):
         with self._can_lock:
             for ctrl in self._controllers.values():
                 ctrl.refresh_batch([m for n, m in self._motors.items() if self._joint_ctrl[n] is ctrl])
+                ctrl.recv()
+            return self._collect_snapshot()
+
+    def poll_fresh_snapshot(self, fallback: HardwareSnapshot) -> HardwareSnapshot:
+        """Drain already-arrived CAN RX frames and read live IMU without transmitting on CAN."""
+        if not self.is_open:
+            return fallback
+        with self._can_lock:
+            for ctrl in self._controllers.values():
                 ctrl.recv()
             return self._collect_snapshot()
 

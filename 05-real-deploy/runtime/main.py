@@ -13,7 +13,7 @@ ensure_runtime_python()
 bootstrap_paths()
 
 from preflight.stamp import verify_stamp  # noqa: E402
-from runtime.config import load_deploy_config  # noqa: E402
+from runtime.config import VALID_DEPLOY_MODE_KEYS, load_deploy_config  # noqa: E402
 from runtime.control_loop import DeployRuntime  # noqa: E402
 
 
@@ -23,7 +23,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--twin-port", type=int, default=8082)
     p.add_argument(
         "--mode",
-        choices=("crawl-only", "biped-crawl", "allow-down", "allow-up", "full", "biped-only"),
+        choices=VALID_DEPLOY_MODE_KEYS,
         default="full",
     )
     p.add_argument("--servo-mode", choices=("full", "hold_zero", "readonly"), default="full")

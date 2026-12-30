@@ -209,8 +209,9 @@ function renderShadowEval(sh) {
     summary.textContent = "当前连接和姿态尚未评估";
     return;
   }
+  const shLabel = sh.posture === "crawl" ? "四足" : (sh.posture === "getup" ? "开机 (Getup)" : "双足");
   summary.innerHTML = `<span class="check-tag ${sh.verdict.toLowerCase()}">${sh.verdict}</span>
-    <b>${sh.posture === "crawl" ? "四足" : "双足"} · ${sh.headline}</b>
+    <b>${shLabel} · ${sh.headline}</b>
     <div class="report-metrics">
       <span>有效策略帧 <b>${sh.valid_frames} / ${sh.num_frames}</b></span>
       <span>启动目标变化 <b>${degrees(sh.startup_deg)}</b></span>
@@ -238,7 +239,10 @@ async function runShadowEval(posture) {
   if (sampling) return;
   sampling = true;
   lastReport = null;
-  byId("btn-shadow-biped").disabled = byId("btn-shadow-crawl").disabled = true;
+  for (const id of ["btn-shadow-getup", "btn-shadow-biped", "btn-shadow-crawl"]) {
+    const b = byId(id);
+    if (b) b.disabled = true;
+  }
   byId("shadow-detail").hidden = true;
   byId("l4-shadow-summary").textContent = "采样中 · 请保持姿态，约需 2 秒…";
   try {
@@ -268,6 +272,7 @@ function renderWorkflow(st) {
   const hold = f?.state === "STAND_UP";
   const running = f?.state === "RL_POLICY";
   const crawl = f?.pose_name?.startsWith("crawl");
+  const prone = f?.pose_name === "prone";
   const atPose = hold && f.stand_progress >= 1;
   const allowed = st.l3.safety_confirmed;
   const limit = idle ? [] : t?.joints.filter(j => !j.unmounted && j.margin_deg < 0) || [];
@@ -277,7 +282,13 @@ function renderWorkflow(st) {
   if (real && t.disable_error) devices.unshift(t.disable_error);
   byId("l4-rescan").hidden = !(st.root && real && idle && devices.length);
   byId("l4-rescan").disabled = sampling;
-  const mismatch = crawl ? t?.deploy_mode === "biped-only" : t?.deploy_mode === "crawl-only";
+  const caps = t?.deploy_capabilities || {};
+  const ext = t?.extended || {};
+  const allowCrawl = t ? (caps.allow_crawl !== false) : true;
+  const allowBiped = t ? (caps.allow_biped !== false) : true;
+  const allowPower = t ? (caps.allow_power === true) : false;
+  const hasGetupModel = !!(ext.available_models?.getup_getdown || ext.available_models?.getup);
+  const mismatch = prone ? !(allowPower && hasGetupModel) : (crawl ? !allowCrawl : !allowBiped);
   byId("stop-budget").hidden = true;
   byId("l3-quad").hidden = real;
   byId("l3-finish").hidden = !real;
@@ -294,41 +305,53 @@ function renderWorkflow(st) {
     t.servo_mode === "full" ? "3 颗舵机（头偏航 / 尾俯仰 / 尾偏航）：静态保持平滑到位（80ms），RL 实时跟随（25ms）；阻尼 / RT / 急停立即断扭矩。" :
     t.servo_mode === "hold_zero" ? "舵机无力矩，策略观测使用默认角。" :
     "舵机无力矩，仅采集实时反馈。";
+  const holdLabel = prone ? "平趴" : (crawl ? "四足" : "双足");
   byId("pose-readiness").textContent = !t ? "等待连接" : hold && f.settle_remaining_s > 0 ?
-    `从当前姿态平滑接入 · 剩余 ${f.settle_remaining_s.toFixed(1)} 秒，随后开始${crawl ? "四足" : "双足"}过渡` : hold ?
-    `${crawl ? "四足" : "双足"}过渡 ${Math.round(f.stand_progress * 100)}% · 到位误差 ${f.pose_max_err_deg}° / ${f.pose_tol_deg}° · 当前最大跟踪偏差 ${worst.zh_name} ${Math.abs(worst.err_deg)}°` :
-    running ? "当前策略 · " + t.active_policy : real && idle ? "仅评估可直接前往第 3 步。静态保持前先确认现场并进入纯阻尼。" : f.state;
+    `从当前姿态平滑接入 · 剩余 ${f.settle_remaining_s.toFixed(1)} 秒，随后开始${holdLabel}过渡` : hold ?
+    `${holdLabel}过渡 ${Math.round(f.stand_progress * 100)}% · 到位误差 ${f.pose_max_err_deg}° / ${f.pose_tol_deg}° · 当前最大跟踪偏差 ${worst.zh_name} ${Math.abs(worst.err_deg)}°` :
+    running ? "当前策略 · " + t.active_policy : real && idle ? "仅评估可直接前往第 3 步。静态保持前先确认现场并使能电机（阻尼状态）。" : f.state;
   byId("pose-limits").textContent = devices.length ? "有源操作已拦截 · " + devices[0] :
     limit.map(j => j.zh_name + " 超 XML 限位 " + Math.abs(j.margin_deg) + "°").join(" · ");
-  const poseLabel = crawl ? "四足" : "双足";
-  const rlBtnLabel = crawl ? "A" : "Y";
+  const poseLabel = prone ? "开机(Getup→四足)" : (crawl ? "四足" : "双足");
+  const rlBtnLabel = prone ? "B" : (crawl ? "A" : "Y");
   let reason = "";
   if (!t) reason = "等待连接";
-  else if (running) reason = real ? "已接管 · 全程按住 RB，松手触发急停 · X 自动切换双足/四足" : "仿真策略运行中 · X 自动切换双足/四足";
+  else if (running) reason = real ? "已接管 · 全程按住 RB，松手触发急停 · X 切换双足/四足 · 四足态按 B 关机" : "仿真策略运行中 · X 切换双足/四足 · 四足态按 B 关机";
   else if (sampling) reason = "请等待采样结束";
   else if (real && devices.length) reason = devices[0];
   else if (real && !allowed) reason = "请先确认现场防护";
   else if (!atPose) reason = "等待静态保持就位";
-  else if (mismatch) reason = "当前模式与保持姿态不同，请选择对应姿态";
+  else if (mismatch) reason = prone ? "当前模式未开启开关机或模型包缺少 Getup 模型（请切换至 4.+开关机 及以上）" : "当前模式与保持姿态不同，请选择对应姿态";
   else if (real && f.pose_max_err_deg > f.pose_tol_deg) reason = "静态误差超限，请排查支撑和零位";
   else if (real && !t.gamepad.link_healthy) reason = t.gamepad.error || "等待验证手柄链路";
-  else if (real && !t.deadman_held) reason = `请先持续按住 RB（${poseLabel}到位后按住 RB 再短按 ${rlBtnLabel} 可直接进${poseLabel} RL）`;
+  else if (real && !t.deadman_held) reason = `请先持续按住 RB（${poseLabel}到位后按住 RB 再按 ${rlBtnLabel} 可直接进入）`;
   else if (real && (t.blackbox.saving || t.blackbox.error)) reason = "请等待日志保存或处理错误";
-  byId("rl-reason").textContent = reason || (real ? `已就绪：按住 RB 后短按 ${rlBtnLabel}（或点击按钮）进入${poseLabel} RL，全程按住 RB` : `静态保持已就绪：可按住 RB 短按 ${rlBtnLabel} 进入${poseLabel} RL`);
-  for (const pose of ["biped","crawl"]) {
-    const match = (pose === "crawl") === !!crawl;
-    const compatible = t?.deploy_mode !== (pose === "crawl" ? "biped-only" : "crawl-only");
-    byId("btn-shadow-" + pose).disabled = sampling || !(idle || (f?.state === "DAMPING" && !f.micro_step) || (atPose && match));
-    byId("btn-l4-rl-" + pose).disabled = !!reason || !match;
-    byId("btn-l0-rl-" + pose).disabled = !atPose || !match || !compatible;
-    byId("l4-static-" + pose).disabled ||= !compatible || sampling || running || (hold && match && !atPose) || !!devices.length;
+  byId("rl-reason").textContent = reason || (real ? `已就绪：按住 RB 后按 ${rlBtnLabel}（或点击按钮）进入${poseLabel}，全程按住 RB` : `静态保持已就绪：可按 ${rlBtnLabel} 或点击按钮进入${poseLabel}`);
+  for (const pose of ["biped","crawl","prone"]) {
+    const match = pose === "prone" ? !!prone : ((pose === "crawl") === !!crawl && !prone);
+    const compatible = pose === "prone" ? (allowPower && hasGetupModel) : (pose === "crawl" ? allowCrawl : allowBiped);
+    const shKey = pose === "prone" ? "getup" : pose;
+    const rlKey = pose === "prone" ? "getup" : pose;
+    const shBtn = byId("btn-shadow-" + shKey);
+    if (shBtn) {
+      const shReady = pose === "prone" ? hasGetupModel : true;
+      shBtn.disabled = sampling || !shReady || !(idle || (f?.state === "DAMPING" && !f.micro_step) || (atPose && match));
+    }
+    const l4RlBtn = byId("btn-l4-rl-" + rlKey);
+    if (l4RlBtn) l4RlBtn.disabled = !!reason || !match;
+    const l0RlBtn = byId("btn-l0-rl-" + rlKey);
+    if (l0RlBtn) l0RlBtn.disabled = !atPose || !match || !compatible;
+    const stBtn = byId("l4-static-" + pose);
+    if (stBtn) stBtn.disabled ||= !compatible || sampling || running || (hold && match && !atPose) || !!devices.length;
   }
   byId("l4-damping").disabled ||= sampling || !!devices.length;
   document.querySelectorAll('[onclick*="auto_enter_rl"]').forEach(b => {
     b.hidden = real;
-    const quad = b.getAttribute("onclick").includes("crawl");
-    b.disabled ||= running || sampling || t?.deploy_mode === (quad ? "biped-only" : "crawl-only");
+    const oc = b.getAttribute("onclick");
+    const okMode = oc.includes("prone") ? (allowPower && hasGetupModel) : (oc.includes("crawl") ? allowCrawl : allowBiped);
+    b.disabled ||= running || sampling || !okMode;
   });
+  renderExtendedPanel(st);
   if (!t) {
     byId("l4-rec-status").textContent = "日志待机";
     byId("btn-rec-toggle").textContent = "开始记录日志";
@@ -337,6 +360,107 @@ function renderWorkflow(st) {
     renderGamepadSvg(null);
   }
   renderShadowEval(st.shadow_eval);
+}
+
+const DPAD_ARROW = { up: "↑", down: "↓", left: "←", right: "→" };
+
+function triggerMotionSkill(code) {
+  return rtAction({ action: "trigger_motion", skill: code });
+}
+
+function renderExtendedPanel(st) {
+  const t = st.telemetry;
+  const f = t?.fsm;
+  const running = f?.state === "RL_POLICY" && !t?.safety_policy?.latched;
+  const caps = t?.deploy_capabilities || {};
+  const ext = t?.extended || {};
+  const activeMode = ext.active_mode || t?.active_policy || "";
+  const isShutdown = !!ext.is_shutdown_damped || activeMode === "shutdown";
+  const busyPower = ["getdown", "getup", "recovery", "prone"].includes(activeMode) || !!ext.pending_shutdown;
+  const inTrans = activeMode === "transition_down" || activeMode === "transition_up";
+  const hasExt = !!ext.has_extended;
+
+  const chip = byId("ext-mode-chip");
+  if (chip) {
+    chip.textContent = !t ? "未连接" : `${caps.label || t.deploy_mode} · ${hasExt ? "V5 9模型就绪" : "当前包无扩展模型"}`;
+    chip.className = "chip " + (!t ? "" : hasExt ? "chip-ok" : "chip-warn");
+  }
+  const statusLine = byId("ext-status-line");
+  if (statusLine && t) {
+    const pct = ext.progress ? ` (${Math.round(ext.progress * 100)}%)` : "";
+    statusLine.textContent = ext.active_skill_label
+      ? `正在执行：${ext.active_skill_label}${pct} · ${t.policy_note || ""}`
+      : (t.policy_note || "接入 RL 策略后可按增量模式触发姿态转换、B 键开关机、表演动作或倒地恢复");
+  }
+
+  const canPosture = running && !busyPower && !isShutdown && !inTrans && (
+    (["crawl", "motion_crawl"].includes(activeMode) && !!caps.allow_up) ||
+    (["biped", "motion_biped"].includes(activeMode) && !!caps.allow_down)
+  );
+  const proneReady = f?.state === "STAND_UP" && f?.pose_name === "prone" && f?.stand_progress >= 1 && !t?.safety_policy?.latched;
+  const canStartupFromProne = proneReady && !!caps.allow_power && !!(ext.available_models?.getup_getdown || ext.available_models?.getup);
+  const canStartupFromShutdown = running && isShutdown && !!caps.allow_power && !!(ext.available_models?.getup_getdown || ext.available_models?.getup) && !busyPower;
+  const canShutdownFromCrawl = running && ["crawl", "motion_crawl"].includes(activeMode) && !!caps.allow_power && !!ext.available_models?.getup_getdown && !busyPower && !inTrans;
+  const canPower = canStartupFromProne || canStartupFromShutdown || canShutdownFromCrawl;
+  const powerLabel = (canStartupFromProne || isShutdown || !running) ? "B · 开机起身 (Getup→四足)" : "B · 关机趴下";
+  const powerTitle = (running && ["biped", "motion_biped"].includes(activeMode))
+    ? "仅四足态允许按 B 关机，请先按 X 切回四足"
+    : "未开机按 B 执行开机起身并自动进四足；四足态按 B 执行关机趴下";
+  const canRecovery = f?.state === "RL_POLICY" && !!caps.allow_recovery && !!ext.available_models?.recovery && !!ext.available_models?.getup && !busyPower;
+  const canStopMotion = running && !!ext.is_motion_active;
+
+  for (const id of ["btn-ext-posture", "btn-l0-toggle-posture"]) {
+    const b = byId(id);
+    if (b) b.disabled = !canPosture;
+  }
+  for (const id of ["btn-ext-power", "btn-l0-power"]) {
+    const b = byId(id);
+    if (b) {
+      b.disabled = !canPower;
+      b.textContent = powerLabel;
+      b.title = powerTitle;
+    }
+  }
+  for (const id of ["btn-ext-recovery", "btn-l0-recovery"]) {
+    const b = byId(id);
+    if (b) b.disabled = !canRecovery;
+  }
+  const stopBtn = byId("btn-ext-stop-motion");
+  if (stopBtn) stopBtn.disabled = !canStopMotion;
+
+  const catalog = st.skills_catalog || {};
+  const bindings = t?.gamepad?.motion_bindings || st.gamepad_motion_bindings || {};
+  for (const group of ["biped", "crawl"]) {
+    const grid = byId("motion-grid-" + group);
+    if (!grid) continue;
+    const skills = catalog[group] || [];
+    const groupAllowed = group === "biped" ? !!caps.allow_motion_biped : !!caps.allow_motion_crawl;
+    const modelReady = group === "biped" ? !!ext.available_models?.motion_biped : !!ext.available_models?.motion_crawl;
+    const postureMatch = group === "biped"
+      ? ["biped", "motion_biped"].includes(activeMode)
+      : ["crawl", "motion_crawl"].includes(activeMode);
+    const hintEl = byId(`ext-${group}-hint`);
+    if (hintEl) {
+      hintEl.textContent = !t ? "连接后可用"
+        : !modelReady ? "当前模型包无此扩展模型"
+        : !groupAllowed ? "请切换至「5. +四足双足表演动作」或更高模式"
+        : !running ? "等待接入 RL 策略"
+        : !postureMatch ? `当前为 ${activeMode}，姿态隔离中`
+        : "就绪 · 可点击或按手柄方向键 ↑↓←→";
+    }
+    const dirByCode = {};
+    const bTbl = bindings[group] || {};
+    for (const dir of ["up", "down", "left", "right"]) {
+      if (bTbl[dir]) dirByCode[bTbl[dir]] = DPAD_ARROW[dir];
+    }
+    grid.innerHTML = skills.map(sk => {
+      const isActive = running && ext.active_skill_code === sk.code;
+      const disabled = !(running && groupAllowed && modelReady && postureMatch && !busyPower && !isShutdown && !inTrans);
+      const arrow = dirByCode[sk.code] ? `<span class="dpad-tag">${dirByCode[sk.code]}</span>` : "";
+      const pctTxt = isActive ? ` · ${Math.round((ext.progress || 0) * 100)}%` : "";
+      return `<button class="btn btn-sm motion-btn ${isActive ? "active" : ""}" ${disabled ? "disabled" : ""} onclick="triggerMotionSkill('${sk.code}')" title="${sk.code} (${sk.name}, ${sk.duration_s}s)"><span>${sk.label_zh}${pctTxt}</span>${arrow}</button>`;
+    }).join("");
+  }
 }
 
 function walkBriefly(reverse = false) {
@@ -372,33 +496,42 @@ function renderGamepadSvg(gp, elId = "gp-svg") {
   const conn = !!gp?.connected;
   const axes = gp?.axes || [0, 0, 0, 0];
   const btns = gp?.buttons || [];
-  const lx = 105 + (axes[0] || 0) * 18, ly = 100 + (axes[1] || 0) * 18;
-  const rx = 275 + (axes[2] || 0) * 18, ry = 100 + (axes[3] || 0) * 18;
+  const dpad = gp?.dpad || {
+    up: (axes[7] || 0) < -0.5,
+    down: (axes[7] || 0) > 0.5,
+    left: (axes[6] || 0) < -0.5,
+    right: (axes[6] || 0) > 0.5,
+  };
+  const lx = 90 + (axes[0] || 0) * 16, ly = 96 + (axes[1] || 0) * 16;
+  const rx = 290 + (axes[2] || 0) * 16, ry = 96 + (axes[3] || 0) * 16;
   const col = (idx, activeCol = "#007aff") => btns[idx] ? activeCol : "#dbe5f3";
   const txtCol = (idx) => btns[idx] ? "#ffffff" : "#2c3e58";
+  const dCol = (dir) => (conn && dpad[dir]) ? "#007aff" : "#dbe5f3";
+  const dTxt = (dir) => (conn && dpad[dir]) ? "#ffffff" : "#2c3e58";
 
   svg.innerHTML = `
-    <rect x="26" y="38" width="328" height="122" rx="46" fill="#f8fbff" stroke="${conn ? "#16a34a" : "#94a3b8"}" stroke-width="2.5"/>
-    <rect x="46" y="14" width="60" height="20" rx="7" fill="${col(8, "#e11d48")}"/>
-    <text x="76" y="28" fill="${txtCol(8)}" font-size="11" font-weight="700" text-anchor="middle">LT 急停</text>
-    <rect x="114" y="14" width="52" height="20" rx="7" fill="${col(6)}"/>
-    <text x="140" y="28" fill="${txtCol(6)}" font-size="11" font-weight="700" text-anchor="middle">LB</text>
-    <rect x="214" y="14" width="52" height="20" rx="7" fill="${col(7, "#16a34a")}"/>
-    <text x="240" y="28" fill="${txtCol(7)}" font-size="11" font-weight="700" text-anchor="middle">RB 握持</text>
-    <rect x="274" y="14" width="60" height="20" rx="7" fill="${col(9, "#e11d48")}"/>
-    <text x="304" y="28" fill="${txtCol(9)}" font-size="11" font-weight="700" text-anchor="middle">RT 阻尼</text>
-    <circle cx="105" cy="100" r="28" fill="#eaf1fb" stroke="#b9c8df" stroke-width="1.5"/>
-    <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="11" fill="${conn ? "#007aff" : "#94a3b8"}"/>
-    <circle cx="275" cy="100" r="28" fill="#eaf1fb" stroke="#b9c8df" stroke-width="1.5"/>
-    <circle cx="${rx.toFixed(1)}" cy="${ry.toFixed(1)}" r="11" fill="${conn ? "#007aff" : "#94a3b8"}"/>
-    <circle cx="190" cy="70" r="10.5" fill="${col(4, "#2563eb")}"/>
-    <text x="190" y="74" fill="${txtCol(4)}" font-size="10.5" font-weight="700" text-anchor="middle">Y</text>
-    <circle cx="168" cy="92" r="10.5" fill="${col(3, "#7c3aed")}"/>
-    <text x="168" y="96" fill="${txtCol(3)}" font-size="10.5" font-weight="700" text-anchor="middle">X</text>
-    <circle cx="212" cy="92" r="10.5" fill="${col(1, "#d97706")}"/>
-    <text x="212" y="96" fill="${txtCol(1)}" font-size="10.5" font-weight="700" text-anchor="middle">B</text>
-    <circle cx="190" cy="114" r="10.5" fill="${col(0, "#16a34a")}"/>
-    <text x="190" y="118" fill="${txtCol(0)}" font-size="10.5" font-weight="700" text-anchor="middle">A</text>
+    <rect x="24" y="38" width="332" height="122" rx="46" fill="#f8fbff" stroke="${conn ? "#16a34a" : "#94a3b8"}" stroke-width="2.5"/>
+    <rect x="44" y="14" width="60" height="20" rx="7" fill="${col(8, "#e11d48")}"/>
+    <text x="74" y="28" fill="${txtCol(8)}" font-size="11" font-weight="700" text-anchor="middle">LT 急停</text>
+    <rect x="112" y="14" width="50" height="20" rx="7" fill="${col(6)}"/>
+    <text x="137" y="28" fill="${txtCol(6)}" font-size="11" font-weight="700" text-anchor="middle">LB</text>
+    <rect x="218" y="14" width="52" height="20" rx="7" fill="${col(7, "#16a34a")}"/>
+    <text x="244" y="28" fill="${txtCol(7)}" font-size="11" font-weight="700" text-anchor="middle">RB 握持</text>
+    <rect x="276" y="14" width="60" height="20" rx="7" fill="${col(9, "#e11d48")}"/>
+    <text x="306" y="28" fill="${txtCol(9)}" font-size="11" font-weight="700" text-anchor="middle">RT 阻尼</text>
+    <circle cx="90" cy="96" r="24" fill="#eaf1fb" stroke="#b9c8df" stroke-width="1.5"/>
+    <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="10" fill="${conn ? "#007aff" : "#94a3b8"}"/>
+    <rect x="148" y="64" width="16" height="18" rx="4" fill="${dCol("up")}"/><text x="156" y="77" fill="${dTxt("up")}" font-size="10" font-weight="700" text-anchor="middle">↑</text>
+    <rect x="148" y="102" width="16" height="18" rx="4" fill="${dCol("down")}"/><text x="156" y="115" fill="${dTxt("down")}" font-size="10" font-weight="700" text-anchor="middle">↓</text>
+    <rect x="129" y="83" width="18" height="18" rx="4" fill="${dCol("left")}"/><text x="138" y="96" fill="${dTxt("left")}" font-size="10" font-weight="700" text-anchor="middle">←</text>
+    <rect x="165" y="83" width="18" height="18" rx="4" fill="${dCol("right")}"/><text x="174" y="96" fill="${dTxt("right")}" font-size="10" font-weight="700" text-anchor="middle">→</text>
+    <rect x="148" y="83" width="16" height="18" rx="2" fill="#e2e8f0"/>
+    <circle cx="290" cy="96" r="24" fill="#eaf1fb" stroke="#b9c8df" stroke-width="1.5"/>
+    <circle cx="${rx.toFixed(1)}" cy="${ry.toFixed(1)}" r="10" fill="${conn ? "#007aff" : "#94a3b8"}"/>
+    <circle cx="222" cy="70" r="10" fill="${col(4, "#2563eb")}"/><text x="222" y="74" fill="${txtCol(4)}" font-size="10" font-weight="700" text-anchor="middle">Y</text>
+    <circle cx="201" cy="91" r="10" fill="${col(3, "#7c3aed")}"/><text x="201" y="95" fill="${txtCol(3)}" font-size="10" font-weight="700" text-anchor="middle">X</text>
+    <circle cx="243" cy="91" r="10" fill="${col(1, "#d97706")}"/><text x="243" y="95" fill="${txtCol(1)}" font-size="10" font-weight="700" text-anchor="middle">B</text>
+    <circle cx="222" cy="112" r="10" fill="${col(0, "#16a34a")}"/><text x="222" y="116" fill="${txtCol(0)}" font-size="10" font-weight="700" text-anchor="middle">A</text>
     <text x="190" y="178" fill="${conn ? "#15803d" : "#be123c"}" font-size="12.5" font-weight="700" text-anchor="middle">${conn ? (gp.name || "手柄在线") : "未检测到手柄 · 断连时将立即关闭电机使能"}</text>
   `;
 }

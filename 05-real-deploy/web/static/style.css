@@ -500,6 +500,41 @@ details > summary { cursor: pointer; font-weight: 650; color: #165798; }
   font-size: 13.5px;
   font-weight: 700;
 }
+.motion-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
+  gap: 8px;
+}
+.motion-btn {
+  justify-content: space-between;
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 8px 11px;
+}
+.motion-btn:hover:not(:disabled) {
+  background: #ffffff;
+  border-color: rgba(0, 122, 255, 0.45);
+}
+.motion-btn.active {
+  background: linear-gradient(180deg, #1a8cff 0%, #0070f3 100%);
+  color: #ffffff;
+  border-color: #0062d6;
+  box-shadow: 0 4px 12px rgba(0, 112, 243, 0.25);
+}
+.dpad-tag {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(0, 122, 255, 0.14);
+  color: #0056b3;
+}
+.motion-btn.active .dpad-tag {
+  background: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
 @media (max-width: 1200px) {
   .layout, .grid-2, .grid-l2, .gp-wrap, .render-trio { grid-template-columns: minmax(0, 1fr); }
   .main, .glass-card, .sidebar { min-width: 0; }
