@@ -1575,8 +1575,13 @@ class StandaloneViserViewer:
         info = self.env.active_ground_contact_summary()
         ref = info["target_solref"]
         imp = info["target_solimp"]
-        if info["matches_target"] is True:
-            badge = f'<span style="color:#2b8a3e;font-weight:600">已生效 ({info["n_contacts"]}点)</span>'
+        mu_applied = info["applied_friction"]
+        mu_str = f"{info['target_friction']:.2f}" if mu_applied is None else f"{mu_applied:.2f}"
+        prio_str = f"prio {info['ground_priority']}&gt;{info['max_robot_priority']}"
+        if not info["priority_ok"]:
+            badge = '<span style="color:#e03131;font-weight:600">优先级异常!</span>'
+        elif info["matches_target"] is True:
+            badge = f'<span style="color:#2b8a3e;font-weight:600">摩擦+刚度均已生效 ({info["n_contacts"]}点)</span>'
         elif info["matches_target"] is False:
             badge = '<span style="color:#e03131;font-weight:600">参数未命中接触点!</span>'
         else:
@@ -1588,7 +1593,8 @@ class StandaloneViserViewer:
         )
         return (
             '<div style="font-size:11px;line-height:1.5;opacity:0.92">'
-            f'<div>状态：{badge} · 穿透 {info["max_penetration_mm"]:.2f} mm · dt={info["sim_dt_ms"]:.2g}ms</div>'
+            f'<div>状态：{badge} · {prio_str}</div>'
+            f'<div>μ={mu_str} · 穿透 {info["max_penetration_mm"]:.2f} mm · dt={info["sim_dt_ms"]:.2g}ms</div>'
             f'<div><code>solref=({ref[0]:.4g}, {ref[1]:.3g})</code></div>'
             f'<div><code>solimp=({imp[0]:.3g}, {imp[1]:.3g}, {imp[2]*1000:.2g}mm)</code></div>'
             f"{warn}"

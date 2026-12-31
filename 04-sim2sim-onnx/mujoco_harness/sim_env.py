@@ -174,13 +174,29 @@ class StandaloneMuJoCoEnv:
                 raise RuntimeError(f"Missing sensor {sname!r} in scene.xml")
             self._sensor_adr[sname] = (int(self.model.sensor_adr[sid]), int(self.model.sensor_dim[sid]))
 
-        # Ground geom IDs for live friction & contact compliance overrides
+        # Ground geom IDs for live friction & contact compliance overrides.
+        # Enforce ground priority strictly greater than all robot collision geoms
+        # so BOTH ground friction and ground solref/solimp govern every ground contact.
         self.ground_ids = [
             i
             for i in range(self.model.ngeom)
             if int(self.model.geom_bodyid[i]) == 0
             and (self.model.geom_contype[i] or self.model.geom_conaffinity[i])
         ]
+        self.robot_collision_ids = [
+            i
+            for i in range(self.model.ngeom)
+            if int(self.model.geom_bodyid[i]) > 0
+            and (self.model.geom_contype[i] or self.model.geom_conaffinity[i])
+        ]
+        self._max_robot_priority = (
+            max(int(self.model.geom_priority[i]) for i in self.robot_collision_ids)
+            if self.robot_collision_ids
+            else 0
+        )
+        self._required_ground_priority = max(2, self._max_robot_priority + 1)
+        if self.ground_ids:
+            self.model.geom_priority[self.ground_ids] = self._required_ground_priority
         self.ground_friction = float(self.model.geom_friction[self.ground_ids[0], 0]) if self.ground_ids else 0.8
         self.orig_ground_solref = (
             self.model.geom_solref[self.ground_ids[0]].copy()
@@ -266,13 +282,26 @@ class StandaloneMuJoCoEnv:
             "verified_bam_servos": checked_bam,
         }
 
+    def _ensure_ground_priority(self) -> None:
+        """Keep ground geom priority strictly above all robot collision geoms."""
+        if not self.ground_ids:
+            return
+        max_robot = (
+            max(int(self.model.geom_priority[i]) for i in self.robot_collision_ids)
+            if self.robot_collision_ids
+            else 0
+        )
+        self._max_robot_priority = max_robot
+        self._required_ground_priority = max(2, max_robot + 1)
+        self.model.geom_priority[self.ground_ids] = self._required_ground_priority
+
     def set_ground_friction(self, mu: float) -> None:
         if not math.isfinite(mu) or mu < 0.0 or not self.ground_ids:
             return
         mu = float(min(max(mu, 0.0), 3.0))
         self.model.geom_friction[self.ground_ids, 0] = mu
-        # Ensure ground priority wins contact mixing.
-        self.model.geom_priority[self.ground_ids] = 2
+        # Ensure ground priority strictly wins contact mixing for friction + solref/solimp.
+        self._ensure_ground_priority()
         self.ground_friction = mu
 
     def set_ground_contact(
@@ -334,7 +363,7 @@ class StandaloneMuJoCoEnv:
         if self.ground_ids:
             self.model.geom_solref[self.ground_ids] = ref
             self.model.geom_solimp[self.ground_ids] = imp
-            self.model.geom_priority[self.ground_ids] = 2
+            self._ensure_ground_priority()
         self.ground_solref = ref
         self.ground_solimp = imp
         self.contact_profile_name = profile_name or self._match_contact_profile(ref, imp)
@@ -362,13 +391,29 @@ class StandaloneMuJoCoEnv:
         )
 
     def active_ground_contact_summary(self) -> dict[str, Any]:
-        """Inspect live MuJoCo ground contacts to verify solref/solimp took effect."""
+        """Inspect live MuJoCo ground contacts to verify friction, solref, and solimp took effect."""
         ground_set = set(self.ground_ids)
+        ground_prio = (
+            min(int(self.model.geom_priority[i]) for i in self.ground_ids)
+            if self.ground_ids
+            else -1
+        )
+        max_robot_prio = (
+            max(int(self.model.geom_priority[i]) for i in self.robot_collision_ids)
+            if self.robot_collision_ids
+            else -1
+        )
+        priority_ok = bool(
+            self.ground_ids and int(self.model.npair) == 0 and ground_prio > max_robot_prio
+        )
         n_contacts = 0
         max_pen_mm = 0.0
+        applied_friction: float | None = None
         applied_ref: np.ndarray | None = None
         applied_imp: np.ndarray | None = None
-        all_match = True
+        friction_match = True
+        solref_match = True
+        solimp_match = True
         for i in range(int(self.data.ncon)):
             c = self.data.contact[i]
             if int(c.geom1) in ground_set or int(c.geom2) in ground_set:
@@ -377,24 +422,36 @@ class StandaloneMuJoCoEnv:
                 if pen > max_pen_mm:
                     max_pen_mm = pen
                 if applied_ref is None:
+                    applied_friction = float(c.friction[0])
                     applied_ref = np.asarray(c.solref, dtype=np.float64).copy()
                     applied_imp = np.asarray(c.solimp, dtype=np.float64).copy()
-                if not (
-                    np.allclose(c.solref, self.ground_solref, atol=1e-5)
-                    and np.allclose(c.solimp, self.ground_solimp, atol=1e-5)
-                ):
-                    all_match = False
+                if not math.isclose(float(c.friction[0]), self.ground_friction, rel_tol=1e-5, abs_tol=1e-5):
+                    friction_match = False
+                if not np.allclose(c.solref, self.ground_solref, atol=1e-5):
+                    solref_match = False
+                if not np.allclose(c.solimp, self.ground_solimp, atol=1e-5):
+                    solimp_match = False
+        all_match = priority_ok and friction_match and solref_match and solimp_match
         timestep_warning = bool(
             self.ground_solref[0] > 0.0 and self.ground_solref[0] < 2.0 * self.sim_dt - 1e-9
         )
         return {
             "profile": self.contact_profile_name,
+            "target_friction": float(self.ground_friction),
             "target_solref": self.ground_solref.tolist(),
             "target_solimp": self.ground_solimp.tolist(),
+            "ground_priority": ground_prio,
+            "max_robot_priority": max_robot_prio,
+            "npair": int(self.model.npair),
+            "priority_ok": priority_ok,
             "n_contacts": n_contacts,
             "max_penetration_mm": max_pen_mm,
+            "applied_friction": applied_friction,
             "applied_solref": None if applied_ref is None else applied_ref.tolist(),
             "applied_solimp": None if applied_imp is None else applied_imp.tolist(),
+            "friction_matches": (friction_match if n_contacts > 0 else None),
+            "solref_matches": (solref_match if n_contacts > 0 else None),
+            "solimp_matches": (solimp_match if n_contacts > 0 else None),
             "matches_target": (all_match if n_contacts > 0 else None),
             "timestep_warning": timestep_warning,
             "sim_dt_ms": self.sim_dt * 1000.0,

@@ -1,0 +1,568 @@
+# =============================================================================
+# Pikachu V0385 Biped — V6 Long-Run Training Configuration (4090 Full Run)
+# =============================================================================
+# 设计目标：
+#   1. 彻底解决 V5/V5.1/V5.2/V5.4 暴露的四大痛点：
+#      (a) 低速起步大跨步踉跄 & 软底/软地弹性失稳
+#      (b) 中高速前进上不去 (0.50 m/s -> 0.18 m/s) 与甩头代偿 (16~23 deg)
+#      (c) 63 个补丁奖励项互相拉扯、速度段硬截断断崖
+#      (d) 后退膝部目标角单步跳变 (60.6 deg) 与低速冻结
+#   2. 严格保持部署契约：Actor 15 帧纯本体历史栈 (78×15=1170D, 0.30s @ 50Hz) -> 23D 目标角
+#      (与 04-sim2sim-onnx/policy_core 与 05-real-deploy C++ 后端 term-major 历史环原生 100% 兼容)
+#   3. 步频步幅全面自适应：取消固定步频与小步惩罚，改用符合本机倒立摆常数 (~0.15s) 的宽平台悬空带 + 动态捕获点释放
+#   4. 引入物理细化步长 (2.5 ms) + 脚底/地面接触刚度耦合 DR + 足底微倾角 DR
+# =============================================================================
+
+schema_version: 1
+recipe_id: v6_longrun_biped
+mode: biped
+base_task: Mjlab-Velocity-Flat-Pikachu-V0385-Biped-PaceV51-Deployable
+
+# -----------------------------------------------------------------------------
+# 1. 部署契约与硬件 SSOT（不可破坏）
+# -----------------------------------------------------------------------------
+contract:
+  robot_model: pikachu_v0385
+  assembly_version: v0385-body01-head-on-tail-tip-off
+  total_mass_kg: 11.832979
+  pace_json: 03-model-bridge/imported/v0385_pace_v5_1/pace_v5.json
+  control_freq_hz: 50
+  actor_single_frame_dim: 78
+  actor_history_length: 15       # 15 帧 = 0.30 s 历史窗口（完整覆盖 1 次支撑-落脚弹性瞬态）
+  actor_history_layout: term_major  # [term0(t-14..t), term1(t-14..t), ...]，与 mjlab/Sim2Sim/C++ 完全一致
+  actor_obs_dim: 1170            # 78 * 15 = 1170
+  action_dim: 23
+  zero_encoder_bias: true
+  deployable_proprioceptive_only: true
+  forbidden_actor_terms:
+    - base_lin_vel
+    - height_scan
+    - foot_height
+    - foot_air_time
+    - foot_contact
+    - foot_contact_forces
+    - stand_hold
+    - contact_compliance
+  arm_yaw_deploy_override:
+    joints: [left_arm_yaw_joint, right_arm_yaw_joint]
+    kp: 7.0
+    kd: 0.35
+    effort_limit_nm: 5.0
+
+# -----------------------------------------------------------------------------
+# 2. 物理仿真环境配置（细化步长以保证软接触数值收敛）
+# -----------------------------------------------------------------------------
+sim:
+  # 从 5.0 ms 升级为 2.5 ms，保证所有接触时间常数 tau >= 2*dt (5 ms)，彻底消除 5 ms 假大跨步
+  physics_dt_s: 0.0025
+  decimation: 8           # 8 * 2.5 ms = 20 ms -> 严格保持 50 Hz 策略控制频率
+  step_dt_s: 0.02
+  episode_length_s: 24.0  # 长于 V5.1 的 20 s，覆盖完整“站立->斜坡起步->稳态->急停->受推回稳”
+  mujoco:
+    solver: newton
+    iterations: 12        # 比 V5.1 (10) 略增，保证软接触多点求解精度
+    ls_iterations: 24     # 比 V5.1 (20) 略增
+    nconmax: 96
+    njmax: 400
+    contact_sensor_maxmatch: 128
+  nan_guard:
+    enabled: true
+  terrain:
+    # 默认平地 + 课程中引入轻微微坡/起伏（或优先靠足底微倾角 + 接触刚度 DR 在平地上零开销实现）
+    type: plane
+    terrain_priority: 0   # 保持低于脚底胶囊 priority=1，确保脚底胶囊 solref/solimp/friction 主导接触
+    foot_capsule_priority: 1
+    ankle_mesh_collision_enabled: false
+
+# -----------------------------------------------------------------------------
+# 3. 观测空间（非对称 Actor-Critic）
+# -----------------------------------------------------------------------------
+observations:
+  actor:
+    history_length: 15           # 0.30 s 历史栈：在线隐式辨识足底/地面刚度、打滑、延迟、质心偏移与步态相位
+    flatten_history_dim: true    # term-major 展平，兼容 pace_v3.deployable_biped_augmentation 与 C++ policy_stack
+    concatenate: true
+    terms:
+      base_ang_vel:       {dim: 3,  noise_uniform: [-0.20, 0.20]}
+      projected_gravity:  {dim: 3,  noise_uniform: [-0.05, 0.05], imu_static_tilt_bias_deg: 2.0}
+      joint_pos:          {dim: 23, noise_uniform: [-0.01, 0.01]}
+      joint_vel:          {dim: 23, noise_uniform: [-1.50, 1.50]}
+      actions:            {dim: 23, noise_uniform: null}
+      command:            {dim: 3,  noise_uniform: null}
+  critic:
+    history_length: 1            # Critic 已有完备特权马尔可夫状态，保持单帧降低估值方差与显存开销
+    concatenate: true
+    # 在原有特权观测基础上，补充当前环境物理隐变量（仅 Critic 可见，显著降低宽 DR 方差）
+    terms:
+      - base_lin_vel
+      - base_ang_vel
+      - projected_gravity
+      - joint_pos
+      - joint_vel
+      - actions
+      - command
+      - foot_height
+      - foot_air_time
+      - foot_contact
+      - foot_contact_forces
+      - stand_hold
+      - privileged_contact_params   # 新增建议：[solref_tau, solref_zeta, solimp_d0, solimp_dw, foot_mu] (5D)
+      - privileged_base_com_delta   # 新增建议：base_link CoM 偏移 (3D)
+
+# -----------------------------------------------------------------------------
+# 4. 动作空间与软限位（严格对齐 configs/robot_topology.yaml）
+# -----------------------------------------------------------------------------
+actions:
+  joint_pos:
+    use_default_offset: true
+    clip_actions: 6.0
+    scale:
+      ".*_hip_pitch_joint": 0.50
+      ".*_knee_joint": 0.50
+      ".*_hip_roll_joint": 0.20
+      ".*_hip_yaw_joint": 0.20
+      ".*_ankle_joint": 0.35
+      ".*_arm_pitch_joint": 0.35
+      ".*_arm_roll_joint": 0.30
+      ".*_arm_yaw_joint": 0.20
+      ".*_elbow_joint": 0.30
+      "head_.*_joint": 0.20      # 从 0.25 略收紧至 0.20，配合头部惩罚根治 16~23 deg 甩头代偿
+      "tail_pitch_joint": 0.25
+      "tail_yaw_joint": 0.00
+  soft_limits_rad:
+    left_hip_roll_joint:  [-0.0873,  0.2443]
+    right_hip_roll_joint: [-0.2443,  0.0873]
+    left_knee_joint:      [-0.4363,  1.3963]
+    right_knee_joint:     [-1.3963,  0.4363]
+    left_ankle_joint:     [-0.6981,  0.9599]
+    right_ankle_joint:    [-0.9599,  0.6981]
+    head_pitch_joint:     [-0.7854,  0.1745]
+    head_roll_joint:      [-0.1745,  0.2094]
+    head_yaw_joint:       [-0.6981,  0.6981]
+
+# -----------------------------------------------------------------------------
+# 5. 指令采样器（对齐 configs/deploy/gamepad_velocity.yaml，消除中高速断点）
+# -----------------------------------------------------------------------------
+command_sampler:
+  resampling_time_range_s: [3.0, 8.0]
+  # 完整目标速度包络（按本次长训指定 vx ∈ [-0.30, +0.40]，重点强化低速行走与起步姿态）
+  target_ranges:
+    lin_vel_x: [-0.30, 0.40]
+    lin_vel_y: [-0.30, 0.30]
+    ang_vel_z: [-0.45, 0.45]
+  buckets:
+    standing_frac: 0.20          # 20% 纯静立抗推
+    low_speed_omni_frac: 0.30    # 30% 全向低速 (0.04 ~ 0.16 m/s, yaw 0.10 ~ 0.32 rad/s)
+    full_speed_omni_frac: 0.15   # 15% 中高速全向（含复合前进+转向，防止速度断层）
+    structured_rehearsal_frac: 0.35  # 35% 站->起步->保持->停稳 专项演练
+  rehearsal_profiles:
+    cycle_s: 7.5
+    stand_prefix_s: 1.5
+    modes:
+      gamepad_ramp_0p8s: 0.40    # 0.80 s 线性梯形斜坡（精确匹配 gamepad_velocity.yaml）
+      short_nudge_0p2s:  0.25    # 0.18~0.25 s 短推轻点起步（直接复现实机 102.05 s 踉跄工况）
+      step_start:        0.20    # 阶跃起步
+      stop_and_hold:     0.15    # 行进中急松杆归零停稳
+    speed_tables:
+      fwd: [0.04, 0.06, 0.08, 0.11, 0.15, 0.22, 0.30, 0.40]
+      bwd: [-0.05, -0.08, -0.12, -0.18, -0.24, -0.30]
+      lat: [0.06, 0.10, 0.15, 0.22, 0.30]
+      yaw: [0.12, 0.20, 0.30, 0.40]
+
+# -----------------------------------------------------------------------------
+# 6. 奖励函数重构（从 63 项精简为 30 个正交核心项，全面消除硬截断与多重计费）
+# -----------------------------------------------------------------------------
+rewards:
+  # --- A. 全速域速度跟踪（粗核 + 细核无缝叠加，取消 0.25 m/s 硬截断！） ---
+  track_lin_vel_coarse:
+    weight: 2.2
+    params: {std: 0.22}
+    note: "全速域主牵引，保证 0.30~0.50 m/s 仍有强梯度"
+  track_lin_vel_fine:
+    weight: 2.0
+    params: {std: 0.065, speed_taper: "smooth_sigmoid(0.30, width=0.10)"}
+    note: "低速精细跟踪，平滑衰减而非 0.25 m/s 阶跃截断"
+  track_ang_vel_coarse:
+    weight: 2.0
+    params: {std: 0.38}
+  track_ang_vel_fine:
+    weight: 1.4
+    params: {std: 0.12}
+  omni_progress_deficit:
+    weight: -2.8
+    params: {min_lin: 0.03, max_lin: 0.55, min_yaw: 0.06, max_yaw: 0.45}
+    note: "合并原 command_progress_deficit + backward_speed_deficit + omni_low_speed_deficit，全速域防冻"
+  straight_orth_drift:
+    weight: -1.0
+    params: {lat_scale: 0.08, yaw_scale: 0.35}
+    note: "合并原 forward_straight + straight_travel + backward_straight，保持前后直行不跑偏"
+
+  # --- B. 真正自适应的步频与步幅（取消固定步频与强制长步，适配短腿倒立摆常数 ~0.15s 与软足底） ---
+  adaptive_air_time_band:
+    weight: 2.0
+    params:
+      # 宽平台奖励（band-pass plateau）：悬空时间落在 [t_lo(v), t_hi(v)] 内即得满分 1.0，区间内零偏置！
+      # 允许策略在软脚垫/低摩擦/低速下自主加快步频走轻短步，在硬地高速下自然拉长步幅
+      low_speed_band_s: [0.08, 0.16]    # 低速/起步：允许 3~4 Hz 轻快稳定小步（匹配 sqrt(L/g) ≈ 0.15 s）
+      high_speed_band_s: [0.12, 0.22]   # 中高速 (>=0.40 m/s)：自然放宽至 0.22 s，不再强逼 0.28 s 慢大步
+      speed_ref_mps: 0.40
+      falloff_std_s: 0.05
+    note: "替代原高斯尖峰 alternating_air_time，步频随地面软硬、摩擦与速度自主涌现"
+  anti_chatter_air_floor:
+    weight: -0.6
+    params: {min_air_s: 0.05, std_s: 0.025}
+    note: "仅防 50 Hz 贴地微颤，不再惩罚 0.08~0.16 s 的快速稳态小步（彻底取消旧版 0.18 s 强制大步）"
+  adaptive_foot_clearance:
+    weight: -2.2
+    params: {h_lo_m: 0.012, h_hi_m: 0.024, speed_ref_mps: 0.40, deadzone_m: 0.005}
+    note: "带 5 mm 死区的轻柔和抬脚，低速可贴地轻迈 1.2 cm，高速自然抬至 2.4 cm"
+  excess_foot_height:
+    weight: -1.0
+    params: {max_height_m: 0.028, scale_m: 0.02, backward_multiplier: 2.0}
+    note: "压制后退高抬腿"
+  capture_aware_stride_envelope:
+    weight: -1.4
+    params:
+      # 柔性步幅上界（区间内完全自由，让步频/步幅按能耗与接触稳定性自适应折中）
+      # 且当机身倾斜或受推失衡时自动释放为 0，绝不阻碍迈大步自救
+      stride_soft_cap_base_m: 0.050
+      stride_soft_cap_vx_slope_s: 0.30   # 0.10 m/s -> 8.0 cm; 0.30 m/s -> 14.0 cm; 0.50 m/s -> 20.0 cm
+      stride_soft_cap_vy_slope_s: 0.18
+      overshoot_margin_mps: 0.045
+      startup_window_s: 1.5
+      emergency_tilt_release_deg: 10.0
+      emergency_ang_vel_release_rad_s: 1.0
+    note: "只防无谓猛冲，不绑死步幅；配合 15 帧历史在软垫上自动收步、在硬地自然放开"
+  mechanical_power_efficiency:
+    weight: -0.004
+    params: {metric: "sum(|tau * dq|)", normalize_by_bw: true}
+    note: "温和机械功率正则：促使步频与步幅按真实物理能耗自然匹配当前速度与地面刚度"
+  foot_slip:
+    weight: -0.30
+    params: {contact_force_threshold_n: 5.0}
+    note: "配合 15 帧历史与软接触/低摩擦 DR，促使打滑时自动缩短步幅、加快换脚"
+  flight_phase_penalty:
+    weight: -2.0
+    note: "严禁双脚同时离地跳跑"
+  soft_landing_combined:
+    weight: -1.6
+    params: {force_threshold_n: 155.0, vel_threshold_mps: 0.18, backward_multiplier: 2.0}
+    note: "轻柔落脚：避免砸向软 TPU 足底引发压缩反弹与机身前栽"
+  stance_width_and_foot_yaw:
+    weight: -0.5
+    params: {min_width_m: 0.11, max_width_m: 0.21, foot_yaw_deadzone_rad: 0.04}
+
+  # --- C. 机身姿态、头部约束与静立抗推 ---
+  upright:
+    weight: 1.2
+    params: {std: 0.40}
+  base_height_and_vz:
+    weight: -0.6
+    params: {target_z_m: 0.225, vz_weight: 0.8}
+  body_ang_vel:
+    weight: -0.12
+  pose_regularization:
+    weight: 0.9
+    params: {std_standing: 0.06, std_walking_scale: 1.0}
+  head_stabilize:
+    weight: -2.2
+    params:
+      # 统一头部约束，彻底消除 V5.1 用 16~23 deg 甩头代偿走路的病态策略
+      pitch_scale_rad: 0.14      # ~8 deg 以上迅速惩罚
+      roll_scale_rad: 0.12
+      yaw_scale_rad: 0.15
+      target_scale_rad: 0.16
+      vel_weight: 0.18
+      action_rate_weight: 0.60
+      stand_multiplier: 1.8
+  arm_position_window:
+    weight: -1.8
+    params:
+      bounds_degrees: [[-10, 10], [45, 53], [-5, 5], [0, 10], [-10, 10], [-53, -45], [-5, 5], [-10, 0]]
+  stand_hold_anchor:
+    weight: -1.8
+    params:
+      # 合并原 8 个 hold_* 项为统一抗推自适应锚定，带 4.5 deg 矢状面 CoM 适配死区
+      xy_weight: 1.0
+      height_weight: 1.5
+      ori_weight: 0.9
+      posture_deadzone_deg: 4.5
+      base_motion_weight: 0.9
+      foot_motion_weight: 1.0
+      support_weight: 2.5
+      push_relax_by_risk: true
+  recover_balance:
+    weight: -2.0
+    note: "受推后快速回稳核心项（保留 V5 满分抗推能力）"
+
+  # --- D. 硬件安全、平滑与存活 ---
+  action_rate_l2:
+    weight: -0.22
+  action_acc_l2:
+    weight: -0.025
+  leg_target_step_jump:
+    weight: -2.5
+    params:
+      joints: [".*_hip_pitch_joint", ".*_hip_roll_joint", ".*_knee_joint", ".*_ankle_joint"]
+      max_delta_q_des_deg_per_step: 12.0   # 20 ms 内超过 12 deg 目标跳变即惩罚（根治 V5.4 60.6 deg 膝部跳变）
+  soft_limit_and_torque_margin:
+    weight: -1.0
+    params: {q_des_margin_rad: 0.08, torque_threshold_frac: 0.85}
+    note: "合并原 dof_pos_limits + soft_limit_target + torque_soft_limit + torque_margin"
+  self_collision_and_tail_contact:
+    weight: -2.0
+    params: {arm_leg_clearance_m: 0.01, force_threshold_n: 1.0}
+  alive:
+    weight: 1.0
+  fall_termination_penalty:
+    weight: -250.0
+    note: "相比旧版 -2500.0 降至 -250.0，避免宽 DR + 强推初期 Critic Value Loss 爆炸"
+
+# -----------------------------------------------------------------------------
+# 7. 域随机化（DR）矩阵 — 完整实机失配 + 新增足底/地面弹性与微倾角 DR
+# -----------------------------------------------------------------------------
+domain_randomization:
+  # 7.1 ★ 新增：足底/地面接触刚度耦合 DR（调用 mjlab dr.geom_contact_profiles）
+  foot_contact_compliance:
+    func: mjlab.envs.mdp.dr:geom_contact_profiles
+    mode: reset                  # 每个 episode 重抽，左右脚 10 根胶囊共享
+    asset_cfg:
+      name: robot
+      geom_names: ["(left|right)_foot[1-5]_collision"]
+    shared_random: true
+    verify_priority: true        # 强制断言脚底 priority > 地面 priority，绝不静默失效
+    # 实测 pad_measurements.csv 完成后直接替换此表；当前 5 档均满足 tau >= 2*dt (5ms) 且 0 悬空
+    stage1_profiles:
+      # Stage 1 (15%~45%): 温和 3 档（已在 tpu_profiles.py 通过 72 次跨步长验证）
+      - {name: nominal, weight: 0.50, solref: [0.020, 1.00], solimp: [0.90, 0.95, 0.001, 0.5, 2.0]}
+      - {name: stiff,   weight: 0.25, solref: [0.014, 0.95], solimp: [0.94, 0.98, 0.001, 0.5, 2.0]}
+      - {name: soft,    weight: 0.25, solref: [0.026, 1.05], solimp: [0.82, 0.90, 0.0015, 0.5, 2.0]}
+    stage2_full_profiles:
+      # Stage 2~3 (45%~100%): 5 档全覆盖（硬瓷砖 -> 标准 -> TPU软垫 -> 软胶垫/地毯 -> 高阻尼软地）
+      - {name: hard_tile,   weight: 0.15, solref: [0.010, 0.90], solimp: [0.95, 0.99, 0.001,  0.5, 2.0]}
+      - {name: nominal,     weight: 0.30, solref: [0.020, 1.00], solimp: [0.90, 0.95, 0.001,  0.5, 2.0]}
+      - {name: tpu_medium,  weight: 0.25, solref: [0.026, 1.05], solimp: [0.78, 0.88, 0.002,  0.5, 2.0]}
+      - {name: soft_mat,    weight: 0.20, solref: [0.034, 1.15], solimp: [0.65, 0.80, 0.003,  0.5, 2.0]}
+      - {name: damped_soft, weight: 0.10, solref: [0.042, 1.35], solimp: [0.55, 0.75, 0.004,  0.5, 2.0]}
+
+  # 7.2 ★ 新增：足底等效微倾角 DR（模拟脚垫前后边缘压陷不均与微小地面不平）
+  foot_sole_tilt:
+    func: mjlab.envs.mdp.dr:geom_quat
+    mode: reset
+    asset_cfg:
+      name: robot
+      geom_names: ["(left|right)_foot[1-5]_collision"]
+    roll_range_deg: [-1.2, 1.2]
+    pitch_range_deg: [-1.8, 1.8]   # 覆盖实机 1.5°~1.9° 等效足底倾角与坡度失配
+    yaw_range_deg: [0.0, 0.0]
+
+  # 7.3 地面/脚底摩擦 DR（保留 V5 宽范围，强制校验脚底 priority > 地面 priority）
+  foot_friction:
+    func: mjlab.envs.mdp.dr:geom_friction
+    mode: reset                    # 改为 reset 重抽（比 startup 多样性更高）
+    asset_cfg: {name: robot, geom_names: ["(left|right)_foot[1-5]_collision"]}
+    ranges: [0.30, 1.25]
+    shared_random: true
+    verify_priority: true
+
+  # 7.4 质量 / 质心 / 惯量 DR（完整继承 V5 实机失配包络）
+  base_com_inertia:
+    func: mjlab.envs.mdp.dr:pseudo_inertia
+    mode: startup
+    body: base_link
+    alpha_range: [-0.045, 0.045]   # ~0.91x .. 1.09x 质量与惯量
+    d_range: [-0.07, 0.07]
+    t1_range: [-0.040, 0.055]      # X 质心 -4.0 .. +5.5 cm
+    t2_range: [-0.025, 0.025]      # Y 质心 ±2.5 cm
+    t3_range: [-0.020, 0.020]      # Z 质心 ±2.0 cm
+  head_com_inertia:
+    func: mjlab.envs.mdp.dr:pseudo_inertia
+    mode: startup
+    body: head_yaw_link
+    alpha_range: [-0.05, 0.08]
+    d_range: [-0.08, 0.08]
+    t1_range: [-0.015, 0.020]
+    t2_range: [-0.012, 0.012]
+    t3_range: [-0.012, 0.018]
+  limb_mass_inertia:
+    func: mjlab.envs.mdp.dr:pseudo_inertia
+    mode: startup
+    alpha_range: [-0.045, 0.045]
+    d_range: [-0.05, 0.05]
+    t_range: [-0.005, 0.005]
+  tail_root_mass:
+    func: mjlab.envs.mdp.dr:pseudo_inertia
+    mode: startup
+    body: tail_pitch_link
+    alpha_range: [-2.30, 0.09]     # 覆盖无尾 (0.01x) 到装尾 (1.20x)
+
+  # 7.5 关节动力学、PD 增益与踝部柔度等效 DR
+  pace_joint_friction:
+    mode: startup
+    scale_range: [0.55, 1.85]
+    shared_random: false
+  pace_joint_damping:
+    mode: startup
+    scale_range: [0.60, 2.00]
+    shared_random: false
+  pace_pd_gains:
+    mode: startup
+    kp_scale_range: [0.88, 1.12]
+    kd_scale_range: [0.85, 1.25]
+    # 踝关节适当放宽下界至 0.72x，与接触刚度一起覆盖踝部结构柔度与传动弹性
+    ankle_kp_scale_range: [0.72, 1.12]
+
+  # 7.6 ★ 修复：通信与驱动延迟每回合显式重抽（按 sim_dt=2.5 ms 换算 tick 数）
+  actuator_lag_ticks_at_2p5ms:
+    reset_resample_every_episode: true
+    legs_hip_knee_ankle: [0, 16]   # 0 ~ 40 ms
+    arms_elbow:          [0, 12]   # 0 ~ 30 ms
+    head_pitch:          [0, 24]   # 0 ~ 60 ms（含 1.0° 齿隙相位滞后覆盖）
+    head_roll_yaw:       [4, 48]   # 10 ~ 120 ms
+
+  # 7.7 传感器偏差与外部扰动
+  imu_tilt_bias:
+    mode: reset
+    max_deg: 2.0
+  reset_pose_bank:
+    mode: reset
+    type: shifted_com_and_split_stance_bank
+    tiers_deg: [0.4, 1.4, 2.6]
+    split_stance_deg: [0.0, 3.0, 6.0]
+  stand_impulse:
+    mode: interval
+    interval_range_s: [1.8, 3.5]
+    dv_tiers_mps: [0.05, 0.13, 0.22]
+    ang_tiers_rad_s: [0.08, 0.20, 0.35]
+  push_robot:
+    mode: interval
+    interval_range_s: [1.5, 3.5]
+    velocity_range:
+      x: [-0.45, 0.45]
+      y: [-0.45, 0.45]
+      z: [-0.25, 0.25]
+      roll: [-0.45, 0.45]
+      pitch: [-0.45, 0.45]
+      yaw: [-0.65, 0.65]
+  external_force_impulse:
+    mode: step
+    body: base_link
+    body_point_offset_m: [0.0, 0.0, 0.06]
+    force_xy_n: [-14.0, 14.0]
+    force_z_n: [-6.0, 6.0]
+    torque_nm: [-0.8, 0.8]
+    duration_s: [0.08, 0.24]
+    cooldown_s: [1.8, 4.2]
+
+# -----------------------------------------------------------------------------
+# 8. 终止条件
+# -----------------------------------------------------------------------------
+terminations:
+  time_out: {time_out: true}
+  fell_over: {time_out: false, limit_angle_deg: 70.0}
+  tail_ground_contact: {time_out: false, force_threshold_n: 1.0}
+
+# -----------------------------------------------------------------------------
+# 9. 四阶段长训课程设置（总计 10000 updates @ 4096 envs = 9.83e8 steps）
+# -----------------------------------------------------------------------------
+curriculum:
+  total_updates: 10000
+  stages:
+    - name: stage0_foundation
+      updates: [0, 1500]         # 0% ~ 15%
+      cmd_vel_scale: 0.70        # vx [-0.21, 0.28], 稳固站姿与全向轻步
+      disturbance_scale: 0.20
+      contact_dr_mode: nominal_only
+      foot_tilt_scale: 0.0
+      entropy_coef: 0.0040
+      notes: "先建立干净的双足直立、低摆幅头部与对称步态，避免初期被强推打崩"
+    - name: stage1_full_envelope
+      updates: [1500, 4500]      # 15% ~ 45%
+      cmd_vel_scale: 1.00        # 放开至完整 [-0.30, 0.40] + 0.8s斜坡/0.2s短推演练
+      disturbance_scale: 0.65
+      contact_dr_mode: stage1_3profiles
+      foot_tilt_scale: 0.50      # ±0.9° 俯仰微倾
+      entropy_coef: 0.0025
+      notes: "打通 -0.30~0.40 m/s 全速域，引入 3 档安全接触刚度 DR"
+    - name: stage2_full_hard_dr
+      updates: [4500, 8000]      # 45% ~ 80%
+      cmd_vel_scale: 1.00
+      disturbance_scale: 1.00
+      contact_dr_mode: stage2_5profiles
+      foot_tilt_scale: 1.00      # 全量 ±1.8° 俯仰 / ±1.2° 横滚微倾
+      entropy_coef: 0.0015
+      notes: "全量 5 档接触刚度(含软垫) + 全量 V5 宽 DR + 强推/扳手 + 每回合延迟重抽"
+    - name: stage3_polish
+      updates: [8000, 10000]     # 80% ~ 100%
+      cmd_vel_scale: 1.00
+      disturbance_scale: 1.00
+      contact_dr_mode: stage2_5profiles
+      foot_tilt_scale: 1.00
+      entropy_coef: 0.0008
+      lr_cap: 5.0e-5
+      notes: "收紧探索与学习率，精修零漂移静立、低速首步稳态、头部稳态与膝部平滑"
+
+# -----------------------------------------------------------------------------
+# 10. PPO 与网络超参数（4090 大 Batch 长训：4096 × 10000，每 1000 轮存 pt）
+# -----------------------------------------------------------------------------
+ppo:
+  seed: 42
+  num_envs: 4096                 # 4090 24GB（每 iter 98,304 steps）
+  num_steps_per_env: 24
+  max_iterations: 10000
+  save_interval: 1000
+  init_mode: from_scratch        # 15 帧历史 (1170D) 从头训，彻底摆脱旧局部最优
+  actor:
+    class_name: MLPModel
+    hidden_dims: [512, 256, 128] # 1170->512->256->128->23 (~766k MACs, CPU/C++ 推理 <0.25 ms)
+    activation: elu
+    obs_normalization: true
+    init_std: 0.80
+    std_type: scalar
+  critic:
+    class_name: MLPModel
+    hidden_dims: [512, 256, 128]
+    activation: elu
+    obs_normalization: true
+  algorithm:
+    class_name: PPO
+    optimizer: adam
+    learning_rate: 3.0e-4        # from_scratch 起始；adaptive KL 自动调节
+    schedule: adaptive
+    desired_kl: 0.01
+    gamma: 0.99
+    lam: 0.95
+    clip_param: 0.2
+    num_learning_epochs: 5
+    num_mini_batches: 4
+    value_loss_coef: 1.0
+    use_clipped_value_loss: true
+    max_grad_norm: 1.0
+    entropy_coef: 0.004          # 按 curriculum.stages 阶梯/线性退火至 0.001
+    normalize_advantage_per_mini_batch: false
+    symmetry:
+      data_augmentation_func: mjlab.tasks.velocity.config.pikachu_v038.pace_v3:deployable_biped_augmentation
+      use_data_augmentation: true
+      use_mirror_loss: true
+      mirror_loss_coeff: 0.05
+
+# -----------------------------------------------------------------------------
+# 11. 出厂验收门禁（全部达标才可进入 03-model-bridge 与实机试走）
+# -----------------------------------------------------------------------------
+evaluation_gates:
+  onnx_parity_max_abs_diff: 1.0e-5
+  stand_balance_2_nominal_pass_rate: 0.99     # >= 317/320
+  stand_balance_2_wide_dr_pass_rate: 0.98     # >= 314/320
+  stress_push_0p55_mps_pass_rate: 0.95        # >= 76/80
+  tracking_with_delay_and_soft_contact:
+    fwd_0p08_steady_mps: [0.065, 0.095]       # 杜绝低速退化
+    fwd_0p40_steady_mps: [0.33, 0.44]         # 杜绝高速上不去
+    bwd_m0p15_steady_mps: [-0.18, -0.12]
+    lat_0p20_steady_mps: [0.16, 0.24]
+    yaw_0p30_steady_rad_s: [0.22, 0.35]
+  gait_and_hardware_safety:
+    max_head_pitch_p2p_at_0p40_deg: 6.0       # 彻底告别 V5.1 16~23 deg 甩头
+    max_knee_q_des_step_jump_deg: 15.0        # 彻底告别 V5.4 60.6 deg 膝部跳变
+    nudge_0p11_first_step_p90_cm: 12.0        # 轻推首步可控不踉跄
+    soft_mat_contact_survival_rate: 0.98      # 在 soft_mat + 2.5ms 下跨 4 段实机指令零摔倒
+    sim2sim_4model_gate_chain_trips: 0        # 04-sim2sim-onnx 含 1° 头部齿隙全链 0 跳闸

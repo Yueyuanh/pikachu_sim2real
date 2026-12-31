@@ -1,0 +1,247 @@
+# =============================================================================
+# Pikachu V0385 Crawl — V6 Long-Run Training Configuration (4090 Full Run)
+# =============================================================================
+# 设计目标：
+#   1. 完整保留 V5.1 满分自恢复能力（Run 2 前倾死锁 100%、后抬前扑 100%、仰躺翻正 99%）
+#   2. 吸收 V5.4 经验：拉齐后退 (-0.15 m/s) 与侧移/转向跟踪，消除四足倒退偏慢
+#   3. 升级 2.5 ms 物理步长 + 全身/四肢接触刚度耦合 DR + 每回合延迟重抽
+#   4. 严格保持部署契约：Actor 15 帧纯本体历史栈 (80×15=1200D, 0.30s @ 50Hz) -> 23D 目标角
+# =============================================================================
+
+schema_version: 1
+recipe_id: v6_longrun_crawl
+mode: crawl
+base_task: Mjlab-Velocity-Flat-Pikachu-V0385-Crawl-PaceV51-Deployable
+
+contract:
+  robot_model: pikachu_v0385
+  assembly_version: v0385-body01-head-on-tail-tip-off
+  total_mass_kg: 11.832979
+  pace_json: 03-model-bridge/imported/v0385_pace_v5_1/pace_v5.json
+  control_freq_hz: 50
+  actor_single_frame_dim: 80
+  actor_history_length: 15       # 15 帧 = 0.30 s 历史栈，提升倒地识别、软地爬行与后退稳态
+  actor_history_layout: term_major
+  actor_obs_dim: 1200            # 80 * 15 = 1200
+  action_dim: 23
+  zero_encoder_bias: true
+  deployable_proprioceptive_only: true
+  arm_yaw_deploy_override:
+    joints: [left_arm_yaw_joint, right_arm_yaw_joint]
+    kp: 7.0
+    kd: 0.35
+    effort_limit_nm: 5.0
+
+sim:
+  physics_dt_s: 0.0025
+  decimation: 8
+  step_dt_s: 0.02
+  episode_length_s: 24.0
+  mujoco:
+    solver: newton
+    iterations: 12
+    ls_iterations: 24
+    nconmax: 256           # 保留 V5.1 全身翻滚碰撞上限
+    njmax: 1024
+    contact_sensor_maxmatch: 256
+  nan_guard:
+    enabled: true
+  collisions:
+    full_body_collision_expr: ".*_collision$"
+    structural_excludes: true
+    tail_pitch_range_deg: [-130.0, 15.0]
+    terrain_priority: 0
+    robot_geom_priority: 1
+
+observations:
+  actor:
+    history_length: 15
+    flatten_history_dim: true
+    concatenate: true
+    terms:
+      base_ang_vel:       {dim: 3,  func: heading_ang_vel, noise_uniform: [-0.20, 0.20]}
+      projected_gravity:  {dim: 3,  noise_uniform: [-0.05, 0.05], imu_static_tilt_bias_deg: 2.0}
+      joint_pos:          {dim: 23, noise_uniform: [-0.01, 0.01]}
+      joint_vel:          {dim: 23, noise_uniform: [-1.50, 1.50]}
+      actions:            {dim: 23, noise_uniform: null}
+      command:            {dim: 3,  noise_uniform: null}
+      crawl_phase:        {dim: 2,  noise_uniform: null}
+  critic:
+    history_length: 1
+    concatenate: true
+    extra_privileged_terms:
+      - privileged_contact_params
+      - privileged_base_com_delta
+
+actions:
+  joint_pos:
+    use_default_offset: true
+    clip_actions: 6.0
+    # 沿用 V5.1 扩程 action_scale（确保翻身/展臂全行程覆盖 LIMP_PRONE <-> CRAWL）
+    scale:
+      ".*_hip_pitch_joint": 0.75
+      ".*_hip_roll_joint": 0.25
+      ".*_hip_yaw_joint": 0.25
+      ".*_knee_joint": 0.65
+      ".*_ankle_joint": 0.50
+      ".*_arm_pitch_joint": 0.75
+      ".*_arm_roll_joint": 0.65
+      ".*_arm_yaw_joint": 0.65
+      ".*_elbow_joint": 0.70
+      "head_.*_joint": 0.35
+      "tail_pitch_joint": 0.25
+      "tail_yaw_joint": 0.00
+
+command_sampler:
+  # 对齐 configs/deploy/gamepad_velocity.yaml 并扩宽横移/转向包络以提升横移与转向灵敏度
+  target_ranges:
+    lin_vel_x: [-0.18, 0.35]
+    lin_vel_y: [-0.14, 0.14]     # 扩宽至 ±0.14 m/s（高于实机 ±0.08）拉高横移响应灵敏度
+    ang_vel_z: [-0.35, 0.35]     # 扩宽至 ±0.35 rad/s（高于实机 ±0.20）拉高转向灵敏度
+  buckets:
+    standing_frac: 0.15
+    forward_frac: 0.25
+    lateral_and_yaw_frac: 0.35   # 显式 35% 横移/原地转向专项演练
+    reverse_and_ramp_frac: 0.25  # 25% 后退 + 0.8 s 斜坡起停演练
+
+rewards:
+  # --- A. 自主恢复正向漏斗（全程生效，无前栽局部极小） ---
+  recovery_cosine_upright:    {weight: 3.5}
+  recovery_fine_upright:      {weight: 2.5}
+  recovery_oriented_height:   {weight: 3.0}
+  recovery_head_lift:         {weight: 1.8}
+  recovery_four_point:        {weight: 1.5, note: "仅在倒地恢复或静止时生效，避免限制步态交替"}
+  recovery_pose_funnel:       {weight: 1.2, note: "仅在恢复或静止时生效"}
+  crawl_healthy_bonus:        {weight: 4.0}
+  nose_down_deadlock:         {weight: -3.0}
+  crawl_orientation:          {weight: -1.5, clamped: true}
+  crawl_height:               {weight: -0.3, clamped: true}
+  fall_timeout_penalty:       {weight: -250.0}
+
+  # --- B. 全向爬行与步态质量（由 upright_gate 平滑门控，倒地时自动解锁） ---
+  track_linear_velocity:      {weight: 5.0, gated: upright}
+  linear_velocity_huber:      {weight: -0.8, gated: upright}
+  track_angular_velocity:     {weight: 2.6, gated: upright}
+  omni_crawl_deficit:         {weight: -2.8, gated: upright, note: "同时覆盖前进/后退(-0.15)/侧移(±0.08)/转向(±0.20)防冻"}
+  gait_contacts:              {weight: 1.5, gated: upright}
+  swing_height:               {weight: -0.5, gated: upright}
+  swing_air_time:             {weight: 0.3, gated: upright}
+  support_slip:               {weight: -14.0, gated: upright, note: "配合软接触略降至 -14，避免过度僵硬"}
+  foot_flat_and_sole_sym:     {weight: -0.5, gated: upright}
+  bilateral_and_phase_sym:    {weight: -1.0, gated: upright}
+  return_pose_and_hold:       {weight: -2.5, gated: upright, note: "静止回姿 18 关节 RMS < 2°"}
+  arm_yaw_safe_window:        {weight: -2.0, gated: upright}
+  arm_leg_interference:       {weight: -2.0, gated: upright}
+  head_look_up:               {weight: -3.0, gated: upright, min_gate: 0.2}
+
+  # --- C. 硬件安全与动作平滑 ---
+  action_rate_l2:             {weight: -0.04, note: "比 V5.1 (-0.025) 略加强，平滑关节目标"}
+  head_action_rate:           {weight: -0.45}
+  soft_limit_target:          {weight: -0.65}
+  torque_margin:              {weight: -0.30, threshold_frac: 0.85}
+  dof_pos_limits:             {weight: -2.0}
+  vertical_velocity:          {weight: -0.5}
+
+domain_randomization:
+  # 四足全部碰撞体耦合接触刚度 DR（覆盖肘/手/足触地弹性）
+  contact_compliance:
+    func: mjlab.envs.mdp.dr:geom_contact_profiles
+    mode: reset
+    asset_cfg: {name: robot, geom_names: [".*_collision$"]}
+    shared_random: true
+    verify_priority: true
+    profiles:
+      - {name: hard_tile,   weight: 0.15, solref: [0.012, 0.90], solimp: [0.95, 0.99, 0.001, 0.5, 2.0]}
+      - {name: nominal,     weight: 0.35, solref: [0.020, 1.00], solimp: [0.90, 0.95, 0.001, 0.5, 2.0]}
+      - {name: tpu_medium,  weight: 0.30, solref: [0.026, 1.05], solimp: [0.78, 0.88, 0.002, 0.5, 2.0]}
+      - {name: soft_mat,    weight: 0.20, solref: [0.036, 1.20], solimp: [0.65, 0.82, 0.003, 0.5, 2.0]}
+  foot_friction:
+    mode: reset
+    asset_cfg: {name: robot, geom_names: [".*_collision$"]}
+    ranges: [0.30, 1.25]
+    shared_random: true
+    verify_priority: true
+  base_com_inertia:
+    alpha_range: [-0.050, 0.050]
+    d_range: [-0.07, 0.07]
+    t1_range: [-0.035, 0.045]
+    t2_range: [-0.025, 0.025]
+    t3_range: [-0.020, 0.020]
+  head_com_inertia:   {alpha_range: [-0.05, 0.08], d_range: [-0.08, 0.08]}
+  limb_mass_inertia:  {alpha_range: [-0.045, 0.045], d_range: [-0.05, 0.05]}
+  tail_root_mass:     {alpha_range: [-2.30, 0.09]}
+  pace_joint_friction: {scale_range: [0.60, 1.75]}
+  pace_joint_damping:  {scale_range: [0.65, 1.85]}
+  pace_pd_gains:       {kp_scale_range: [0.90, 1.10], kd_scale_range: [0.85, 1.20]}
+  imu_tilt_bias:       {max_deg: 2.0}
+  actuator_lag_ticks_at_2p5ms:
+    reset_resample_every_episode: true
+    legs_arms: [0, 12]
+    head_pitch: [0, 20]
+    head_roll_yaw: [4, 36]
+  reset_pose_regimes:
+    nominal_or_perturbed_crawl: 0.45
+    nose_down_deadlock_and_rear_lift: 0.25
+    settled_fallen_pose_bank_961: 0.20
+    high_energy_tumble: 0.10
+  disturbances:
+    heavy_pushover_and_rear_lift:
+      cooldown_s: [3.0, 6.0]
+      push_force_n: [55.0, 82.0]
+      rear_lift_force_n: [95.0, 130.0]
+      auto_release_ang_vel_rad_s: 5.0
+    velocity_kick:
+      interval_range_s: [3.5, 7.0]
+      lin_xy_mps: 0.65
+      ang_rp_rad_s: 2.2
+
+terminations:
+  time_out: {time_out: true}
+  fell_over:
+    type: DelayedCrawlFallTermination
+    grace_period_s: 6.5
+
+curriculum:
+  total_updates: 10000
+  stages:
+    - {name: stage0_walk_and_mild_fall, updates: [0, 1500],     hard_pose_scale: 0.35, dist_scale: 0.35, contact_dr: false, entropy_coef: 0.0030}
+    - {name: stage1_full_recovery,      updates: [1500, 4500],  hard_pose_scale: 1.00, dist_scale: 0.80, contact_dr: true,  entropy_coef: 0.0020}
+    - {name: stage2_full_hard_dr,       updates: [4500, 8000],  hard_pose_scale: 1.00, dist_scale: 1.00, contact_dr: true,  entropy_coef: 0.0012}
+    - {name: stage3_omni_polish,        updates: [8000, 10000], hard_pose_scale: 0.85, dist_scale: 1.00, contact_dr: true,  entropy_coef: 0.0008, lr_cap: 5.0e-5}
+
+ppo:
+  seed: 42
+  num_envs: 4096
+  num_steps_per_env: 24
+  max_iterations: 10000          # 4096 × 10000 从头长训，每 1000 轮保存一次 pt
+  save_interval: 1000
+  init_mode: from_scratch
+  actor:  {class_name: MLPModel, hidden_dims: [512, 256, 128], activation: elu, obs_normalization: true, init_std: 0.75}
+  critic: {class_name: MLPModel, hidden_dims: [512, 256, 128], activation: elu, obs_normalization: true}
+  algorithm:
+    class_name: PPO
+    optimizer: adam
+    learning_rate: 2.5e-4
+    schedule: adaptive
+    desired_kl: 0.01
+    gamma: 0.99
+    lam: 0.95
+    clip_param: 0.15
+    num_learning_epochs: 5
+    num_mini_batches: 4
+    max_grad_norm: 1.0
+    entropy_coef: 0.0025
+    symmetry:
+      # 注意：原 symmetry.py 仅支持 H=1，启用 H=15 时需按 pace_v3.deployable_biped_augmentation 方式做 term-major 切片镜像
+      data_augmentation_func: term_major_history_crawl_augmentation
+      use_data_augmentation: true
+      use_mirror_loss: false     # 保持关闭，允许仰躺/前栽翻身打破左右对称
+
+evaluation_gates:
+  onnx_parity_max_abs_diff: 1.0e-5
+  run2_deadlock_recovery_rate: 1.00
+  rear_lift_recovery_rate: 1.00
+  pushover_360_recovery_rate: 0.98
+  random_fallen_bank_100_recovery_rate: 0.98
+  reverse_m0p12_steady_mps: [-0.14, -0.10]
+  soft_mat_contact_recovery_and_crawl_pass: true

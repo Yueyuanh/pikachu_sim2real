@@ -77,9 +77,14 @@ def build_standalone_runtime(cfg: StandaloneRunConfig):
         f"dt={env.sim_dt * 1000:.2g}ms (decim={env.decimation}) | "
         f"head_backlash={backlash_status} | head_yaw_lock={yaw_lock_status}"
     )
+    prio_s = (
+        f"prio={contact_info['ground_priority']}>{contact_info['max_robot_priority']}"
+        if contact_info["priority_ok"]
+        else f"PRIO_WARN(ground={contact_info['ground_priority']},robot={contact_info['max_robot_priority']},npair={contact_info['npair']})"
+    )
     print(
         f"[04-sim2sim-onnx] Ground contact [{contact_info['profile']}]: "
-        f"mu={env.ground_friction:.2f} | solref={ref_s} | solimp={imp_s} | {verified_s}"
+        f"mu={env.ground_friction:.2f} | solref={ref_s} | solimp={imp_s} | {prio_s} | {verified_s}"
     )
     if contact_info["timestep_warning"]:
         print(
