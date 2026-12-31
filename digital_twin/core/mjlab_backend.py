@@ -1764,15 +1764,39 @@ class MjlabDigitalTwinBackend:
             self._deploy_q_target = np.asarray(st["q_target_policy"], dtype=np.float64)
         self.mj_data.qvel[0:6] = 0.0
 
-    def _require_deploy_available(self) -> None:
+    def _is_real_hw_mirror(self) -> bool:
+        if self.hw_mirror is None or self.deploy_only:
+            return False
+        from .hardware_bridge import MockHardwareMirror
+
+        return not isinstance(self.hw_mirror, MockHardwareMirror)
+
+    def _require_deploy_available(self, *, release_readonly: bool = False) -> None:
         if self.estop_active:
             raise RuntimeError("孪生急停已锁存，请先在孪生端解除")
-        if self._pace_remote_rig is not None or self.servos.connected or (
-            self.hw_mirror is not None and not self.deploy_only and (
-                self.hw_mirror.pd_active or self.hw_mirror.get_snapshot()["summary"].connected
-            )
+        if self._pace_remote_rig is not None:
+            raise RuntimeError("PACE 会话占用中，请先断开 PACE")
+        if self.bam is not None and getattr(self.bam, "running", False):
+            raise RuntimeError("BAM 辨识实验占用中，请先停止 BAM")
+
+        real_hw = self._is_real_hw_mirror()
+        if real_hw and self.hw_mirror.pd_active:
+            raise RuntimeError("实机电机 PD 使能占用中，请先在数字孪生端失能并断开")
+        if self.servos.connected and (
+            self.servos.claimed or self.servos.unconfirmed or self.servos.bam_record is not None
         ):
-            raise RuntimeError("硬件或 PACE 会话占用中，请先断开")
+            raise RuntimeError("实机舵机扭矩或实验占用中，请先在数字孪生端释放扭矩并断开")
+
+        if release_readonly:
+            # Passive read-only monitors (e.g. auto-connected DSPower TTL on launch,
+            # or read-only CAN polling with no torque enabled) can be cleanly closed
+            # without touching physical torque so Stage 05 deploy/mirror can connect.
+            if self.servos.connected:
+                self.servos.close()
+            if real_hw and self.hw_mirror.get_snapshot()["summary"].connected:
+                self.hw_mirror.stop()
+        elif self.servos.connected or (real_hw and self.hw_mirror.get_snapshot()["summary"].connected):
+            raise RuntimeError("实机硬件连接占用中，请先在数字孪生端断开")
 
     def deploy_remote_open(
         self,
@@ -1786,7 +1810,7 @@ class MjlabDigitalTwinBackend:
         from .deploy_sim_rig import DeploySimRig
 
         with self._mj_lock:
-            self._require_deploy_available()
+            self._require_deploy_available(release_readonly=True)
             if self._deploy_rig is not None:
                 raise RuntimeError("已有孪生控制会话，请先断开")
             kwargs: dict[str, Any] = {
@@ -1871,7 +1895,7 @@ class MjlabDigitalTwinBackend:
 
     def deploy_remote_mirror_push(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._mj_lock:
-            self._require_deploy_available()
+            self._require_deploy_available(release_readonly=True)
             if self._deploy_rig is not None:
                 raise RuntimeError("仿真正在占用孪生，拒绝覆盖")
             for key, size in (("q_policy", NUM_DOF), ("q_target_policy", NUM_DOF), ("tau_policy", NUM_DOF),

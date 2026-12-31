@@ -374,11 +374,34 @@
   font-size: 10.5px;
   color: var(--sw-muted);
 }
-#pikachu-sim2sim-ui .sw-param-checks {
+#pikachu-sim2sim-ui .sw-param-checks,
+#pikachu-sim2sim-ui .sw-param-group,
+#pikachu-sim2sim-ui .sw-model-key {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 5px;
+  font-size: 11px;
+}
+#pikachu-sim2sim-ui .sw-param-checks { column-gap: 16px; }
+#pikachu-sim2sim-ui .sw-model-key span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+#pikachu-sim2sim-ui .sw-model-key span::before {
+  content: "";
+  width: 12px;
+  height: 9px;
+  background: var(--mode-color);
+  border-radius: 2px;
+}
+#pikachu-sim2sim-ui .sw-model-key span[data-active] {
+  background: color-mix(in srgb, var(--mode-color) 19%, transparent);
+  box-shadow: inset 0 0 0 1px var(--mode-color);
+  font-weight: 650;
 }
 #pikachu-sim2sim-ui .sw-chk {
   display: inline-flex;
@@ -400,6 +423,33 @@
   accent-color: #007aff;
   cursor: pointer;
 }
+#pikachu-sim2sim-ui .sw-axes {
+  padding: 2px 3px 2px 8px;
+  gap: 2px;
+  cursor: default;
+}
+#pikachu-sim2sim-ui .sw-axes label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 3px;
+  cursor: pointer;
+}
+#pikachu-sim2sim-ui .sw-axes button {
+  min-width: 22px;
+  padding: 0 4px;
+  line-height: 20px;
+  font-weight: 650;
+  border: 0;
+  border-radius: 7px;
+  background: rgba(128, 150, 182, .14);
+}
+#pikachu-sim2sim-ui .sw-axes button[aria-pressed="true"] {
+  background: var(--axis-color);
+  color: #102039;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1);
+}
+#pikachu-sim2sim-ui .sw-axes button:hover { outline: 1px solid var(--sw-accent); }
 #pikachu-sim2sim-ui .sw-chart-actions {
   display: flex;
   align-items: center;
@@ -527,7 +577,7 @@
 #pikachu-sim2sim-ui .sw-canvas-wrap {
   position: relative;
   width: 100%;
-  height: 162px;
+  height: 182px;
   border-radius: 14px;
   overflow: hidden;
   background: rgba(14, 23, 38, .86);

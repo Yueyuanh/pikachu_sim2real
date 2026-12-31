@@ -19,7 +19,7 @@
       <div><button data-key="KeyW" aria-label="前进 W">W</button></div>
       <div><button data-key="KeyA" aria-label="左移 A">A</button><button data-key="KeyS" aria-label="后退 S">S</button><button data-key="KeyD" aria-label="右移 D">D</button></div>
     </div>
-    <div class="sw-hud-readout"><b>移动 / 转向</b><div data-readout="xy">vx +0.00 · vy +0.00 m/s</div><div data-readout="yaw">wz +0.00 rad/s</div><small>按住移动 · 松开回零</small></div>
+    <div class="sw-hud-readout"><b>移动 / 转向</b><div data-readout="xy">vx +0.00 · vy +0.00 m/s</div><div data-readout="yaw">wz +0.00 rad/s</div><small data-readout="release">按住移动 · 松开回零</small></div>
   </div>
   <div class="sw-shortcuts"><span><kbd>F</kbd><span data-readout="posture">等待姿态</span></span><span><kbd>Z</kbd> 显示 / 隐藏界面</span><span><kbd>R</kbd> 重置</span></div>
   <div class="sw-hud-note">W+A / W+D 可组合 · 相反方向互相抵消</div>
@@ -29,21 +29,12 @@
 
 <button class="sw-hints-open" data-hints-open hidden>显示界面 <kbd>Z</kbd></button>
 
-<section class="sw-chart-dock" data-chart-dock aria-label="实时陀螺仪与电机曲线" hidden>
+<section class="sw-chart-dock" data-chart-dock aria-label="整机状态与电机实时曲线" hidden>
   <div class="sw-chart-bar">
     <div class="sw-chart-title">
       <span class="sw-chart-badge" data-chart-badge>LIVE</span>
-      <b>实时曲线 · 陀螺仪 &amp; 电机</b>
+      <b>实时曲线 · 整机 &amp; 电机</b>
       <span class="sw-chart-count" data-chart-count>0 条曲线</span>
-    </div>
-
-    <div class="sw-param-checks" data-param-checks>
-      <label class="sw-chk"><input type="checkbox" value="gyro" /><span>陀螺仪 ω (r/s)</span></label>
-      <label class="sw-chk"><input type="checkbox" value="rpy" /><span>IMU 姿态 (°)</span></label>
-      <label class="sw-chk"><input type="checkbox" value="acc" /><span>加速度 a (m/s²)</span></label>
-      <label class="sw-chk"><input type="checkbox" value="q" checked /><span>电机角度 q (°)</span></label>
-      <label class="sw-chk"><input type="checkbox" value="dq" /><span>速度 dq (r/s)</span></label>
-      <label class="sw-chk"><input type="checkbox" value="tau" /><span>力矩 τ (Nm)</span></label>
     </div>
 
     <div class="sw-chart-actions">
@@ -51,14 +42,31 @@
       <button class="sw-pill-btn" data-norm-btn title="多单位叠加时可切换 0~100% 归一化">原始值</button>
       <select class="sw-mini-select" data-win-sel title="时间窗口">
         <option value="5">5s</option>
-        <option value="10" selected>10s</option>
-        <option value="20">20s</option>
+        <option value="10">10s</option>
+        <option value="20" selected>20s</option>
         <option value="30">30s</option>
       </select>
       <button class="sw-pill-btn" data-pause-btn title="暂停/继续波形刷新">暂停</button>
       <button class="sw-pill-btn" data-clear-btn title="清空历史曲线缓冲">清空</button>
       <button class="sw-pill-btn" data-tall-btn title="切换曲线面板高度">加高</button>
       <button class="sw-icon-btn" data-chart-min title="收起曲线面板">−</button>
+    </div>
+  </div>
+
+  <div class="sw-param-checks" data-param-checks>
+    <div class="sw-param-group">
+      <b>整机</b>
+      <div class="sw-chk sw-axes"><label><input type="checkbox" value="gyro" checked />陀螺仪 (rad/s)</label></div>
+      <div class="sw-chk sw-axes"><label><input type="checkbox" value="rpy" />IMU 姿态 (°)</label></div>
+      <div class="sw-chk sw-axes"><label><input type="checkbox" value="acc" />加速度 (m/s²)</label></div>
+      <div class="sw-chk sw-axes" title="IMU 所在位置的机身坐标系速度"><label><input type="checkbox" value="vel" />机身速度 (m/s)</label></div>
+      <label class="sw-chk" title="机身根节点在世界坐标系中的高度"><input type="checkbox" value="height" /><span>高度 (m)</span></label>
+    </div>
+    <div class="sw-param-group">
+      <b>电机</b>
+      <label class="sw-chk"><input type="checkbox" value="q" /><span>角度 q (°)</span></label>
+      <label class="sw-chk"><input type="checkbox" value="dq" /><span>速度 dq (rad/s)</span></label>
+      <label class="sw-chk"><input type="checkbox" value="tau" /><span>力矩 τ (Nm)</span></label>
     </div>
   </div>
 
@@ -77,6 +85,7 @@
     <div class="sw-motor-grid" data-motor-grid></div>
   </div>
 
+  <div class="sw-model-key" data-model-key title="底色标记控制器阶段，趴下和起立时会混合多个网络的输出"></div>
   <div class="sw-legend-strip" data-chart-legend></div>
 
   <div class="sw-canvas-wrap" data-canvas-wrap>
@@ -85,4 +94,4 @@
   </div>
 </section>
 
-<button class="sw-chart-reopen" data-chart-reopen>展开实时曲线 · 陀螺仪 / 电机</button>
+<button class="sw-chart-reopen" data-chart-reopen>展开实时曲线 · 整机 / 电机</button>

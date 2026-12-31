@@ -1,0 +1,862 @@
+schema_version: 3
+bundle_id: v0385_pace_v5_2
+robot_model: pikachu_v0385
+assembly_version: v0385-body01-head-on-tail-tip-off
+pace_version: pace-v5-20261229-v0385-weighed-deployable
+pace_exported_at: 2026-12-31 00:30:00 +0800
+pace_json: ../v0385_pace_v5_1/pace_v5.json
+deployable_proprioceptive: true
+scene_xml: ../v0385_pace_v5_1/scene.xml
+total_mass_kg: 11.832979
+external_gear_ratio: 1.0
+identified_motor_count: 21
+zero_bias: true
+locked_stub_joints:
+- tail_yaw_joint
+control_freq_hz: 50
+sim_dt: 0.005
+decimation: 4
+quaternion_convention: wxyz
+biped_stand_height_m: 0.225
+crawl_reset_height_m: 0.225951
+crawl_base_quat_wxyz:
+- 0.7648421872844885
+- 0.0
+- 0.644217687237691
+- 0.0
+joint_names:
+- left_arm_pitch_joint
+- left_arm_roll_joint
+- left_arm_yaw_joint
+- left_elbow_joint
+- right_arm_pitch_joint
+- right_arm_roll_joint
+- right_arm_yaw_joint
+- right_elbow_joint
+- left_hip_pitch_joint
+- left_hip_roll_joint
+- left_hip_yaw_joint
+- left_knee_joint
+- left_ankle_joint
+- right_hip_pitch_joint
+- right_hip_roll_joint
+- right_hip_yaw_joint
+- right_knee_joint
+- right_ankle_joint
+- head_pitch_joint
+- head_roll_joint
+- head_yaw_joint
+- tail_pitch_joint
+- tail_yaw_joint
+init_states:
+  biped:
+    pos:
+    - 0.0
+    - 0.0
+    - 0.228
+    rot_wxyz:
+    - 1.0
+    - 0.0
+    - 0.0
+    - 0.0
+    joint_pos:
+      left_arm_pitch_joint: 0.0
+      left_arm_roll_joint: -0.9250245035569946
+      left_arm_yaw_joint: 0.0
+      left_elbow_joint: 0.0
+      right_arm_pitch_joint: 0.0
+      right_arm_roll_joint: 0.9250245035569946
+      right_arm_yaw_joint: 0.0
+      right_elbow_joint: 0.0
+      left_hip_pitch_joint: 0.374787768
+      left_hip_roll_joint: 0.0
+      left_hip_yaw_joint: 0.0
+      left_knee_joint: 0.71078933
+      left_ankle_joint: -0.336001562
+      right_hip_pitch_joint: -0.374787768
+      right_hip_roll_joint: 0.0
+      right_hip_yaw_joint: 0.0
+      right_knee_joint: -0.71078933
+      right_ankle_joint: 0.336001562
+      head_pitch_joint: 0.0
+      head_roll_joint: 0.0
+      head_yaw_joint: 0.0
+      tail_pitch_joint: 0.0
+      tail_yaw_joint: 0.0
+  crawl:
+    pos:
+    - 0.0
+    - 0.0
+    - 0.225951
+    rot_wxyz:
+    - 0.7648421872844885
+    - 0.0
+    - 0.644217687237691
+    - 0.0
+    joint_pos:
+      left_arm_pitch_joint: 2.121661438427789
+      left_arm_roll_joint: -1.4922599999999997
+      left_arm_yaw_joint: 1.6166112196597475
+      left_elbow_joint: 0.4681524581383596
+      right_arm_pitch_joint: -2.121661438427789
+      right_arm_roll_joint: 1.4922599999999997
+      right_arm_yaw_joint: -1.6166112196597475
+      right_elbow_joint: -0.4681524581383596
+      left_hip_pitch_joint: 1.7033138470381208
+      left_hip_roll_joint: -0.0393454393081685
+      left_hip_yaw_joint: -0.0873240526742511
+      left_knee_joint: 0.8009024830443652
+      left_ankle_joint: -0.49008780722755996
+      right_hip_pitch_joint: -1.7033138388121138
+      right_hip_roll_joint: 0.03934543792501358
+      right_hip_yaw_joint: 0.08732404785458858
+      right_knee_joint: -0.8009024868778738
+      right_ankle_joint: 0.4900877776480414
+      head_pitch_joint: -0.7461181
+      head_roll_joint: 0.0
+      head_yaw_joint: 0.0
+      tail_pitch_joint: -2.007128639793479
+      tail_yaw_joint: 0.0
+  prone:
+    pos:
+    - 0.0
+    - 0.0
+    - 0.046417543
+    rot_wxyz:
+    - 0.8276254077403571
+    - 0.0
+    - 0.5612808427717871
+    - 0.0
+    joint_pos:
+      left_arm_pitch_joint: 0.0
+      left_arm_roll_joint: 0.0
+      left_arm_yaw_joint: 0.0
+      left_elbow_joint: 0.0
+      right_arm_pitch_joint: 0.0
+      right_arm_roll_joint: 0.0
+      right_arm_yaw_joint: 0.0
+      right_elbow_joint: 0.0
+      left_hip_pitch_joint: -0.2767727972
+      left_hip_roll_joint: -0.0119203139
+      left_hip_yaw_joint: 0.0009707858
+      left_knee_joint: 0.0405897695
+      left_ankle_joint: 0.4712906023
+      right_hip_pitch_joint: 0.2820509793
+      right_hip_roll_joint: -0.099754462
+      right_hip_yaw_joint: 0.0094283306
+      right_knee_joint: -0.0275312893
+      right_ankle_joint: -0.4786633308
+      head_pitch_joint: 0.0
+      head_roll_joint: 0.0
+      head_yaw_joint: 0.0
+      tail_pitch_joint: -0.2286079055
+      tail_yaw_joint: 0.0
+twist_ranges:
+  biped:
+    lin_vel_x:
+    - -0.6
+    - 0.8
+    lin_vel_y:
+    - -0.5
+    - 0.5
+    ang_vel_z:
+    - -0.5
+    - 0.5
+  crawl:
+    lin_vel_x:
+    - -0.15
+    - 0.5
+    lin_vel_y:
+    - -0.08
+    - 0.08
+    ang_vel_z:
+    - -0.2
+    - 0.2
+actuators:
+  left_arm_pitch_joint:
+    model: DM4310P
+    kp: 8.70893892352125
+    kd: 0.5544282715055268
+    effort_limit_nm: 10.0
+    armature_kgm2: 0.000908
+    damping_nms: 0.2168
+    friction_nm: 0.68011
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  left_arm_roll_joint:
+    model: DM4310
+    kp: 8.70893892352125
+    kd: 0.5544282715055268
+    effort_limit_nm: 10.0
+    armature_kgm2: 0.020663
+    damping_nms: 0.08388
+    friction_nm: 0.17772
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  left_arm_yaw_joint:
+    model: DM3507
+    kp: 7.0
+    kd: 0.35
+    effort_limit_nm: 5.0
+    armature_kgm2: 0.0015
+    damping_nms: 0.0365
+    friction_nm: 0.03809
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  left_elbow_joint:
+    model: DM4310
+    kp: 8.70893892352125
+    kd: 0.5544282715055268
+    effort_limit_nm: 10.0
+    armature_kgm2: 0.004189
+    damping_nms: 0.5176
+    friction_nm: 0.05596
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  right_arm_pitch_joint:
+    model: DM4310P
+    kp: 8.70893892352125
+    kd: 0.5544282715055268
+    effort_limit_nm: 10.0
+    armature_kgm2: 0.005379
+    damping_nms: 0.18129
+    friction_nm: 0.58587
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  right_arm_roll_joint:
+    model: DM4310
+    kp: 8.70893892352125
+    kd: 0.5544282715055268
+    effort_limit_nm: 10.0
+    armature_kgm2: 0.012942
+    damping_nms: 0.05264
+    friction_nm: 0.14809
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  right_arm_yaw_joint:
+    model: DM3507
+    kp: 7.0
+    kd: 0.35
+    effort_limit_nm: 5.0
+    armature_kgm2: 0.001036
+    damping_nms: 0.10513
+    friction_nm: 0.15914
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  right_elbow_joint:
+    model: DM4310
+    kp: 8.70893892352125
+    kd: 0.5544282715055268
+    effort_limit_nm: 10.0
+    armature_kgm2: 0.001518
+    damping_nms: 0.25257
+    friction_nm: 0.07214
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  left_hip_pitch_joint:
+    model: DM4310P
+    kp: 8.70893892352125
+    kd: 0.5544282715055268
+    effort_limit_nm: 10.0
+    armature_kgm2: 0.014434
+    damping_nms: 0.09182
+    friction_nm: 0.13057
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  left_hip_roll_joint:
+    model: DM4310
+    kp: 8.70893892352125
+    kd: 0.5544282715055268
+    effort_limit_nm: 10.0
+    armature_kgm2: 0.024439
+    damping_nms: 0.29392
+    friction_nm: 0.20552
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  left_hip_yaw_joint:
+    model: DM4310
+    kp: 8.70893892352125
+    kd: 0.5544282715055268
+    effort_limit_nm: 10.0
+    armature_kgm2: 0.04158
+    damping_nms: 0.36419
+    friction_nm: 0.45082
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  left_knee_joint:
+    model: DM4310
+    kp: 8.70893892352125
+    kd: 0.5544282715055268
+    effort_limit_nm: 10.0
+    armature_kgm2: 0.009759
+    damping_nms: 0.10843
+    friction_nm: 0.10504
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  left_ankle_joint:
+    model: DM4310
+    kp: 8.70893892352125
+    kd: 0.5544282715055268
+    effort_limit_nm: 10.0
+    armature_kgm2: 0.005024
+    damping_nms: 0.187
+    friction_nm: 0.03733
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  right_hip_pitch_joint:
+    model: DM4310P
+    kp: 8.70893892352125
+    kd: 0.5544282715055268
+    effort_limit_nm: 10.0
+    armature_kgm2: 0.010832
+    damping_nms: 0.11116
+    friction_nm: 0.15177
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  right_hip_roll_joint:
+    model: DM4310
+    kp: 8.70893892352125
+    kd: 0.5544282715055268
+    effort_limit_nm: 10.0
+    armature_kgm2: 0.012774
+    damping_nms: 0.45754
+    friction_nm: 0.12609
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  right_hip_yaw_joint:
+    model: DM4310
+    kp: 8.70893892352125
+    kd: 0.5544282715055268
+    effort_limit_nm: 10.0
+    armature_kgm2: 0.027072
+    damping_nms: 0.35032
+    friction_nm: 0.37201
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  right_knee_joint:
+    model: DM4310
+    kp: 8.70893892352125
+    kd: 0.5544282715055268
+    effort_limit_nm: 10.0
+    armature_kgm2: 0.011488
+    damping_nms: 0.33322
+    friction_nm: 0.13007
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  right_ankle_joint:
+    model: DM4310
+    kp: 8.70893892352125
+    kd: 0.5544282715055268
+    effort_limit_nm: 10.0
+    armature_kgm2: 0.007608
+    damping_nms: 0.16228
+    friction_nm: 0.5081
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  head_pitch_joint:
+    model: DM4310
+    kp: 8.70893892352125
+    kd: 0.5544282715055268
+    effort_limit_nm: 10.0
+    armature_kgm2: 7.0e-05
+    damping_nms: 0.02395
+    friction_nm: 0.48997
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  head_roll_joint:
+    model: DM4310
+    kp: 8.70893892352125
+    kd: 0.5544282715055268
+    effort_limit_nm: 10.0
+    armature_kgm2: 0.0068
+    damping_nms: 0.1823
+    friction_nm: 0.15073
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  head_yaw_joint:
+    model: DSPOWER_SERVO
+    kp: 80.0
+    kd: 0.4
+    effort_limit_nm: 2.0
+    armature_kgm2: 0.010984
+    damping_nms: 0.0
+    friction_nm: 0.03633
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+    bam_source:
+      file: configs/actuators/identified_bam.yaml
+      source: HARDWARE
+      load: mounted
+      servo_id: 1
+      model: m1
+      gain: 39.99999999939329
+      stall_torque_nm: 2.0
+      nominal_speed_rad_s: 5.0
+      total_inertia_kgm2: 0.03691826417642271
+      link_izz_about_joint_kgm2: 0.025934
+      friction_base_nm: 0.0363324741782615
+      friction_viscous_nms: 9.160541055382575e-10
+      delay_ms: 0.0
+      rmse_deg: 0.871018473730934
+      train: 4f3ca62d06964dbc859e7cbc9d080053
+      validation: 5478b7b295c242579232094c85f8070c
+      comparison: 3d65d3530bd54b10936a429ce1ec689b
+  tail_pitch_joint:
+    model: DSPOWER_SERVO
+    kp: 11.650220354381604
+    kd: 0.741676063003858
+    effort_limit_nm: 3.0
+    armature_kgm2: 0.0
+    damping_nms: 0.3
+    friction_nm: 0.01
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: false
+  tail_yaw_joint:
+    model: DSPOWER_SERVO
+    kp: 11.650220354381604
+    kd: 0.741676063003858
+    effort_limit_nm: 3.0
+    armature_kgm2: 1.0e-05
+    damping_nms: 0.0
+    friction_nm: 0.0
+    delay_steps: 0
+    delay_s: 0.0
+    locked_stub: true
+controllers:
+  biped:
+    onnx_path: models/biped.onnx
+    task_id: Mjlab-Velocity-Flat-Pikachu-V0385-Biped-PaceV51-Deployable
+    recipe: v5_2_guided
+    history_length: 1
+    experiment: V5.2-guided2
+    behavior: V5.2 biped simulation candidate, 600 updates with domain randomization
+    checkpoint_rel: logs/sim/v52/guided2/checkpoints/model_599.pt
+    obs_dim: 78
+    action_dim: 23
+    parity_max_diff: 1.1920928955078125e-06
+    obs_terms:
+    - name: base_ang_vel
+      func: builtin_sensor
+    - name: projected_gravity
+      func: projected_gravity
+    - name: joint_pos
+      func: joint_pos_rel
+    - name: joint_vel
+      func: joint_vel_rel
+    - name: actions
+      func: last_action
+    - name: command
+      func: generated_commands
+    default_joint_pos:
+    - 0.0
+    - -0.9250245035569946
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.9250245035569946
+    - 0.0
+    - 0.0
+    - 0.374787768
+    - 0.0
+    - 0.0
+    - 0.71078933
+    - -0.336001562
+    - -0.374787768
+    - 0.0
+    - 0.0
+    - -0.71078933
+    - 0.336001562
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    action_scale:
+    - 0.35
+    - 0.3
+    - 0.2
+    - 0.3
+    - 0.35
+    - 0.3
+    - 0.2
+    - 0.3
+    - 0.5
+    - 0.2
+    - 0.2
+    - 0.5
+    - 0.35
+    - 0.5
+    - 0.2
+    - 0.2
+    - 0.5
+    - 0.35
+    - 0.25
+    - 0.25
+    - 0.25
+    - 0.25
+    - 0.0
+  crawl:
+    onnx_path: ../v0385_pace_v5_1/models/crawl.onnx
+    onnx_sha256: 8115a42bfc0ce2b147c466eb1b8ae35f2117fc3b0c0c7ae90d3d652015fb078e
+    task_id: Mjlab-Velocity-Flat-Pikachu-V0385-Crawl-PaceV51-Deployable
+    recipe: v5_1
+    history_length: 1
+    experiment: V5.1-R03-v51-crawl
+    behavior: V5.1 v0385 weighed deployable crawl (self-recovery + full omni) R03
+      model_1000.pt
+    checkpoint_rel: logs/pace/pikachu_v0385/velocity/V5.1/crawl/R03-v51-crawl/checkpoints/model_1000.pt
+    checkpoint_sha256: 5011f98b5f69f08b10431284cbb8da53028a2d81f26fe726dc7d49c72f185b46
+    obs_dim: 80
+    action_dim: 23
+    parity_max_diff: 4.76837158203125e-06
+    obs_terms:
+    - name: base_ang_vel
+      func: heading_ang_vel
+    - name: projected_gravity
+      func: projected_gravity
+    - name: joint_pos
+      func: joint_pos_rel
+    - name: joint_vel
+      func: joint_vel_rel
+    - name: actions
+      func: last_action
+    - name: command
+      func: generated_commands
+    - name: crawl_phase
+      func: phase_observation
+    default_joint_pos:
+    - 2.121661438427789
+    - -1.4922599999999997
+    - 1.6166112196597475
+    - 0.4681524581383596
+    - -2.121661438427789
+    - 1.4922599999999997
+    - -1.6166112196597475
+    - -0.4681524581383596
+    - 1.7033138470381208
+    - -0.0393454393081685
+    - -0.0873240526742511
+    - 0.8009024830443652
+    - -0.49008780722755996
+    - -1.7033138388121138
+    - 0.03934543792501358
+    - 0.08732404785458858
+    - -0.8009024868778738
+    - 0.4900877776480414
+    - -0.7461181
+    - 0.0
+    - 0.0
+    - -2.007128639793479
+    - 0.0
+    action_scale:
+    - 0.75
+    - 0.65
+    - 0.65
+    - 0.7
+    - 0.75
+    - 0.65
+    - 0.65
+    - 0.7
+    - 0.75
+    - 0.25
+    - 0.25
+    - 0.65
+    - 0.5
+    - 0.75
+    - 0.25
+    - 0.25
+    - 0.65
+    - 0.5
+    - 0.35
+    - 0.35
+    - 0.35
+    - 0.25
+    - 0.0
+  transition_down:
+    onnx_path: ../v0385_pace_v5_1/models/transition_down.onnx
+    onnx_sha256: c0868ef0ad1dc52b38963290af9697ba3d51fd02ad8c1bc03bea64e7138575b5
+    task_id: Mjlab-Tracking-Flat-Pikachu-V0385-Down-PaceV5-Deployable
+    recipe: v5
+    history_length: 1
+    experiment: V5-R02-v5-down
+    behavior: V5 v0385 weighed deployable transition_down (v5) model_1999.pt
+    checkpoint_rel: /home/finnox-4090/RL/Pikachu/v0385-v5-1229/logs/pace/pikachu_v0385/tracking/V5/transition-down/R02-v5-down/checkpoints/model_1999.pt
+    checkpoint_sha256: d6a3fbc4170f2361461122769de54530674636c5e5a90a3385fd9b83482d9a31
+    obs_dim: 124
+    action_dim: 23
+    parity_max_diff: 4.291534423828125e-06
+    obs_terms:
+    - name: command
+      func: generated_commands
+    - name: motion_anchor_ori_b
+      func: motion_anchor_ori_b
+    - name: base_ang_vel
+      func: builtin_sensor
+    - name: joint_pos
+      func: joint_pos_rel
+    - name: joint_vel
+      func: joint_vel_rel
+    - name: actions
+      func: last_action
+    default_joint_pos:
+    - 0.0
+    - -0.9250245035569946
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.9250245035569946
+    - 0.0
+    - 0.0
+    - 0.374787768
+    - 0.0
+    - 0.0
+    - 0.71078933
+    - -0.336001562
+    - -0.374787768
+    - 0.0
+    - 0.0
+    - -0.71078933
+    - 0.336001562
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    action_scale:
+    - 0.35
+    - 0.3
+    - 0.2
+    - 0.3
+    - 0.35
+    - 0.3
+    - 0.2
+    - 0.3
+    - 0.5
+    - 0.2
+    - 0.2
+    - 0.5
+    - 0.35
+    - 0.5
+    - 0.2
+    - 0.2
+    - 0.5
+    - 0.35
+    - 0.25
+    - 0.25
+    - 0.25
+    - 0.2617993877991494
+    - 0.0
+  transition_up:
+    onnx_path: ../v0385_pace_v5_1/models/transition_up.onnx
+    onnx_sha256: d4e48deba9d4639267d7b0a2ce34a5c41fcd01093b7e970a11e31d05ecb1e99e
+    task_id: Mjlab-Tracking-Flat-Pikachu-V0385-Up-PaceV5-Deployable
+    recipe: v5
+    history_length: 1
+    experiment: V5-R01-v5-up
+    behavior: V5 v0385 weighed deployable transition_up (v5) model_1500.pt
+    checkpoint_rel: /home/finnox-4090/RL/Pikachu/v0385-v5-1229/logs/pace/pikachu_v0385/tracking/V5/transition-up/R01-v5-up/checkpoints/model_1500.pt
+    checkpoint_sha256: 685a3890980a1cc3126e3ef831c9a95fe2254bc6c8efb38a5872d4374e23501d
+    obs_dim: 124
+    action_dim: 23
+    parity_max_diff: 7.62939453125e-06
+    obs_terms:
+    - name: command
+      func: generated_commands
+    - name: motion_anchor_ori_b
+      func: motion_anchor_ori_b
+    - name: base_ang_vel
+      func: builtin_sensor
+    - name: joint_pos
+      func: joint_pos_rel
+    - name: joint_vel
+      func: joint_vel_rel
+    - name: actions
+      func: last_action
+    default_joint_pos:
+    - 0.0
+    - -0.9250245035569946
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.9250245035569946
+    - 0.0
+    - 0.0
+    - 0.374787768
+    - 0.0
+    - 0.0
+    - 0.71078933
+    - -0.336001562
+    - -0.374787768
+    - 0.0
+    - 0.0
+    - -0.71078933
+    - 0.336001562
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    action_scale:
+    - 0.35
+    - 0.3
+    - 0.2
+    - 0.3
+    - 0.35
+    - 0.3
+    - 0.2
+    - 0.3
+    - 0.5
+    - 0.2
+    - 0.2
+    - 0.5
+    - 0.35
+    - 0.5
+    - 0.2
+    - 0.2
+    - 0.5
+    - 0.35
+    - 0.25
+    - 0.25
+    - 0.25
+    - 0.2617993877991494
+    - 0.0
+motions:
+  down:
+    motion_file: ../v0385_pace_v5_1/motions/Pikachu-V038-Transition-Stand225-Down.npz
+    sha256: 0ef2e5deb5994f40875706b3f1034140c3a8e100dfc960b818d8eac2a4002117
+    anchor_body_name: base_link
+    body_names:
+    - base_link
+    - left_arm_pitch_link
+    - left_arm_roll_link
+    - left_arm_yaw_link
+    - left_elbow_link
+    - right_arm_pitch_link
+    - right_arm_roll_link
+    - right_arm_yaw_link
+    - right_elbow_link
+    - left_hip_pitch_link
+    - left_hip_roll_link
+    - left_hip_yaw_link
+    - left_knee_link
+    - left_ankle_link
+    - right_hip_pitch_link
+    - right_hip_roll_link
+    - right_hip_yaw_link
+    - right_knee_link
+    - right_ankle_link
+    - head_pitch_link
+    - head_roll_link
+    - head_yaw_link
+    - tail_pitch_link
+    - tail_yaw_policy_stub
+    num_frames: 200
+    fps: 50.0
+  up:
+    motion_file: ../v0385_pace_v5_1/motions/Pikachu-V038-Transition-Stand225-Up.npz
+    sha256: 024d4191ca6f3ba4143239e2e344fbb2934184295c136cf04700f22d89bac0b5
+    anchor_body_name: base_link
+    body_names:
+    - base_link
+    - left_arm_pitch_link
+    - left_arm_roll_link
+    - left_arm_yaw_link
+    - left_elbow_link
+    - right_arm_pitch_link
+    - right_arm_roll_link
+    - right_arm_yaw_link
+    - right_elbow_link
+    - left_hip_pitch_link
+    - left_hip_roll_link
+    - left_hip_yaw_link
+    - left_knee_link
+    - left_ankle_link
+    - right_hip_pitch_link
+    - right_hip_roll_link
+    - right_hip_yaw_link
+    - right_knee_link
+    - right_ankle_link
+    - head_pitch_link
+    - head_roll_link
+    - head_yaw_link
+    - tail_pitch_link
+    - tail_yaw_policy_stub
+    num_frames: 252
+    fps: 50.0
+default_configs:
+  transitions_yaml: ../v0385_pace_v5_1/v038_pace_transitions.yaml
+  safety_yaml: ../v0385_pace_v5_1/v038_pace_safety_guard.yaml
+gait:
+  crawl_period_s: 0.66
+  crawl_moving_threshold: 0.04
+  stand_hold_initial_delay_s: 0.2
+  stand_hold_reentry_delay_s: 0.5
+pace_extended_controllers:
+  motion_biped:
+    kind: distilled_motion
+    group: biped
+    onnx_path: ../v0385_pace_v5_1/models_ext/motion_biped.onnx
+    onnx_sha256: 41323e3233ba2445ef88418b44e0e2e5e3aa6f4861b7a3d0a232bebecf4767bc
+    obs_dim: 88
+    action_dim: 23
+    experiment: V5-R02-v5-motion-biped
+  motion_crawl:
+    kind: distilled_motion
+    group: crawl
+    onnx_path: ../v0385_pace_v5_1/models_ext/motion_crawl.onnx
+    onnx_sha256: 68709fce99ac362732e9162c3c0afb045fce07c1fe0e491f09159810c182808f
+    obs_dim: 88
+    action_dim: 23
+    experiment: V5-R02-v5-motion-crawl
+  getup_getdown:
+    kind: distilled_motion
+    group: getup_getdown
+    onnx_path: ../v0385_pace_v5_1/models_ext/getup_getdown.onnx
+    onnx_sha256: 60c962f1b5524d9bcb84f5488a6f192dc1626b27e365a24033e9c9955dfcd439
+    obs_dim: 84
+    action_dim: 23
+    experiment: V5-R02-v5-getup-getdown
+  getup:
+    kind: smooth_posture
+    default_init_state: crawl
+    onnx_path: ../v0385_pace_v5_1/models_ext/getup.onnx
+    onnx_sha256: 05f9a5a08e665631675ec31181ac67a66b7027dfa2cef494f596a347433ba55f
+    obs_dim: 100
+    action_dim: 23
+    duration_s: 3.5
+    time_constant_s: 0.14
+    max_vel_rad_s: 2.0
+    experiment: V5-R01-v5-getup
+  recovery:
+    kind: smooth_posture
+    default_init_state: prone
+    onnx_path: ../v0385_pace_v5_1/models_ext/recovery.onnx
+    onnx_sha256: d3accddddd44d5d177fe6ac27ccbefc43183252fe64fe1385be7a54e613e80d4
+    obs_dim: 100
+    action_dim: 23
+    duration_s: 4.0
+    time_constant_s: 0.14
+    max_vel_rad_s: 2.0
+    experiment: V5-R02-v5-recovery

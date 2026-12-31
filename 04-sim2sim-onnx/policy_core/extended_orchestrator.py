@@ -169,6 +169,8 @@ class DistilledMotionOnnxController:
             ]
         ).astype(np.float32)
         target = self._session(obs).astype(np.float32)
+        if state.joint_limits is not None and len(state.joint_limits) == len(target):
+            target = np.clip(target, state.joint_limits[:, 0], state.joint_limits[:, 1]).astype(np.float32)
         self._last_abs_target = target.copy()
         self._step += 1
         return target

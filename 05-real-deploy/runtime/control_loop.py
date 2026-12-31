@@ -728,7 +728,7 @@ class DeployRuntime:
         else:
             posture_norm = "biped"
         if posture_norm == "getup" and not (self.bundle.has_extended("getup_getdown") or self.bundle.has_extended("getup")):
-            raise RuntimeError(f"当前模型包 ({self.bundle.bundle_id}) 未包含开机起身模型，请切换至 v0385_pace_v5")
+            raise RuntimeError(f"当前模型包 ({self.bundle.bundle_id}) 未包含开机起身模型，请切换至 v0385_pace_v5_1_biped 或 v0385_pace_v5")
         initial_state = self.fsm.state
         if initial_state not in (DeployState.IDLE, DeployState.DAMPING, DeployState.STAND_UP) or self.fsm.micro_step:
             raise RuntimeError("仅在只读、纯阻尼或静态保持时可评估")
@@ -926,7 +926,7 @@ class DeployRuntime:
             if not caps.allow_power:
                 raise RuntimeError(f"当前部署模式 ({self.deploy_mode}) 未开启开关机功能；请切换至「4. +开关机」或更高模式")
             if not (self.bundle.has_extended("getup_getdown") or self.bundle.has_extended("getup")):
-                raise RuntimeError(f"当前模型包 ({self.bundle.bundle_id}) 未包含开机起身模型，请切换至 v0385_pace_v5")
+                raise RuntimeError(f"当前模型包 ({self.bundle.bundle_id}) 未包含开机起身模型，请切换至 v0385_pace_v5_1_biped 或 v0385_pace_v5")
         elif is_crawl_pose and not caps.allow_crawl:
             raise RuntimeError(f"当前部署模式 ({self.deploy_mode}) 禁止在四足静态下切入 RL 模型")
         elif not is_crawl_pose and not caps.allow_biped:

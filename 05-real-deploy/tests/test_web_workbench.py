@@ -177,3 +177,86 @@ def test_reset_during_keep_alive_and_local_target_selection(monkeypatch):
             srv.workbench.connect_runtime(target="real")
     finally:
         srv.stop()
+
+
+def test_twin_status_probe(tmp_path):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import socket
+    import threading
+
+    cfg = load_deploy_config()
+    cfg.recordings_dir = tmp_path
+
+    fake_port_box = [0]
+
+    class _FakeBridgeHandler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):  # noqa: A002
+            pass
+
+        def do_GET(self):  # noqa: N802
+            if self.path == "/api/deploy/status":
+                body = json.dumps({
+                    "ok": True,
+                    "mode": "deploy",
+                    "mode_label": "x",
+                    "deploy_sim_open": False,
+                    "mirror_active": False,
+                    "label": "idle",
+                    "estop_active": False,
+                    "viser_port": fake_port_box[0],
+                    "bridge_port": fake_port_box[0],
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+    fake_srv = ThreadingHTTPServer(("127.0.0.1", 0), _FakeBridgeHandler)
+    fake_port = fake_srv.server_address[1]
+    fake_port_box[0] = fake_port
+    t = threading.Thread(target=fake_srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        wb = RealDeployWorkbench(
+            cfg,
+            twin_port=fake_port,
+            enable_gamepad=False,
+            install_process_hooks=False,
+            run_initial_l0=False,
+        )
+        deadline = time.monotonic() + 3.0
+        twin = {}
+        while time.monotonic() < deadline:
+            twin = wb.get_state()["twin"]
+            if twin.get("reachable") is True:
+                break
+            time.sleep(0.05)
+        assert twin.get("reachable") is True
+        assert twin.get("mode") == "deploy"
+    finally:
+        fake_srv.shutdown()
+        fake_srv.server_close()
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        free_port = s.getsockname()[1]
+
+    wb_off = RealDeployWorkbench(
+        cfg,
+        twin_port=free_port,
+        enable_gamepad=False,
+        install_process_hooks=False,
+        run_initial_l0=False,
+    )
+    deadline = time.monotonic() + 5.0
+    twin_off = {}
+    while time.monotonic() < deadline:
+        twin_off = wb_off.get_state()["twin"]
+        if twin_off.get("reachable") is False:
+            break
+        time.sleep(0.05)
+    assert twin_off.get("reachable") is False

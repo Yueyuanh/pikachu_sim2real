@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import http.client
+import json
 import threading
 import time
 from typing import Any
@@ -28,7 +30,7 @@ from runtime.config import (  # noqa: E402
     save_gamepad_velocity_limits,
 )
 from runtime.control_loop import DeployRuntime  # noqa: E402
-from runtime.hardware_io import RealHardwareTransport, push_twin_mirror_frame  # noqa: E402
+from runtime.hardware_io import RealHardwareTransport, push_twin_mirror_frame, resolve_deploy_bridge  # noqa: E402
 from telemetry.replay_compare import summarize_recording  # noqa: E402
 
 
@@ -46,8 +48,12 @@ class RealDeployWorkbench:
         allow_real: bool = False,
         preselect_real: bool = False,
         root: bool = False,
+        backend: str = "python",
     ) -> None:
+        if backend not in ("python", "cpp"):
+            raise ValueError(f"Unsupported backend: {backend!r}")
         self.cfg = cfg or load_deploy_config()
+        self.backend = backend
         self.twin_port = int(twin_port)
         self.enable_gamepad = bool(enable_gamepad)
         self.install_process_hooks = bool(install_process_hooks)
@@ -69,9 +75,16 @@ class RealDeployWorkbench:
         self.last_message: str = "就绪 · 请先查看 L0 静态审计并连接数字孪生 deploy 仿真"
         self.last_error: str = ""
         self._last_stamp_check: tuple[bool, dict[str, Any]] | None = None
+        self._twin_status: dict[str, Any] = {"reachable": None, "viser_port": self.twin_port, "error": ""}
+        self._twin_probe_at = 0.0
+        self._twin_probe_busy = False
 
         if root:
-            self.last_message = "直达 L4 · 请手动选择并连接目标"
+            self.last_message = (
+                "直达 L4（C++ RT 后端）· 请手动选择并连接目标"
+                if self.backend == "cpp"
+                else "直达 L4 · 请手动选择并连接目标"
+            )
         elif run_initial_l0:
             try:
                 self.l0_result = run_l0_audit(self.cfg, run_contract_script=False)
@@ -90,7 +103,10 @@ class RealDeployWorkbench:
         self.l3_estop_test_ms = None
         self._last_stamp_check = None
         if self.runtime:
-            self.runtime.micro_passed.clear()
+            if hasattr(self.runtime, "clear_micro_passed"):
+                self.runtime.clear_micro_passed()
+            else:
+                self.runtime.micro_passed.clear()
 
     def _check_l0(self) -> None:
         res = self.l0_result or {}
@@ -193,7 +209,14 @@ class RealDeployWorkbench:
             self.twin_port = int(twin_port)
         self._reset_checks()
 
-        rt = DeployRuntime(
+        if self.backend == "cpp":
+            from cpp_backend.cpp_runtime import CppDeployRuntime
+
+            runtime_cls: Any = CppDeployRuntime
+        else:
+            runtime_cls = DeployRuntime
+
+        rt = runtime_cls(
             self.cfg,
             target=target,
             twin_target=self.twin_port,
@@ -316,7 +339,10 @@ class RealDeployWorkbench:
                 self._last_stamp_check = None
                 self.l3_safety_confirmed = False
                 self.l3_estop_test_ms = None
-                rt.micro_passed.clear()
+                if hasattr(rt, "clear_micro_passed"):
+                    rt.clear_micro_passed()
+                else:
+                    rt.micro_passed.clear()
         if self.active_stage != stage:
             self.last_shadow_eval = None
         self.active_stage = stage
@@ -768,6 +794,52 @@ class RealDeployWorkbench:
     # ------------------------------------------------------------------
     # Unified polled state snapshot
     # ------------------------------------------------------------------
+    def _twin_status_snapshot(self) -> dict[str, Any]:
+        now = time.monotonic()
+        if not self._twin_probe_busy and now - self._twin_probe_at > 1.5:
+            self._twin_probe_busy = True
+            self._twin_probe_at = now
+            threading.Thread(target=self._probe_twin, name="twin-probe", daemon=True).start()
+        return dict(self._twin_status)
+
+    def _probe_twin(self) -> None:
+        port = self.twin_port
+        try:
+            try:
+                b_host, b_port, v_port = resolve_deploy_bridge(port)
+                conn = http.client.HTTPConnection(b_host, b_port, timeout=0.5)
+                try:
+                    conn.request("GET", "/api/deploy/status")
+                    resp = conn.getresponse()
+                    doc = json.loads(resp.read().decode("utf-8") or "{}")
+                finally:
+                    conn.close()
+                ok = resp.status == 200 and isinstance(doc, dict) and doc.get("ok") is True
+                st: dict[str, Any] = {
+                    "reachable": ok,
+                    "mode": doc.get("mode"),
+                    "mode_label": doc.get("mode_label"),
+                    "deploy_sim_open": bool(doc.get("deploy_sim_open")),
+                    "mirror_active": bool(doc.get("mirror_active")),
+                    "label": doc.get("label", ""),
+                    "estop_active": bool(doc.get("estop_active")),
+                    "estop_reason": doc.get("estop_reason", ""),
+                    "viser_port": int(doc.get("viser_port", v_port)),
+                    "bridge_port": int(doc.get("bridge_port", b_port)),
+                    "error": "" if ok else f"HTTP {resp.status}",
+                }
+            except Exception as exc:
+                st = {
+                    "reachable": False,
+                    "viser_port": port,
+                    "bridge_port": None,
+                    "error": str(exc)[:160],
+                }
+            st["checked_at"] = time.time()
+            self._twin_status = st
+        finally:
+            self._twin_probe_busy = False
+
     def _optional_stages(self) -> dict[str, bool]:
         return {"L1": self.imu_align.status_dict()["all_confirmed"],
                 "L2": self.joint_align.status_dict()["all_passed"]}
@@ -785,11 +857,13 @@ class RealDeployWorkbench:
         return {
             "stage": self.active_stage,
             "connected": rt is not None,
+            "backend": self.backend,
             "allow_real": self.allow_real,
             "preselect_real": self.preselect_real,
             "root": self.root,
             "static_kp_scale": self.cfg.safety.static_kp_scale,
             "twin_port": self.twin_port,
+            "twin": self._twin_status_snapshot(),
             "message": self.last_message,
             "error": self.last_error or (tel.get("last_error", "") if tel else ""),
             "bundle_id": self.cfg.bundle_id,

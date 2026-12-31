@@ -1,0 +1,60 @@
+# V038 PACE V2 安全围栏热更新参数表（4 模型连续门控版）
+# 修改数值并保存后约 0.5 s 内自动热生效。
+# 字段说明：enabled=是否启用拦截；warning=预警；trip=连续 duration 秒急停；hard=单帧急停。
+
+rules:
+  attitude:        # 姿态偏差 (°)
+    enabled: true
+    warning: 25.0
+    trip: 45.0
+    hard: 70.0
+    duration: 0.12
+  gyro:            # 机身角速度 (rad/s)
+    enabled: true
+    warning: 4.0
+    trip: 7.0
+    hard: 12.0
+    duration: 0.08
+  speed:           # 关节速度 (rad/s)
+    enabled: true
+    warning: 12.0
+    trip: 20.0
+    hard: 30.0
+    duration: 0.06
+  tracking:        # 目标跟踪误差 (rad)
+    enabled: true
+    warning: 0.6
+    trip: 1.0
+    hard: 2.0
+    duration: 0.30
+  effort:          # 力矩占限值比例 (×)
+    enabled: true
+    warning: 0.85
+    trip: 0.98
+    hard: 1.05
+    duration: 0.50
+  joint_limit:     # 实测关节越界 (rad)
+    enabled: true
+    warning: 0.03
+    trip: 0.10
+    hard: 0.20
+    duration: 0.04
+  target_clip:     # 目标超机械范围（默认仅观察读数）(rad)
+    enabled: false
+    warning: 0.10
+    trip: 0.50
+    hard: 0.75
+    duration: 0.10
+
+biped_attitude:
+  enabled: true
+  warning: 12.0
+  trip: 15.0
+  hard: 70.0
+  duration: 0.12
+
+damping:
+  protection_scale: 1.5
+
+health:
+  imu_quat_norm_tol: 0.05

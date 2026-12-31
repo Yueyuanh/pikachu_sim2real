@@ -34,10 +34,11 @@ DSPOWER_CAL_PATH = REPO_ROOT / "digital_twin" / "configs" / "dspower_calibration
 DEPLOY_SAFETY_PATH = REPO_ROOT / "configs" / "deploy" / "deploy_safety.yaml"
 GAMEPAD_VELOCITY_PATH = REPO_ROOT / "configs" / "deploy" / "gamepad_velocity.yaml"
 GAMEPAD_MOTIONS_PATH = REPO_ROOT / "configs" / "deploy" / "gamepad_motions.yaml"
-DEFAULT_BUNDLE_DIR = REPO_ROOT / "03-model-bridge" / "imported" / "v0385_pace_v5"
+DEFAULT_BUNDLE_DIR = REPO_ROOT / "03-model-bridge" / "imported" / "v0385_pace_v5_1_biped"
 
 DEPLOY_BUNDLE_CATALOG: tuple[tuple[str, str, str, str], ...] = (
-    ("v5", "v0385_pace_v5", "03-model-bridge/imported/v0385_pace_v5", "V5 · v0385 实机称重全套 (9模型·默认)"),
+    ("v5_1", "v0385_pace_v5_1_biped", "03-model-bridge/imported/v0385_pace_v5_1_biped", "V5.1 · v0385 仅双足V5.1 + 四足/其余V5 (9模型·默认)"),
+    ("v5", "v0385_pace_v5", "03-model-bridge/imported/v0385_pace_v5", "V5 · v0385 实机称重全套 (9模型)"),
     ("v4opt", "v038_pace_v4opt", "03-model-bridge/imported/v038_pace_v4opt", "V4-Opt · R12 实机优化版 (单帧)"),
     ("v4", "v038_pace_v4", "03-model-bridge/imported/v038_pace_v4", "V4 · R08 双足承重 (单帧)"),
     ("v4h15", "v038_pace_v4h15", "03-model-bridge/imported/v038_pace_v4h15", "V4 · R07 双足承重 (15 帧)"),
@@ -657,7 +658,7 @@ def load_deploy_config(
     )
 
     if bundle_dir is None:
-        rel = deploy_raw.get("policy", {}).get("bundle_dir", "03-model-bridge/imported/v0385_pace_v5")
+        rel = deploy_raw.get("policy", {}).get("bundle_dir", "03-model-bridge/imported/v0385_pace_v5_1_biped")
         bdir = (REPO_ROOT / rel).resolve()
     else:
         bdir = resolve_deploy_bundle_dir(bundle_dir)

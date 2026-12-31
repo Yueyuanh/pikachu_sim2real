@@ -1,0 +1,27 @@
+{
+  "recovery.onnx": {
+    "source": "logs/pace/pikachu_v0385/posture/V5/recovery/R02-v5-recovery/exports/v5_recovery_300.onnx",
+    "bytes": 877495,
+    "sha256": "d3accddddd44d5d177fe6ac27ccbefc43183252fe64fe1385be7a54e613e80d4"
+  },
+  "getup.onnx": {
+    "source": "logs/pace/pikachu_v0385/posture/V5/getup/R01-v5-getup/exports/v5_getup.onnx",
+    "bytes": 877749,
+    "sha256": "05f9a5a08e665631675ec31181ac67a66b7027dfa2cef494f596a347433ba55f"
+  },
+  "motion_biped.onnx": {
+    "source": "logs/pace/pikachu_v0385/motions/V5/motion_biped/R02-v5-motion-biped/exports/v5_motion_biped_best.onnx",
+    "bytes": 1783973,
+    "sha256": "41323e3233ba2445ef88418b44e0e2e5e3aa6f4861b7a3d0a232bebecf4767bc"
+  },
+  "motion_crawl.onnx": {
+    "source": "logs/pace/pikachu_v0385/motions/V5/motion_crawl/R02-v5-motion-crawl/exports/v5_motion_crawl_best.onnx",
+    "bytes": 1783973,
+    "sha256": "68709fce99ac362732e9162c3c0afb045fce07c1fe0e491f09159810c182808f"
+  },
+  "getup_getdown.onnx": {
+    "source": "logs/pace/pikachu_v0385/motions/V5/getup_getdown/R02-v5-getup-getdown/exports/v5_getup_getdown_final.onnx",
+    "bytes": 1775749,
+    "sha256": "60c962f1b5524d9bcb84f5488a6f192dc1626b27e365a24033e9c9955dfcd439"
+  }
+}

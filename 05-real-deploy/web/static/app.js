@@ -9,6 +9,50 @@ let ACTIVE_STAGE = "L0";
 let LAST_IMU_STEP = "";
 let LAST_L2_JOINT = "";
 let LIVE_IMG_TICK = 0;
+let MIRROR_PREF = localStorage.getItem("rd.mirrorPref") !== "0";
+
+function onMirrorToggle(v) {
+  MIRROR_PREF = !!v;
+  localStorage.setItem("rd.mirrorPref", MIRROR_PREF ? "1" : "0");
+  if (LAST_STATE?.connected) rtAction({ action: "set_options", mirror_twin: MIRROR_PREF });
+}
+
+function renderTwinHints(st) {
+  const tw = st?.twin || {};
+  const tel = st?.telemetry;
+  const port = tw.viser_port || st?.twin_port || 8082;
+  const link = byId("link-twin");
+  if (link) {
+    link.href = `http://127.0.0.1:${port}`;
+    if (tw.reachable == null) {
+      link.textContent = "3D 孪生 ↗";
+      link.title = `打开 3D 数字孪生 (http://127.0.0.1:${port})`;
+    } else if (!tw.reachable) {
+      link.textContent = "3D 孪生 · 离线 ↗";
+      link.title = `孪生未运行，启动命令：python3 digital_twin/launch.py --mode deploy --port ${port}`;
+    } else if (tw.mode !== "deploy") {
+      link.textContent = "3D 孪生 · 非deploy ↗";
+      link.title = `孪生当前为「${tw.mode_label || tw.mode || "未知"}」，需使用 --mode deploy 启动`;
+    } else {
+      link.textContent = "3D 孪生 · 在线 ↗";
+      link.title = tw.estop_active
+        ? `孪生在线 · 急停：${tw.estop_reason || "已激活"}`
+        : "孪生在线 (deploy 模式)";
+    }
+  }
+  const chk = byId("chk-mirror-twin");
+  if (chk) {
+    if (!tel) {
+      chk.checked = MIRROR_PREF;
+      chk.disabled = false;
+      chk.title = "连接非孪生目标后自动同步实时姿态到 3D 孪生";
+    } else {
+      chk.checked = !!tel.mirror_twin;
+      chk.disabled = tel.target === "twin";
+      chk.title = tel.target === "twin" ? "当前目标即孪生仿真，无需镜像" : "";
+    }
+  }
+}
 
 async function api(path, body = null) {
   const opts = body === null
@@ -36,10 +80,11 @@ async function connectTarget() {
   if (target === "real" && !confirm("即将连接实体机器人并发送失能指令。请确认吊架承重、物理急停就绪、无其他控制程序。")) return;
   const deploy_mode = byId("l4-mode")?.value || "full";
   const servo_mode = byId("l4-servo")?.value || byId("l0-servo")?.value || "full";
+  const mirror_twin = !["twin", "twin-limits"].includes(target) && MIRROR_PREF && !!LAST_STATE?.twin?.reachable && !LAST_STATE.twin.deploy_sim_open;
   toast("连接中，请等待设备反馈…");
   byId("btn-connect").disabled = true;
   try {
-    await api("/api/connect", { target, twin_port, deploy_mode, servo_mode });
+    await api("/api/connect", { target, twin_port, deploy_mode, servo_mode, mirror_twin });
     toast(`已连接 target=${target}（默认 IDLE 只读安全态）`);
     refresh();
   } catch (e) {
@@ -613,9 +658,9 @@ function render(st) {
     selBundle.disabled = !!st.connected;
     selBundle.title = st.connected ? "请先断开当前连接再切换模型" : "切换策略模型（V4-Opt / V4 R08 / V4 R07 / V3）";
   }
-  document.getElementById("link-twin").href = `http://127.0.0.1:${st.twin_port}`;
   document.getElementById("btn-disconnect").hidden = !st.connected;
   document.getElementById("btn-connect").hidden = st.connected;
+  renderTwinHints(st);
 
   const tel = st.telemetry;
   const fsmState = tel?.fsm?.state || "未连接";
@@ -658,7 +703,7 @@ function render(st) {
       else advice = fsmState === "STAND_UP" ? "双足静态已启动，检查误差与温度，保存验收后再进入 L4。" : "全部微动已通过。进入纯阻尼，再点双足静态。";
     }
     if (!real && ["L1","L2"].includes(st.stage)) advice += " 仿真数据仅供预览，手动测量需实机。";
-    if (tel.mirror_twin) advice += tel.mirror_ok ? " · 镜像推送成功" : " · 镜像未送达，请检查孪生端口及占用";
+    if (tel.mirror_twin) advice += st.twin?.deploy_sim_open ? " · 孪生正被仿真会话占用，镜像受阻" : (tel.mirror_ok ? " · 镜像推送成功" : " · 镜像未送达，请检查孪生端口及占用");
   }
   if (st.root && st.stage === "L4") {
     if (!tel) advice = "管理员模式 · 选择目标并连接。不会自动使能。";
@@ -697,8 +742,6 @@ function render(st) {
     : "";
   byId("chk-l3-safe").checked = byId("chk-l4-safe").checked = !!st.l3.safety_confirmed;
   byId("l4-safe").hidden = !real;
-  byId("chk-mirror-twin").checked = !!tel?.mirror_twin;
-  byId("chk-mirror-twin").disabled = !tel || tel.target === "twin";
   const chkBypass = byId("chk-bypass-policy-guard");
   if (chkBypass) {
     chkBypass.checked = !!tel?.bypass_policy_guard;
@@ -750,7 +793,8 @@ function render(st) {
     } else if (tel.fsm?.state === "E_STOP" && tel.fsm?.reason) {
       toast(`■ 急停锁存: ${tel.fsm.reason}`, true);
     }
-    document.getElementById("rate-info").textContent = `CTRL ${tel.control_hz} Hz · POL ${tel.policy_hz} Hz · DM ${tel.dm_online}/20 · 舵机 ${tel.servo_online}/3`;
+    const rtInfo = tel.rt_timing ? ` · INF ${tel.rt_timing.ema_infer_us}µs · C++ RT` : (st.backend === "cpp" ? " · C++ RT" : "");
+    document.getElementById("rate-info").textContent = `CTRL ${tel.control_hz} Hz · POL ${tel.policy_hz} Hz · DM ${tel.dm_online}/20 · 舵机 ${tel.servo_online}/3${rtInfo}`;
     const wd = tel.watchdog?.channels || {};
     document.querySelectorAll(".wd-pill").forEach(pill => {
       const ch = wd[pill.dataset.wd];
@@ -919,10 +963,12 @@ function render(st) {
 
   // Recordings
   const recs = st.recordings || [];
+  const replayBlocked = !!(tel && (tel.target === "twin" || tel.mirror_twin));
+  const replayTitle = replayBlocked ? "请先断开孪生目标或关闭实时同步" : "推送日志末帧到数字孪生";
   document.getElementById("tbl-recordings").innerHTML = recs.length
     ? `<tr><th>文件</th><th>目标</th><th>帧数</th><th>时长 s</th><th>平均 Hz</th><th>周期 P99 ms</th><th>最大倾角°</th><th>最大力矩 Nm</th><th>急停帧</th><th>操作</th></tr>` +
       recs.map(r =>
-        `<tr><td>${r.file}</td><td>${r.target}</td><td>${r.num_frames}</td><td>${r.duration_s}</td><td>${r.avg_hz ?? "—"}</td><td>${r.period_p99_ms ?? "—"}</td><td>${r.max_tilt_deg}</td><td>${r.max_abs_tau_nm}</td><td>${r.estop_frames}</td><td><button class="btn btn-sm btn-secondary" onclick="replayToTwin('${r.file}')">推送末帧</button></td></tr>`
+        `<tr><td>${r.file}</td><td>${r.target}</td><td>${r.num_frames}</td><td>${r.duration_s}</td><td>${r.avg_hz ?? "—"}</td><td>${r.period_p99_ms ?? "—"}</td><td>${r.max_tilt_deg}</td><td>${r.max_abs_tau_nm}</td><td>${r.estop_frames}</td><td><button class="btn btn-sm btn-secondary" ${replayBlocked ? "disabled" : ""} title="${replayTitle}" onclick="replayToTwin('${r.file}')">推送末帧</button></td></tr>`
       ).join("")
     : `<tr><td class="hint">暂无日志文件</td></tr>`;
 }

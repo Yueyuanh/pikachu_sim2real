@@ -38,7 +38,11 @@ python3 05-real-deploy/preflight/run_preflight.py --stage rehearsal
 
 ```bash
 python3 05-real-deploy/launch_web.py --root
+
+python3 05-real-deploy/launch_web.py --rootc
+
 ```
+
 
 在 [本机工作台](http://127.0.0.1:8090) 直接打开「姿态检查与手动接管」。`--root` 是本机启动选项，无需 sudo。它跳过 L0–L3 向导和验收记录要求，不生成通过记录。只有在现场已独立核实方向、零位、限位、传感器、吊装和急停后才使用。该开关不做人员身份认证，使用期间请限制现场电脑的访问。
 

@@ -12,9 +12,98 @@ from runtime._paths import bootstrap_paths
 
 bootstrap_paths()
 
+from policy_core.bundle import load_bundle
 from preflight.check_static_ssot import run_l0_audit
 from preflight.stamp import verify_stamp, write_stamp
 from runtime.config import load_deploy_config
+
+
+def test_default_real_deploy_bundle_keeps_v51_biped_and_uses_v5_crawl():
+    cfg = load_deploy_config()
+    assert cfg.bundle_id == "v0385_pace_v5_1_biped"
+    b = load_bundle(cfg.bundle_dir)
+    v5 = load_bundle(cfg.bundle_dir.parent / "v0385_pace_v5")
+    v51 = load_bundle(cfg.bundle_dir.parent / "v0385_pace_v5_1")
+    # Only biped stays on V5.1
+    assert b.controllers["biped"].onnx_path == v51.controllers["biped"].onnx_path
+    assert b.controllers["biped"].experiment == v51.controllers["biped"].experiment
+    # Crawl and all other models use V5 (including V5 crawl action_scale)
+    for key in ("crawl", "transition_down", "transition_up"):
+        assert b.controllers[key].onnx_path == v5.controllers[key].onnx_path
+        assert b.controllers[key].experiment == v5.controllers[key].experiment
+        assert np.allclose(b.controllers[key].action_scale, v5.controllers[key].action_scale)
+    assert set(b.extended_controllers.keys()) == set(v5.extended_controllers.keys())
+    for key in v5.extended_controllers:
+        assert b.extended_controllers[key].onnx_path == v5.extended_controllers[key].onnx_path
+    # Verify optimized crawl -> biped transition config loads cleanly
+    from policy_core.gating import GatedController
+    gc = GatedController(b, start_posture="quad", transitions_yaml=b.default_transitions_yaml)
+    assert gc.config.up_endpoint_mix == 0.0
+    assert gc.config.up_handoff_blend_steps == 25
+    assert gc.config.crawl_align_enabled is True
+
+
+def test_v51_biped_crawl_up_align_squares_staggered_stance_and_stands_up():
+    """Real-world 113130 regression: staggered crawl (|lh+rh|>6°) must auto-align then transition cleanly."""
+    import mujoco
+    from runtime.control_loop import DeployRuntime
+
+    cfg = load_deploy_config()
+    rt = DeployRuntime(
+        cfg,
+        target="sim",
+        deploy_mode="full",
+        servo_mode="hold_zero",
+        enable_gamepad=False,
+        install_process_hooks=False,
+        head_backlash=True,
+    )
+    try:
+        rt.open()
+        rig = rt.transport._rig
+        rig.model.geom_friction[:, 0] *= 2.5
+        rt.enter_stand_up(pose_name="crawl", duration_s=0.3)
+        t = rt.fsm.state_entered_at
+        for _ in range(80):
+            t += 0.005
+            rt.step_control_once(now=t)
+        rt.enter_rl_policy(posture="crawl")
+        t = rt.fsm.state_entered_at
+
+        # Inject 113130-like staggered hip asymmetry (~10° difference)
+        lh_id = mujoco.mj_name2id(rig.model, mujoco.mjtObj.mjOBJ_JOINT, "left_hip_pitch_joint")
+        rh_id = mujoco.mj_name2id(rig.model, mujoco.mjtObj.mjOBJ_JOINT, "right_hip_pitch_joint")
+        rig.data.qpos[rig.model.jnt_qposadr[lh_id]] = np.radians(97.1)
+        rig.data.qpos[rig.model.jnt_qposadr[rh_id]] = np.radians(-107.6)
+        rig.data.qvel[:] = 0.0
+        mujoco.mj_forward(rig.model, rig.data)
+        t += 0.005
+        rt.step_control_once(now=t)
+
+        rt.request_posture_switch("biped")
+        rt.step_policy_once()
+        # Must enter pre-alignment pending phase instead of jumping straight into transition_up
+        assert rt.gated._pending_request == "biped"
+        assert rt.gated.base._crawl_align_phase == "step"
+
+        saw_transition_up = False
+        asym_at_up_start = None
+        for _ in range(460):
+            rt.step_policy_once()
+            for _ in range(4):
+                t += 0.005
+                rt.step_control_once(now=t)
+            if not saw_transition_up and rt.gated.direction == "up":
+                saw_transition_up = True
+                snap = rt._latest_snapshot
+                asym_at_up_start = abs(np.degrees(snap.q_policy[8] + snap.q_policy[13]))
+        assert saw_transition_up
+        assert asym_at_up_start is not None and asym_at_up_start < 5.0, f"asym={asym_at_up_start}"
+        assert rt.gated.active_mode == "biped" and rt.gated.direction is None
+        assert rt.fsm.state.value == "RL_POLICY"
+        assert float(rig.data.qpos[2]) > 0.20
+    finally:
+        rt.stop()
 
 
 def test_config_loads_and_matches_ssot_mit_limits():

@@ -30,7 +30,6 @@
   const pauseBtn = root.querySelector('[data-pause-btn]');
   const clearBtn = root.querySelector('[data-clear-btn]');
   const tallBtn = root.querySelector('[data-tall-btn]');
-  const canvasWrap = root.querySelector('[data-canvas-wrap]');
   const canvas = root.querySelector('[data-chart-canvas]');
   const tooltip = root.querySelector('[data-chart-tooltip]');
   const held = new Set(), keyboardHeld = new Set(), pointers = new Map();
@@ -39,14 +38,21 @@
   let lastSeen = 0, connected = false, blocked = true, state = {};
   let hintsVisible = true, uiVisible = true, panel = null;
   let pendingHints = null;
-  let chartVisible = false, pendingCharts = null;
+  let chartVisible = false, pendingCharts = null, chartFrame = null;
 
   const readout = (name, text) => root.querySelectorAll(`[data-readout="${name}"]`).forEach(el => { el.textContent = text; });
   const signed = v => `${Number(v) < -0.005 ? '' : '+'}${Number(v || 0).toFixed(2)}`;
+  function scheduleChart() {
+    if (chartFrame !== null) return;
+    chartFrame = requestAnimationFrame(() => {
+      chartFrame = null;
+      drawChart();
+    });
+  }
   function syncChartVisibility() {
+    if (uiVisible && chartVisible && chartDock.hidden) scheduleChart();
     if (chartDock) chartDock.hidden = !uiVisible || !chartVisible;
     if (chartReopen) chartReopen.hidden = !uiVisible || chartVisible;
-    if (uiVisible && chartVisible) requestAnimationFrame(drawChart);
   }
   function setChartVisible(visible, notifyBackend = false) {
     chartVisible = Boolean(visible);
@@ -123,7 +129,9 @@
     send({action:name, values});
   }
   function editable(target) {
-    return target instanceof Element && target.closest('input,textarea,select,[contenteditable],[role="textbox"],[role="combobox"],[role="slider"]');
+    return target instanceof Element && (target.isContentEditable || target.closest(
+      'input:not([type="checkbox"],[type="radio"],[type="range"],[type="button"]),textarea,select,[role="textbox"],[role="combobox"]'
+    ));
   }
   function keydown(e) {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || editable(e.target)) return;
@@ -167,7 +175,12 @@
     button.addEventListener('contextmenu', e => e.preventDefault());
   });
   const visibility = () => { if (document.hidden) stop(); };
-  const focusin = e => { if (editable(e.target)) stop(); };
+  const focusin = e => {
+    if (editable(e.target) && keyboardHeld.size) {
+      keyboardHeld.clear();
+      updateHeld();
+    }
+  };
   const hintsChange = e => {
     if (e.target instanceof HTMLInputElement) {
       const labels = [...(e.target.labels || [])].map(l => l.textContent.trim());
@@ -251,6 +264,7 @@
     const vx = Number(marker.dataset.vx || 0), vy = Number(marker.dataset.vy || 0), wz = Number(marker.dataset.wz || 0);
     readout('xy', `vx ${signed(vx)} · vy ${signed(vy)} m/s`);
     readout('yaw', `wz ${signed(wz)} rad/s`);
+    readout('release', state.slider_enabled ? '松开恢复滑条设定' : '按住移动 · 松开回零');
     readout('posture', state.label || '等待姿态');
     if (pendingHints === state.hints) pendingHints = null;
     showHints(pendingHints ?? state.hints !== false);
@@ -389,33 +403,77 @@
   const colorForMotor = idx => MOTOR_COLORS[idx % MOTOR_COLORS.length];
   const PARAM_META = {
     q: { label: 'q', unit: '°' },
-    dq: { label: 'dq', unit: 'r/s' },
+    dq: { label: 'dq', unit: 'rad/s' },
     tau: { label: 'τ', unit: 'Nm' },
   };
-  const IMU_SERIES = {
-    gyro: [
-      { key: 'gyro:0', label: 'ωx', unit: 'r/s', color: '#ff6b6b', field: 'gyro', idx: 0 },
-      { key: 'gyro:1', label: 'ωy', unit: 'r/s', color: '#4ecdc4', field: 'gyro', idx: 1 },
-      { key: 'gyro:2', label: 'ωz', unit: 'r/s', color: '#ffe66d', field: 'gyro', idx: 2 },
-    ],
-    rpy: [
-      { key: 'rpy:0', label: 'Roll', unit: '°', color: '#f97316', field: 'rpy', idx: 0 },
-      { key: 'rpy:1', label: 'Pitch', unit: '°', color: '#38bdf8', field: 'rpy', idx: 1 },
-      { key: 'rpy:2', label: 'Yaw', unit: '°', color: '#a855f7', field: 'rpy', idx: 2 },
-    ],
-    acc: [
-      { key: 'acc:0', label: 'ax', unit: 'm/s²', color: '#fb7185', field: 'acc', idx: 0 },
-      { key: 'acc:1', label: 'ay', unit: 'm/s²', color: '#34d399', field: 'acc', idx: 1 },
-      { key: 'acc:2', label: 'az', unit: 'm/s²', color: '#60a5fa', field: 'acc', idx: 2 },
-    ],
+  const BODY_SERIES = {
+    gyro: { labels: ['ωx', 'ωy', 'ωz'], unit: 'rad/s', colors: ['#ff8080', '#4ee4d2', '#ffe66d'] },
+    rpy: { labels: ['Roll', 'Pitch', 'Yaw'], unit: '°', colors: ['#fb923c', '#38bdf8', '#c084fc'] },
+    acc: { labels: ['ax', 'ay', 'az'], unit: 'm/s²', colors: ['#fb7185', '#34d399', '#60a5fa'] },
+    vel: { labels: ['vx', 'vy', 'vz'], unit: 'm/s', colors: ['#f9a8d4', '#bef264', '#a5b4fc'] },
+    height: { labels: ['机身高度'], unit: 'm', colors: ['#f8fafc'] },
   };
+  const MODES = {
+    biped: { label: '双足', name: 'biped', color: '#439cff' },
+    transition_down: { label: '趴下', name: 'down', color: '#fbab35' },
+    crawl: { label: '四足', name: 'crawl', color: '#21c599' },
+    transition_up: { label: '起立', name: 'up', color: '#b58aff' },
+    damping: { label: '保护阻尼', name: '', color: '#f65d77' },
+  };
+  const modelKey = root.querySelector('[data-model-key]');
+  modelKey.innerHTML = '<b>控制阶段</b>' + Object.entries(MODES).map(([mode, m]) =>
+    `<span data-mode="${mode}" style="--mode-color:${m.color}">${m.label} ${m.name}</span>`
+  ).join('');
 
   const MAX_BUF = 3600;
   const telBuf = [];
-  let lastTelSeq = null;
   let pausedBuf = null, pausedEndT = null, plotPanStart = null;
-  let plotWindowSec = 10.0, plotPaused = false, plotNormalized = false, hoverX = null;
-  const selectedParams = new Set(['q']);
+  let plotWindowSec = Number(winSel.value), plotPaused = false, plotNormalized = false, hoverX = null;
+  const selectedParams = new Set();
+  for (const cb of paramChecksWrap.querySelectorAll('input')) {
+    const field = cb.value;
+    const group = cb.closest('.sw-axes');
+    if (!group) {
+      cb.addEventListener('change', () => {
+        if (cb.checked) selectedParams.add(field);
+        else selectedParams.delete(field);
+        drawChart();
+      });
+      continue;
+    }
+    const meta = BODY_SERIES[field];
+    const axes = field === 'rpy' ? ['横滚', '俯仰', '偏航'] : ['X', 'Y', 'Z'];
+    const keys = axes.map((_, i) => `${field}:${i}`);
+    const buttons = axes.map((axis, i) => {
+      const btn = document.createElement('button');
+      btn.textContent = axis;
+      btn.title = `${cb.parentElement.textContent} · ${axis} (${meta.labels[i]})`;
+      btn.setAttribute('aria-label', btn.title);
+      btn.style.setProperty('--axis-color', meta.colors[i]);
+      btn.addEventListener('click', () => {
+        if (!selectedParams.delete(keys[i])) selectedParams.add(keys[i]);
+        syncAxes();
+        drawChart();
+      });
+      group.append(btn);
+      return btn;
+    });
+    function syncAxes() {
+      const active = keys.map(key => selectedParams.has(key));
+      cb.checked = active.every(Boolean);
+      cb.indeterminate = !cb.checked && active.some(Boolean);
+      buttons.forEach((btn, i) => btn.setAttribute('aria-pressed', String(active[i])));
+    }
+    function selectGroup() {
+      for (const key of keys) {
+        if (cb.checked) selectedParams.add(key);
+        else selectedParams.delete(key);
+      }
+      syncAxes();
+    }
+    selectGroup();
+    cb.addEventListener('change', () => { selectGroup(); drawChart(); });
+  }
   const defaultNames = new Set(['left_hip_pitch_joint', 'left_knee_joint', 'head_pitch_joint']);
   const selectedMotors = new Set();
   MOTORS.forEach((m, i) => { if (defaultNames.has(m.name)) selectedMotors.add(i); });
@@ -467,13 +525,6 @@
     updateMotorDrawerLabel();
     drawChart();
   });
-  paramChecksWrap?.addEventListener('change', ev => {
-    const cb = ev.target;
-    if (!cb || cb.tagName !== 'INPUT') return;
-    if (cb.checked) selectedParams.add(cb.value);
-    else selectedParams.delete(cb.value);
-    drawChart();
-  });
   normBtn?.addEventListener('click', () => {
     plotNormalized = !plotNormalized;
     normBtn.dataset.active = String(plotNormalized);
@@ -514,19 +565,18 @@
     setTimeout(drawChart, 200);
   });
   canvas?.addEventListener('mousedown', ev => {
-    if (!plotPaused || ev.button !== 0 || telBuf.length < 2) return;
-    const endT = pausedEndT !== null ? pausedEndT : telBuf[telBuf.length - 1].t;
-    plotPanStart = { clientX: ev.clientX, endT };
+    if (!plotPaused || ev.button !== 0 || pausedBuf.length < 2) return;
+    plotPanStart = { clientX: ev.clientX, endT: pausedEndT };
   });
   const onPlotMouseUp = () => { plotPanStart = null; };
   window.addEventListener('mouseup', onPlotMouseUp);
   canvas?.addEventListener('mousemove', ev => {
     const rect = canvas.getBoundingClientRect();
-    if (plotPaused && plotPanStart && telBuf.length >= 2) {
+    if (plotPaused && plotPanStart && pausedBuf.length >= 2) {
       const plotW = Math.max(10, rect.width - 60);
       const dtShift = -((ev.clientX - plotPanStart.clientX) / plotW) * plotWindowSec;
-      const tMinAvail = telBuf[0].t + Math.min(plotWindowSec, telBuf[telBuf.length - 1].t - telBuf[0].t);
-      const tMaxAvail = telBuf[telBuf.length - 1].t;
+      const tMinAvail = pausedBuf[0].t + Math.min(plotWindowSec, pausedBuf[pausedBuf.length - 1].t - pausedBuf[0].t);
+      const tMaxAvail = pausedBuf[pausedBuf.length - 1].t;
       pausedEndT = Math.max(tMinAvail, Math.min(tMaxAvail, plotPanStart.endT + dtShift));
     }
     hoverX = ev.clientX - rect.left;
@@ -540,15 +590,16 @@
 
   function buildActiveSeries() {
     const list = [];
-    for (const grp of ['gyro', 'rpy', 'acc']) {
-      if (!selectedParams.has(grp)) continue;
-      for (const s of IMU_SERIES[grp]) {
+    for (const [field, meta] of Object.entries(BODY_SERIES)) {
+      meta.labels.forEach((label, i) => {
+        const key = field === 'height' ? field : `${field}:${i}`;
+        if (!selectedParams.has(key)) return;
         list.push({
-          key: s.key, label: s.label, unit: s.unit, color: s.color,
-          desGetter: null,
-          getter: pt => (pt[s.field] && pt[s.field][s.idx] !== undefined ? pt[s.field][s.idx] : NaN),
+          key, label, unit: meta.unit, color: meta.colors[i],
+          digits: field === 'rpy' || field === 'acc' ? 2 : 3,
+          getter: pt => field === 'height' ? pt.height : pt[field][i],
         });
-      }
+      });
     }
     const motorIndices = Array.from(selectedMotors).sort((a, b) => a - b);
     for (const p of ['q', 'dq', 'tau']) {
@@ -570,9 +621,31 @@
     return list;
   }
 
+  // Only shade intervals covered by telemetry. A switch can fall between two samples.
+  function modeBands(samples, from, to) {
+    const bands = [];
+    function add(mode, start, end) {
+      start = Math.max(from, start);
+      end = Math.min(to, end);
+      if (!MODES[mode] || end <= start) return;
+      const last = bands.at(-1);
+      if (last && last.mode === mode && last.end === start) last.end = end;
+      else bands.push({ mode, start, end });
+    }
+    for (let i = 1; i < samples.length; i++) {
+      const prev = samples[i - 1], pt = samples[i];
+      if (prev.t >= to) break;
+      if (pt.t <= from || pt._gap) continue;
+      const boundary = Math.max(prev.t, pt.mode_since);
+      add(prev.mode, prev.t, boundary);
+      add(pt.mode, boundary, pt.t);
+    }
+    return bands;
+  }
+
   function drawChart() {
-    if (!canvas || !canvasWrap || !chartVisible || !uiVisible) return;
-    const rect = canvasWrap.getBoundingClientRect();
+    if (!canvas || !chartVisible || !uiVisible) return;
+    const rect = canvas.getBoundingClientRect();
     if (rect.width < 20 || rect.height < 20) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.floor(rect.width), h = Math.floor(rect.height);
@@ -588,22 +661,22 @@
     const series = buildActiveSeries();
     if (chartCount) chartCount.textContent = `${series.length} 条曲线`;
 
-    let srcBuf = telBuf;
-    let tLatest = telBuf.length > 0 ? telBuf[telBuf.length - 1].t : 0;
-    if (plotPaused) {
-      if (pausedEndT !== null && telBuf.length > 0 && telBuf[0].t <= pausedEndT) {
-        srcBuf = telBuf; tLatest = pausedEndT;
-      } else if (pausedBuf && pausedBuf.length > 0) {
-        srcBuf = pausedBuf; tLatest = pausedBuf[pausedBuf.length - 1].t;
-      }
-    }
+    const srcBuf = plotPaused ? pausedBuf : telBuf;
+    const tLatest = pausedEndT ?? srcBuf.at(-1)?.t ?? 0;
     const tMin = tLatest - plotWindowSec;
-    const pts = srcBuf.filter(pt => pt.t >= tMin && pt.t <= tLatest + 1e-6);
+    const pts = srcBuf.filter(pt => pt.t >= tMin && pt.t <= tLatest);
+    const lastPt = pts.at(-1);
+    const title = lastPt ? `${lastPt.version.toUpperCase()} · 控制阶段` : '控制阶段';
+    if (modelKey.firstChild.textContent !== title) modelKey.firstChild.textContent = title;
+    for (const chip of modelKey.querySelectorAll('[data-mode]')) {
+      chip.toggleAttribute('data-active', chip.dataset.mode === lastPt?.mode);
+      chip.hidden = chip.dataset.mode === 'damping' && !pts.some(pt => pt.mode === 'damping');
+    }
+    if (tooltip) tooltip.hidden = true;
 
     if (legendStrip) {
-      const lastPt = pts.length > 0 ? pts[pts.length - 1] : null;
       if (series.length === 0) {
-        legendStrip.innerHTML = '<span style="font-size:10.5px;color:var(--sw-muted)">请勾选陀螺仪 / IMU / 电机参数或打开「选择电机」</span>';
+        legendStrip.innerHTML = '<span style="font-size:10.5px;color:var(--sw-muted)">请勾选整机或电机参数</span>';
       } else {
         const chips = series.slice(0, 24).map(s => {
           const val = lastPt ? s.getter(lastPt) : NaN;
@@ -612,15 +685,36 @@
           if (desVal !== null && Number.isFinite(desVal)) {
             return `<span class="sw-leg-chip"><span class="sw-leg-swatch" style="background:${s.color}"></span><span>${s.label}</span><span class="sw-leg-val">实${val >= 0 ? '+' : ''}${val.toFixed(1)} / 设${desVal >= 0 ? '+' : ''}${desVal.toFixed(1)}${s.unit}</span></span>`;
           }
-          return `<span class="sw-leg-chip"><span class="sw-leg-swatch" style="background:${s.color}"></span><span>${s.label}</span><span class="sw-leg-val">${val >= 0 ? '+' : ''}${val.toFixed(2)}${s.unit}</span></span>`;
+          return `<span class="sw-leg-chip"><span class="sw-leg-swatch" style="background:${s.color}"></span><span>${s.label}</span><span class="sw-leg-val">${val >= 0 ? '+' : ''}${val.toFixed(s.digits ?? 2)}${s.unit}</span></span>`;
         });
         if (series.length > 24) chips.push(`<span class="sw-leg-chip">+${series.length - 24} 条</span>`);
         legendStrip.innerHTML = chips.join('');
       }
     }
 
-    const padL = 48, padR = 12, padT = 12, padB = 22;
+    const padL = 48, padR = 12, padT = 24, padB = 22;
     const plotW = Math.max(10, w - padL - padR), plotH = Math.max(10, h - padT - padB);
+    const xAt = t => padL + ((t - tMin) / plotWindowSec) * plotW;
+    const bands = modeBands(srcBuf, tMin, tLatest);
+    ctx.save();
+    ctx.font = '600 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const { mode, start, end } of bands) {
+      const { color, label } = MODES[mode];
+      const x = xAt(start), width = xAt(end) - x;
+      ctx.fillStyle = color + '24';
+      ctx.fillRect(x, padT, width, plotH);
+      ctx.fillStyle = color + '48';
+      ctx.fillRect(x, 4, width, padT - 4);
+      ctx.fillStyle = color;
+      ctx.fillRect(x, 4, width, 3);
+      if (width > ctx.measureText(label).width + 10) {
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillText(label, x + width / 2, 16);
+      }
+    }
+    ctx.restore();
     ctx.strokeStyle = 'rgba(148, 178, 220, 0.16)';
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -670,13 +764,16 @@
     for (let i = 0; i <= 4; i++) {
       const frac = 1 - i / 4;
       const y = padT + (plotH * i) / 4;
-      ctx.fillText(plotNormalized ? `${Math.round(frac * 100)}%` : (gMin + frac * (gMax - gMin)).toFixed(1), padL - 6, y);
+      const digits = gMax - gMin < 0.1 ? 3 : gMax - gMin < 1 ? 2 : 1;
+      ctx.fillText(plotNormalized ? `${Math.round(frac * 100)}%` : (gMin + frac * (gMax - gMin)).toFixed(digits), padL - 6, y);
     }
     ctx.textAlign = 'center'; ctx.textBaseline = 'top';
     for (let i = 0; i <= 5; i++) {
       const x = padL + (plotW * i) / 5;
       const dt = -plotWindowSec * (1 - i / 5);
-      ctx.fillText(dt === 0 ? 'now' : `${dt.toFixed(0)}s`, x, padT + plotH + 5);
+      const tick = plotPaused ? `${(tLatest + dt).toFixed(1)}s` : dt === 0 ? 'now' : `${dt.toFixed(0)}s`;
+      ctx.textAlign = i === 5 ? 'right' : 'center';
+      ctx.fillText(tick, x, padT + plotH + 5);
     }
 
     ctx.lineJoin = 'round';
@@ -691,8 +788,8 @@
         for (let i = 0; i < pts.length; i++) {
           const pt = pts[i], vd = s.desGetter(pt);
           if (vd === null || !Number.isFinite(vd)) { started = false; continue; }
-          if (i > 0 && (pt._gap || (pt.t - pts[i - 1].t) > 0.6 || pt.t < pts[i - 1].t)) started = false;
-          const x = padL + ((pt.t - tMin) / plotWindowSec) * plotW;
+          if (pt._gap) started = false;
+          const x = xAt(pt.t);
           const y = padT + plotH * (1 - Math.max(0, Math.min(1, (vd - y0) / span)));
           if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
         }
@@ -703,9 +800,9 @@
       for (let i = 0; i < pts.length; i++) {
         const pt = pts[i], v = s.getter(pt);
         if (!Number.isFinite(v)) continue;
-        const x = padL + ((pt.t - tMin) / plotWindowSec) * plotW;
+        const x = xAt(pt.t);
         const y = padT + plotH * (1 - Math.max(0, Math.min(1, (v - y0) / span)));
-        const isBreak = i === 0 || !Number.isFinite(s.getter(pts[i - 1])) || pt._gap || (pt.t - pts[i - 1].t) > 0.6 || pt.t < pts[i - 1].t;
+        const isBreak = i === 0 || !Number.isFinite(s.getter(pts[i - 1])) || pt._gap;
         if (isBreak) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       }
       ctx.stroke();
@@ -713,14 +810,19 @@
 
     if (hoverX !== null && hoverX >= padL && hoverX <= w - padR && tooltip) {
       const targetT = tMin + ((hoverX - padL) / plotW) * plotWindowSec;
-      let nearest = pts[0], bestDist = Infinity;
+      const band = bands.find(b => hoverX >= xAt(b.start) && (hoverX < xAt(b.end) || b.end === tLatest));
+      if (!band) return;
+      let nearest = null, bestDist = Infinity;
       for (const pt of pts) {
+        if (pt.mode !== band.mode || pt.t < band.start || pt.t > band.end) continue;
         const d = Math.abs(pt.t - targetT);
         if (d < bestDist) { bestDist = d; nearest = pt; }
       }
+      if (!nearest) return;
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(hoverX, padT); ctx.lineTo(hoverX, padT + plotH); ctx.stroke();
-      const rows = [`t = ${(nearest.t - tLatest).toFixed(2)}s`];
+      const m = MODES[band.mode];
+      const rows = [`<span style="color:${m.color}">■</span> ${m.label} ${m.name} · ${nearest.t.toFixed(2)}s`];
       for (const s of series.slice(0, 10)) {
         const v = s.getter(nearest);
         if (!Number.isFinite(v)) continue;
@@ -728,28 +830,28 @@
         if (vd !== null && Number.isFinite(vd)) {
           rows.push(`<span style="color:${s.color}">●</span> ${s.label}: 实${v >= 0 ? '+' : ''}${v.toFixed(2)} / 设${vd >= 0 ? '+' : ''}${vd.toFixed(2)}${s.unit}`);
         } else {
-          rows.push(`<span style="color:${s.color}">●</span> ${s.label}: ${v >= 0 ? '+' : ''}${v.toFixed(2)}${s.unit}`);
+          rows.push(`<span style="color:${s.color}">●</span> ${s.label}: ${v >= 0 ? '+' : ''}${v.toFixed(s.digits ?? 2)}${s.unit}`);
         }
       }
       if (series.length > 10) rows.push(`… 共 ${series.length} 条`);
       tooltip.innerHTML = rows.join('<br/>');
+      tooltip.style.left = hoverX > w / 2 ? '10px' : 'auto';
+      tooltip.style.right = hoverX > w / 2 ? 'auto' : '10px';
       tooltip.hidden = false;
     }
   }
   window.addEventListener('resize', drawChart);
 
-  const telTimer = setInterval(() => {
-    const el = document.getElementById('pikachu-sim2sim-telemetry');
-    if (!el || el.dataset.seq === lastTelSeq) return;
-    lastTelSeq = el.dataset.seq;
-    let pkt;
-    try { pkt = JSON.parse(el.dataset.payload || ''); } catch { return; }
+  window.__pikachuSimTelemetry = pkt => {
     if (!pkt || typeof pkt.t !== 'number') return;
-    if (telBuf.length > 0 && pkt.t < telBuf[telBuf.length - 1].t - 1e-4) pkt._gap = true;
+    const prev = telBuf.at(-1);
+    if (prev && (pkt.run !== prev.run || pkt.t < prev.t)) telBuf.length = 0;
+    else if (prev && pkt.t === prev.t) return; // Simulation paused.
+    else if (prev) pkt._gap = pkt.t - prev.t > 0.6;
     telBuf.push(pkt);
     if (telBuf.length > MAX_BUF) telBuf.splice(0, telBuf.length - MAX_BUF);
-    if (chartVisible && uiVisible && !plotPaused) drawChart();
-  }, 50);
+    if (chartVisible && uiVisible && !plotPaused) scheduleChart();
+  };
   showHints(true);
   const timer = setInterval(() => {
     const marker = document.getElementById('pikachu-keyboard-status');
@@ -765,7 +867,9 @@
     if (connected && !blocked && (held.size || performance.now() < sendUntil)) send();
   }, 100);
   window.__pikachuControlsCleanup = () => {
-    stop(); clearInterval(timer); clearInterval(telTimer);
+    stop(); clearInterval(timer);
+    delete window.__pikachuSimTelemetry;
+    if (chartFrame !== null) cancelAnimationFrame(chartFrame);
     window.removeEventListener('keydown', keydown, true);
     window.removeEventListener('keyup', keyup, true);
     window.removeEventListener('blur', stop);

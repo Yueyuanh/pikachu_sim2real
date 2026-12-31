@@ -18,7 +18,7 @@
 
     <div class="conn-bar">
       <select id="sel-bundle" onchange="changeBundle(this.value)" title="切换双足/整机策略模型（须在断开状态下切换）">
-        <option value="v0385_pace_v5">V5 · v0385 实机称重全套 (单帧·默认)</option>
+        <option value="v0385_pace_v5_1_biped">V5.1 · v0385 仅双足V5.1 + 四足/其余V5 (9模型·默认)</option>
       </select>
       <select id="sel-target" title="运行目标（L0 仿真与 L4 实机共用同一套 DeployRuntime 代码）">
         <option value="twin-limits">数字孪生（实机配置）</option>
@@ -366,7 +366,7 @@
           <div><h2>L4 · 姿态检查与手动接管</h2>
             <p class="hint" id="l4-context">连接后可在只读状态直接做影子评估。</p>
           </div>
-          <label class="inline-chk"><input type="checkbox" id="chk-mirror-twin" onchange="rtAction({action:'set_options',mirror_twin:this.checked})" /> 同步 3D 孪生</label>
+          <label class="inline-chk"><input type="checkbox" id="chk-mirror-twin" onchange="onMirrorToggle(this.checked)" /> 同步 3D 孪生</label>
         </div>
         <div class="glass-card flow-card">
           <div class="flow-step">

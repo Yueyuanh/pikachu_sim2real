@@ -1,0 +1,37 @@
+# V0385 PACE V5.1 四模型连续门控热更新参数表
+# 针对四足→双足（transition_up -> V5.1 biped）专项优化：
+#   1. crawl_up_align：起立前若检测到双髋不对称(>6°)或侧倾/晃动，先极轻前步(0.15 m/s)收齐双脚并停稳；站姿已齐平时零延迟直接起立。
+#   2. up_endpoint_mix: 0.0：起立全程 100% 纯 V5 transition_up，避免末段过早混入 V5.1 biped 拉后重心。
+#   3. up_handoff_blend_steps: 25 (0.50 s)：起立交接至 V5.1 biped 平滑淡入并锁零速度指令，抑制伸膝回脚导致的后仰顿挫。
+
+gate:
+  up_playback_speed: 1.0
+  slew_rate: 0.25
+  endpoint_mix: 0.10
+  up_endpoint_mix: 0.0
+  endpoint_sharpness: 2
+  handoff_blend_steps: 15
+  up_handoff_blend_steps: 25
+  zero_twist_in_interior: true
+
+# 趴下前稳态刹停确认窗口
+posture_settle:
+  min_s: 0.60
+  stable_s: 0.30
+  timeout_s: 5.0
+  max_lin_vel: 0.06
+  max_ang_vel: 0.20
+
+# 起立前四足站姿对齐与停稳（仅在错脚/侧倾/晃动时介入，站姿已齐平时零延迟直接起立）
+crawl_up_align:
+  enabled: true
+  max_ang_vel: 0.25
+  hip_asym_trigger_deg: 6.0
+  hip_asym_ok_deg: 3.5
+  max_lat_deg: 8.0
+  lat_ok_deg: 6.0
+  align_vx_mps: 0.15
+  min_step_s: 0.16
+  max_step_s: 0.65
+  post_step_settle_s: 0.30
+  timeout_s: 2.0

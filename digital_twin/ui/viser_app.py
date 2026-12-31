@@ -2549,6 +2549,8 @@ class PikachuDigitalTwinApp:
         try:
             self._mode_dd.value = self.backend.mode.value
             self._sync_rig_visibility()
+            if not self.backend.servos.connected and hasattr(self, "servo_panel"):
+                self.servo_panel.toggle.label = "连接舵机"
             self._quick_status_md.content = (
                 f"桥接端口 `{self.pace_bridge_port}` · 模式 `{self.backend.mode.value}` · 实时 3D 联动"
             )

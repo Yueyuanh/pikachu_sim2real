@@ -17,8 +17,11 @@ BUNDLE_DIRS: dict[str, Path] = {
     "v4": REPO_ROOT / "03-model-bridge/imported/v038_pace_v4",
     "v4opt": REPO_ROOT / "03-model-bridge/imported/v038_pace_v4opt",
     "v5": REPO_ROOT / "03-model-bridge/imported/v0385_pace_v5",
+    "v5_1": REPO_ROOT / "03-model-bridge/imported/v0385_pace_v5_1",
+    "v5_2": REPO_ROOT / "03-model-bridge/imported/v0385_pace_v5_2",
+    "v5_4": REPO_ROOT / "03-model-bridge/imported/v0385_pace_v5_4",
 }
-DEFAULT_VERSION = "v3"
+DEFAULT_VERSION = "v5_1"
 DEFAULT_BUNDLE_DIR = BUNDLE_DIRS[DEFAULT_VERSION]
 
 
@@ -121,6 +124,14 @@ class BundleMeta:
 
     @property
     def short_version(self) -> str:
+        if self.bundle_id == "v0385_pace_v5_4":
+            return "v5_4"
+        if self.bundle_id == "v0385_pace_v5_2":
+            return "v5_2"
+        if self.bundle_id == "v0385_pace_v5_1_biped":
+            return "v5_1_biped"
+        if self.bundle_id == "v0385_pace_v5_1":
+            return "v5_1"
         if self.bundle_id == "v0385_pace_v5":
             return "v5"
         if self.bundle_id == "v038_pace_v4opt":
@@ -137,6 +148,14 @@ class BundleMeta:
 
     @property
     def display_label(self) -> str:
+        if self.short_version == "v5_4":
+            return "PACE V5.4 v0385 (双足 R03 + 四足 R05 · 仿真候选)"
+        if self.short_version == "v5_2":
+            return "PACE V5.2 v0385 (双足第 600 轮 · 仿真候选 · 其余沿用 V5.1)"
+        if self.short_version == "v5_1_biped":
+            return "PACE V5.1-Biped v0385 (仅双足V5.1低速平顺起步 · 四足及扩展模型V5)"
+        if self.short_version == "v5_1":
+            return "PACE V5.1 v0385 (四足全向+自恢复 · 双足低速平顺起步)"
         if self.short_version == "v5":
             return "PACE V5 v0385 (实机称重全套 · 稳态抗扰转换)"
         if self.short_version == "v4opt":

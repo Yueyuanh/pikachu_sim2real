@@ -87,6 +87,8 @@ digital_twin/logs/
 # Structural analysis raw telemetry/sim captures (keep logs/README.md & logs/summary/)
 logs/real/
 logs/sim/
+logs/26*/
+MUJOCO_LOG.TXT
 
 # DSPower vendor reference (manual PDFs and original examples stay local)
 01-motors/dspower/DSpower/
