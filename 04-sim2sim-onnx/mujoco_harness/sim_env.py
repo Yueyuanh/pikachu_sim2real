@@ -93,6 +93,19 @@ class HeadPitchBacklash:
         return float(q_f + (tooth_torque + self.damping * qd_f) / self.stiffness)
 
 
+DEFAULT_GROUND_SOLREF: tuple[float, float] = (0.02, 1.0)
+DEFAULT_GROUND_SOLIMP: tuple[float, float, float, float, float] = (0.9, 0.95, 0.001, 0.5, 2.0)
+
+# Named ground/foot contact compliance profiles (solref=(tau, zeta), solimp=(d0, dw, width, mid, pow)).
+# Note: "stress_soft" is an extreme diagnostic preset, not a calibrated TPU material parameter.
+CONTACT_PROFILES: dict[str, tuple[tuple[float, float], tuple[float, float, float, float, float]]] = {
+    "default": (DEFAULT_GROUND_SOLREF, DEFAULT_GROUND_SOLIMP),
+    "stiff": ((0.016, 0.95), (0.94, 0.98, 0.001, 0.5, 2.0)),
+    "soft": ((0.024, 1.05), (0.85, 0.92, 0.001, 0.5, 2.0)),
+    "stress_soft": ((0.024, 1.50), (0.03, 0.03, 0.003, 0.5, 2.0)),
+}
+
+
 class StandaloneMuJoCoEnv:
     """Pure MuJoCo environment mirroring mjlab PACE V2 Body01 physics & sensors."""
 
@@ -103,14 +116,32 @@ class StandaloneMuJoCoEnv:
         start_posture: str = "biped",
         head_backlash: bool = True,
         head_backlash_deg: float = 1.0,
+        sim_dt: float | None = None,
+        ground_friction: float | None = None,
+        contact_profile: str | None = None,
+        ground_solref: tuple[float, float] | None = None,
+        ground_solimp: tuple[float, ...] | None = None,
     ) -> None:
         self.bundle = bundle
         self.start_posture = start_posture
         self.model = mujoco.MjModel.from_xml_path(str(bundle.scene_xml))
         self.data = mujoco.MjData(self.model)
-        self.sim_dt = float(bundle.sim_dt)
-        self.decimation = int(bundle.decimation)
         self.step_dt = float(bundle.step_dt)
+        if sim_dt is not None:
+            sim_dt_f = float(sim_dt)
+            if not math.isfinite(sim_dt_f) or sim_dt_f <= 0.0:
+                raise ValueError(f"Invalid sim_dt={sim_dt!r}")
+            decim_f = self.step_dt / sim_dt_f
+            decim = int(round(decim_f))
+            if decim < 1 or not math.isclose(decim * sim_dt_f, self.step_dt, rel_tol=1e-4, abs_tol=1e-6):
+                raise ValueError(
+                    f"sim_dt={sim_dt_f} must evenly divide step_dt={self.step_dt}"
+                )
+            self.sim_dt = sim_dt_f
+            self.decimation = decim
+        else:
+            self.sim_dt = float(bundle.sim_dt)
+            self.decimation = int(bundle.decimation)
         self.model.opt.timestep = self.sim_dt
 
         # Explicit joint/dof/actuator mappings by name (never assume raw order).
@@ -143,7 +174,7 @@ class StandaloneMuJoCoEnv:
                 raise RuntimeError(f"Missing sensor {sname!r} in scene.xml")
             self._sensor_adr[sname] = (int(self.model.sensor_adr[sid]), int(self.model.sensor_dim[sid]))
 
-        # Ground geom IDs for live friction override
+        # Ground geom IDs for live friction & contact compliance overrides
         self.ground_ids = [
             i
             for i in range(self.model.ngeom)
@@ -151,10 +182,25 @@ class StandaloneMuJoCoEnv:
             and (self.model.geom_contype[i] or self.model.geom_conaffinity[i])
         ]
         self.ground_friction = float(self.model.geom_friction[self.ground_ids[0], 0]) if self.ground_ids else 0.8
+        self.orig_ground_solref = (
+            self.model.geom_solref[self.ground_ids[0]].copy()
+            if self.ground_ids
+            else np.asarray(DEFAULT_GROUND_SOLREF, dtype=np.float64)
+        )
+        self.orig_ground_solimp = (
+            self.model.geom_solimp[self.ground_ids[0]].copy()
+            if self.ground_ids
+            else np.asarray(DEFAULT_GROUND_SOLIMP, dtype=np.float64)
+        )
+        self.ground_solref = self.orig_ground_solref.copy()
+        self.ground_solimp = self.orig_ground_solimp.copy()
+        self.contact_profile_name = "default"
 
-        # Per-joint delay ring buffers (steps @ sim_dt)
+        # Per-joint delay ring buffers (steps @ sim_dt; scale when sim_dt differs from bundle.sim_dt)
+        dt_ratio = float(bundle.sim_dt) / self.sim_dt
         self._delay_steps = [
-            int(bundle.actuators.get(n, {}).get("delay_steps", 0)) for n in bundle.joint_names
+            int(round(int(bundle.actuators.get(n, {}).get("delay_steps", 0)) * dt_ratio))
+            for n in bundle.joint_names
         ]
         self._delay_buffers: list[deque[float]] = [
             deque(maxlen=max(d, 0) + 1) for d in self._delay_steps
@@ -171,6 +217,13 @@ class StandaloneMuJoCoEnv:
         )
         self.step_index = 0
         self.last_target_q = np.zeros(len(bundle.joint_names), dtype=np.float32)
+
+        if ground_friction is not None:
+            self.set_ground_friction(ground_friction)
+        if contact_profile is not None:
+            self.set_contact_profile(contact_profile)
+        if ground_solref is not None or ground_solimp is not None:
+            self.set_ground_contact(solref=ground_solref, solimp=ground_solimp)
 
         self.verify_physics()
         self.reset(start_posture)
@@ -221,6 +274,131 @@ class StandaloneMuJoCoEnv:
         # Ensure ground priority wins contact mixing.
         self.model.geom_priority[self.ground_ids] = 2
         self.ground_friction = mu
+
+    def set_ground_contact(
+        self,
+        *,
+        solref: tuple[float, float] | np.ndarray | None = None,
+        solimp: tuple[float, ...] | np.ndarray | None = None,
+        timeconst: float | None = None,
+        dampratio: float | None = None,
+        d0: float | None = None,
+        d_width: float | None = None,
+        width: float | None = None,
+        midpoint: float | None = None,
+        power: float | None = None,
+        profile_name: str | None = None,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Override ground contact solver parameters (solref/solimp) in memory.
+
+        Ground geom priority is kept at 2 so these settings govern foot-ground contacts
+        in exported Stage 03 scenes (where foot capsules have priority 1).
+        """
+        ref = self.ground_solref.copy()
+        imp = self.ground_solimp.copy()
+        if solref is not None:
+            arr = np.asarray(solref, dtype=np.float64).reshape(-1)
+            if arr.size != 2 or not np.all(np.isfinite(arr)):
+                raise ValueError(f"solref must have 2 finite values, got {solref!r}")
+            ref[:] = arr
+        if solimp is not None:
+            arr = np.asarray(solimp, dtype=np.float64).reshape(-1)
+            if arr.size < 2 or arr.size > 5 or not np.all(np.isfinite(arr)):
+                raise ValueError(f"solimp must have 2..5 finite values, got {solimp!r}")
+            imp[: arr.size] = arr
+        if timeconst is not None and math.isfinite(timeconst):
+            ref[0] = float(timeconst)
+        if dampratio is not None and math.isfinite(dampratio):
+            ref[1] = float(dampratio)
+        if d0 is not None and math.isfinite(d0):
+            imp[0] = float(d0)
+        if d_width is not None and math.isfinite(d_width):
+            imp[1] = float(d_width)
+        if width is not None and math.isfinite(width):
+            imp[2] = float(width)
+        if midpoint is not None and math.isfinite(midpoint):
+            imp[3] = float(midpoint)
+        if power is not None and math.isfinite(power):
+            imp[4] = float(power)
+
+        # Positive solref format: clamp to safe solver domain; negative format (-k, -b) kept as-is.
+        if ref[0] > 0.0:
+            ref[0] = float(np.clip(ref[0], 0.002, 0.25))
+            ref[1] = float(np.clip(ref[1], 0.05, 5.0))
+        imp[0] = float(np.clip(imp[0], 0.001, 0.9999))
+        imp[1] = float(np.clip(imp[1], 0.001, 0.9999))
+        imp[2] = float(np.clip(imp[2], 1e-5, 0.1))
+        imp[3] = float(np.clip(imp[3], 0.01, 0.99))
+        imp[4] = float(np.clip(imp[4], 1.0, 10.0))
+
+        if self.ground_ids:
+            self.model.geom_solref[self.ground_ids] = ref
+            self.model.geom_solimp[self.ground_ids] = imp
+            self.model.geom_priority[self.ground_ids] = 2
+        self.ground_solref = ref
+        self.ground_solimp = imp
+        self.contact_profile_name = profile_name or self._match_contact_profile(ref, imp)
+        return self.ground_solref.copy(), self.ground_solimp.copy()
+
+    def _match_contact_profile(self, ref: np.ndarray, imp: np.ndarray) -> str:
+        for name, (p_ref, p_imp) in CONTACT_PROFILES.items():
+            if np.allclose(ref, p_ref, atol=1e-5) and np.allclose(imp, p_imp, atol=1e-5):
+                return name
+        return "custom"
+
+    def set_contact_profile(self, name: str) -> tuple[np.ndarray, np.ndarray]:
+        if name not in CONTACT_PROFILES:
+            raise ValueError(
+                f"Unknown contact profile {name!r}; expected one of {tuple(CONTACT_PROFILES)}"
+            )
+        ref, imp = CONTACT_PROFILES[name]
+        return self.set_ground_contact(solref=ref, solimp=imp, profile_name=name)
+
+    def reset_ground_contact(self) -> tuple[np.ndarray, np.ndarray]:
+        return self.set_ground_contact(
+            solref=self.orig_ground_solref,
+            solimp=self.orig_ground_solimp,
+            profile_name="default",
+        )
+
+    def active_ground_contact_summary(self) -> dict[str, Any]:
+        """Inspect live MuJoCo ground contacts to verify solref/solimp took effect."""
+        ground_set = set(self.ground_ids)
+        n_contacts = 0
+        max_pen_mm = 0.0
+        applied_ref: np.ndarray | None = None
+        applied_imp: np.ndarray | None = None
+        all_match = True
+        for i in range(int(self.data.ncon)):
+            c = self.data.contact[i]
+            if int(c.geom1) in ground_set or int(c.geom2) in ground_set:
+                n_contacts += 1
+                pen = float(-1000.0 * c.dist)
+                if pen > max_pen_mm:
+                    max_pen_mm = pen
+                if applied_ref is None:
+                    applied_ref = np.asarray(c.solref, dtype=np.float64).copy()
+                    applied_imp = np.asarray(c.solimp, dtype=np.float64).copy()
+                if not (
+                    np.allclose(c.solref, self.ground_solref, atol=1e-5)
+                    and np.allclose(c.solimp, self.ground_solimp, atol=1e-5)
+                ):
+                    all_match = False
+        timestep_warning = bool(
+            self.ground_solref[0] > 0.0 and self.ground_solref[0] < 2.0 * self.sim_dt - 1e-9
+        )
+        return {
+            "profile": self.contact_profile_name,
+            "target_solref": self.ground_solref.tolist(),
+            "target_solimp": self.ground_solimp.tolist(),
+            "n_contacts": n_contacts,
+            "max_penetration_mm": max_pen_mm,
+            "applied_solref": None if applied_ref is None else applied_ref.tolist(),
+            "applied_solimp": None if applied_imp is None else applied_imp.tolist(),
+            "matches_target": (all_match if n_contacts > 0 else None),
+            "timestep_warning": timestep_warning,
+            "sim_dt_ms": self.sim_dt * 1000.0,
+        }
 
     def set_gains_scale(self, kp_scale: float, kd_scale: float) -> None:
         ids = self.act_ids

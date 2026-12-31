@@ -37,11 +37,22 @@ from .disturbances import (
     link_wrench_from_direction,
     link_xy_vector_to_world_horizontal,
 )
-from .sim_env import StandaloneMuJoCoEnv
+from .sim_env import CONTACT_PROFILES, StandaloneMuJoCoEnv
+
+_CONTACT_PROFILE_LABELS: tuple[tuple[str, str], ...] = (
+    ("default", "default (名义)"),
+    ("stiff", "stiff (偏硬)"),
+    ("soft", "soft (偏软)"),
+    ("stress_soft", "stress_soft (极软压测)"),
+    ("custom", "custom (自定义)"),
+)
+_CONTACT_LABEL_TO_KEY = {lbl: k for k, lbl in _CONTACT_PROFILE_LABELS}
+_CONTACT_KEY_TO_LABEL = {k: lbl for k, lbl in _CONTACT_PROFILE_LABELS}
 
 WEB_ASSETS_DIR = Path(__file__).resolve().parent / "web_assets"
 TOPOLOGY_YAML = Path(__file__).resolve().parents[2] / "configs/robot_topology.yaml"
-KEYS = frozenset(("KeyW", "KeyS", "KeyA", "KeyD", "KeyQ", "KeyE"))
+DRIVE_KEYS = (("KeyW", "KeyS"), ("KeyA", "KeyD"), ("KeyQ", "KeyE"))
+KEYS = frozenset(key for pair in DRIVE_KEYS for key in pair)
 BRIDGE_LABEL = "sim2sim keyboard transport"
 UI_ACTIONS = frozenset(
     (
@@ -279,46 +290,23 @@ def _gamepad_sidebar_html() -> str:
 class _KeyboardState:
     def __init__(self) -> None:
         self.held: set[str] = set()
-        self.speed = [0.0, 0.0, 0.0]
         self.owner: int | None = None
         self.received = -math.inf
-        self.active = False
 
     def clear(self) -> None:
         self.held.clear()
-        self.speed[:] = [0.0, 0.0, 0.0]
         self.owner = None
-        self.active = False
 
     def accept(self, keys: list[str], client: int, now: float, stop: bool = False) -> bool:
         if self.owner not in (None, client) and now - self.received <= 0.5:
             return False
-        if stop:
+        if stop or not keys:
             self.clear()
-            return True
-        if keys:
+        else:
             self.owner = client
-            self.active = True
-        self.held = set(keys)
+            self.held = set(keys)
         self.received = now
         return True
-
-    def step(self, limits, dt: float, now: float, blocked: bool = False):
-        if blocked or (self.active and now - self.received > 0.5):
-            self.clear()
-            return (0.0, 0.0, 0.0)
-        if not self.active:
-            return None
-        for i, (plus, minus) in enumerate((("KeyW", "KeyS"), ("KeyA", "KeyD"), ("KeyQ", "KeyE"))):
-            lo, hi = limits[i]
-            sign = int(plus in self.held) - int(minus in self.held)
-            target = 0.75 * (hi if sign > 0 else lo if sign < 0 else 0.0)
-            rate = 0.75 * max(abs(lo), abs(hi)) / 0.8
-            self.speed[i] += max(-rate * dt, min(rate * dt, target - self.speed[i]))
-            self.speed[i] = max(lo, min(hi, self.speed[i]))
-        if not self.held and not any(self.speed):
-            self.clear()
-        return tuple(self.speed)
 
 
 def _mat_to_wxyz(mat9: np.ndarray) -> np.ndarray:
@@ -346,6 +334,14 @@ class StandaloneViserViewer:
         self.bundle = env.bundle
         self._run_cfg = run_cfg
         self._switching_version = False
+        self._syncing_contact_ui = False
+        self._contact_status_html: Any = None
+        self._contact_profile_dd: Any = None
+        self._contact_tau_sl: Any = None
+        self._contact_zeta_sl: Any = None
+        self._contact_d0_sl: Any = None
+        self._contact_dw_sl: Any = None
+        self._contact_width_sl: Any = None
         self.frame_rate = float(frame_rate)
         self.reports_dir = reports_dir or (Path(__file__).resolve().parents[1] / "reports")
         self.server = viser.ViserServer(host=host, port=port, label=f"Pikachu V038 {self.bundle.short_version.upper()} (4-Model Gate)")
@@ -367,7 +363,9 @@ class StandaloneViserViewer:
         self._actual_rtf = 0.0
         self._step_ms = 0.0
         self._was_capped = False
-        self._telemetry_seq = 0
+        self._chart_run = 0
+        self._chart_mode: str | None = None
+        self._chart_mode_since = 0.0
         self._motors = _build_motor_meta(self.bundle.joint_names)
         self._state = self.env.get_state()
         self._target = self.env.last_target_q.copy()
@@ -654,7 +652,10 @@ class StandaloneViserViewer:
         with s.gui.add_folder("仿真信息", expand_by_default=True):
             self._version_options: dict[str, str] = {}
             for key, label in (
-                ("v5", "V5 · v0385 实机称重全套 (单帧·推荐)"),
+                ("v5_1", "V5.1 · v0385 四足自恢复 + 双足低速起步 (9模型·默认)"),
+                ("v5_2", "V5.2 · 双足第 600 轮（仿真候选）"),
+                ("v5_4", "V5.4 · 双足 R03 + 四足 R05（仿真候选）"),
+                ("v5", "V5 · v0385 实机称重全套 (9模型)"),
                 ("v4opt", "V4-Opt · R12 实机优化版 (单帧)"),
                 ("v4", "V4 · R08 双足承重 (单帧)"),
                 ("v4h15", "V4 · R07 双足承重 (15 帧)"),
@@ -695,7 +696,7 @@ class StandaloneViserViewer:
         with s.gui.add_folder("显示面板", expand_by_default=True):
             self.show_hints = s.gui.add_checkbox("显示左上角提示", initial_value=False)
             self.show_safety = s.gui.add_checkbox("左上角监看安全读数与阈值", initial_value=False)
-            self.show_charts = s.gui.add_checkbox("展开底部实时曲线（陀螺仪 / 电机）", initial_value=False)
+            self.show_charts = s.gui.add_checkbox("展开底部实时曲线（整机 / 电机）", initial_value=False)
             self.camera_tracking_cb = s.gui.add_checkbox(
                 "视角跟踪机器人", initial_value=self._camera_tracking_enabled
             )
@@ -736,11 +737,80 @@ class StandaloneViserViewer:
             s.gui.add_button("阻尼急停", color="red").on_click(lambda _e: self._enqueue({"type": "damping"}))
             s.gui.add_button("重置并解除锁存", color="gray").on_click(lambda _e: self._enqueue({"type": "restart"}))
 
-        with s.gui.add_folder("地面", expand_by_default=True):
+        with s.gui.add_folder("地面与足底接触", expand_by_default=True):
             fric = s.gui.add_slider(
                 "地面摩擦系数 μ", min=0.0, max=2.0, step=0.01, initial_value=self.env.ground_friction
             )
             fric.on_update(lambda e: self._enqueue({"type": "ground_friction", "value": float(e.target.value)}))
+            init_profile_lbl = _CONTACT_KEY_TO_LABEL.get(
+                self.env.contact_profile_name, _CONTACT_KEY_TO_LABEL["custom"]
+            )
+            self._contact_profile_dd = s.gui.add_dropdown(
+                "接触预设",
+                options=[lbl for _, lbl in _CONTACT_PROFILE_LABELS],
+                initial_value=init_profile_lbl,
+            )
+
+            def _on_profile_change(e: Any) -> None:
+                if self._syncing_contact_ui:
+                    return
+                key = _CONTACT_LABEL_TO_KEY.get(str(e.target.value), "custom")
+                if key in CONTACT_PROFILES:
+                    self._enqueue({"type": "contact_profile", "name": key})
+
+            self._contact_profile_dd.on_update(_on_profile_change)
+            self._contact_tau_sl = s.gui.add_slider(
+                "接触时间常数 τ (ms)",
+                min=4.0,
+                max=60.0,
+                step=1.0,
+                initial_value=float(np.clip(self.env.ground_solref[0] * 1000.0, 4.0, 60.0)),
+            )
+            self._contact_zeta_sl = s.gui.add_slider(
+                "接触阻尼比 ζ",
+                min=0.3,
+                max=2.0,
+                step=0.05,
+                initial_value=float(np.clip(self.env.ground_solref[1], 0.3, 2.0)),
+            )
+            self._contact_d0_sl = s.gui.add_slider(
+                "接触阻抗 d0",
+                min=0.02,
+                max=0.99,
+                step=0.01,
+                initial_value=float(np.clip(self.env.ground_solimp[0], 0.02, 0.99)),
+            )
+            self._contact_dw_sl = s.gui.add_slider(
+                "接触阻抗 d_width",
+                min=0.02,
+                max=0.99,
+                step=0.01,
+                initial_value=float(np.clip(self.env.ground_solimp[1], 0.02, 0.99)),
+            )
+            self._contact_width_sl = s.gui.add_slider(
+                "过渡宽度 width (mm)",
+                min=0.2,
+                max=10.0,
+                step=0.1,
+                initial_value=float(np.clip(self.env.ground_solimp[2] * 1000.0, 0.2, 10.0)),
+            )
+
+            def _on_contact_slider(field: str, scale: float = 1.0):
+                def _cb(e: Any) -> None:
+                    if self._syncing_contact_ui:
+                        return
+                    self._enqueue({"type": "ground_contact", field: float(e.target.value) * scale})
+                return _cb
+
+            self._contact_tau_sl.on_update(_on_contact_slider("timeconst", 1e-3))
+            self._contact_zeta_sl.on_update(_on_contact_slider("dampratio", 1.0))
+            self._contact_d0_sl.on_update(_on_contact_slider("d0", 1.0))
+            self._contact_dw_sl.on_update(_on_contact_slider("d_width", 1.0))
+            self._contact_width_sl.on_update(_on_contact_slider("width", 1e-3))
+            s.gui.add_button("恢复默认接触", color="gray").on_click(
+                lambda _e: self._enqueue({"type": "contact_reset"})
+            )
+            self._contact_status_html = s.gui.add_html(self._format_contact_status())
 
         with s.gui.add_folder("干扰力", expand_by_default=True):
             with s.gui.add_folder("鼠标拖拽施力", expand_by_default=True):
@@ -880,16 +950,29 @@ class StandaloneViserViewer:
 
         with s.gui.add_folder("键盘与速度", expand_by_default=False):
             self._slider_en = s.gui.add_checkbox("滑条控制", initial_value=False)
-            b_lim = self.bundle.twist_ranges["biped"]
-            c_lim = self.bundle.twist_ranges["crawl"]
+            self._speed_profiles = {}
+            self._speed_profile = None
+            self._limit_fields = []
             self._vel_sliders = []
-            for i, label in enumerate(("前后 vx", "横移 vy", "转向 wz")):
-                lo = min(b_lim[i][0], c_lim[i][0])
-                hi = max(b_lim[i][1], c_lim[i][1])
-                sl = s.gui.add_slider(label, min=lo, max=hi, step=0.01, initial_value=0.0)
-                sl.on_update(lambda _e: self._on_slider_change())
-                self._vel_sliders.append(sl)
+            ranges = self.bundle.twist_ranges["crawl" if self._mode() == "crawl" else "biped"]
+            for label, (lo, hi) in zip(("前后 vx", "横移 vy", "转向 wz"), ranges, strict=True):
+                self._vel_sliders.append(s.gui.add_slider(label, min=lo, max=hi, step=0.01, initial_value=0.0))
             s.gui.add_button("速度归零").on_click(lambda _e: self._enqueue({"type": "zero"}))
+
+            self._speed_readout = s.gui.add_html("")
+            s.gui.add_html(
+                "<b>键盘 / 摇杆速度上限</b><br>"
+                "双足、四足分别设置。按键优先，摇杆只接管拨动的方向。松开后恢复滑条值，未勾选时回零。"
+            )
+            for positive, negative, (lo, hi) in zip(
+                ("+vx 前进 (m/s)", "+vy 左移 (m/s)", "+wz 左转 (rad/s)"),
+                ("−vx 后退 (m/s)", "−vy 右移 (m/s)", "−wz 右转 (rad/s)"),
+                ranges, strict=True,
+            ):
+                plus = s.gui.add_number(positive, min=0.0, max=hi, step=0.001, initial_value=0.0)
+                minus = s.gui.add_number(negative, min=lo, max=0.0, step=0.001, initial_value=0.0)
+                self._limit_fields.append((minus, plus))
+            self._sync_speed_profile()
 
         # RIGHT SIDEBAR GAMEPAD VISUALIZATION (no left floating gamepad overlay)
         with s.gui.add_folder("手柄", expand_by_default=True):
@@ -930,7 +1013,6 @@ class StandaloneViserViewer:
         with s.gui.add_folder("键盘传输", expand_by_default=True):
             s.gui.add_html('<span id="pikachu-keyboard-transport"></span>')
             self.readout = s.gui.add_html("")
-            self._telemetry_html = s.gui.add_html("")
             bridge = s.gui.add_text(BRIDGE_LABEL, initial_value="")
 
             @bridge.on_update
@@ -985,9 +1067,23 @@ class StandaloneViserViewer:
             f"{html.escape(note)}</div>"
         )
 
-    def _on_slider_change(self) -> None:
-        if self._slider_en.value:
-            self._enqueue({"type": "slider_vel", "values": [float(sl.value) for sl in self._vel_sliders]})
+    def _sync_speed_profile(self) -> None:
+        mode = "crawl" if self._mode() == "crawl" else "biped"
+        profile = (self.bundle.bundle_id, mode)
+        if profile == self._speed_profile:
+            return
+        if self._speed_profile is not None:
+            self._speed_profiles[self._speed_profile] = [(n.value, p.value) for n, p in self._limit_fields]
+        ranges = self.bundle.twist_ranges[mode]
+        fraction = self._gamepad_backend.mapping.fraction
+        values = self._speed_profiles.get(profile, [(lo * fraction, hi * fraction) for lo, hi in ranges])
+        for slider, (neg, pos), (lo, hi), (lower, upper) in zip(
+            self._vel_sliders, self._limit_fields, ranges, values, strict=True
+        ):
+            slider.min, slider.max = lo, hi
+            neg.min, pos.max = lo, hi
+            neg.value, pos.value = round(lower, 3), round(upper, 3)
+        self._speed_profile = profile
 
     def _mode(self) -> str:
         return self.safety.policy.active_mode
@@ -1001,16 +1097,12 @@ class StandaloneViserViewer:
             or self.safety.policy._pending_request is not None
         )
 
-    def _write_cmd(self, values) -> None:
-        self._cmd[:] = np.asarray(values, dtype=np.float32)
-        for sl, v in zip(self._vel_sliders, self._cmd, strict=True):
-            if abs(float(sl.value) - float(v)) > 1e-4:
-                sl.value = float(v)
-
     def _zero_cmd(self) -> None:
         self._kb.clear()
         self._gamepad_backend.reset()
-        self._write_cmd((0.0, 0.0, 0.0))
+        self._cmd.fill(0.0)
+        for slider in self._vel_sliders:
+            slider.value = 0.0
         self._generation += 1
 
     def _clear_disturbances(self) -> None:
@@ -1084,6 +1176,8 @@ class StandaloneViserViewer:
         prev_env = self.env
         prev_safety = self.safety
         prev_mu = float(prev_env.ground_friction)
+        prev_solref = prev_env.ground_solref.copy()
+        prev_solimp = prev_env.ground_solimp.copy()
         prev_safety_en = bool(prev_safety.enabled)
         base_cfg = self._run_cfg
         if base_cfg is None:
@@ -1110,6 +1204,7 @@ class StandaloneViserViewer:
         self._clear_disturbances()
         new_env, new_safety = build_standalone_runtime(new_cfg)
         new_env.set_ground_friction(prev_mu)
+        new_env.set_ground_contact(solref=prev_solref, solimp=prev_solimp)
         new_safety.set_enabled(prev_safety_en)
         old_sig = tuple((gid, int(prev_env.model.geom_bodyid[gid])) for gid in sorted(self._geom_handles))
         new_sig = tuple(
@@ -1120,6 +1215,7 @@ class StandaloneViserViewer:
         )
         self.env = new_env
         self.safety = new_safety
+        self._reset_chart_run()
         self.bundle = new_env.bundle
         self._run_cfg = new_cfg
         self._motors = _build_motor_meta(self.bundle.joint_names)
@@ -1157,6 +1253,7 @@ class StandaloneViserViewer:
         self._zero_cmd()
         self._clear_disturbances()
         self._state = self.env.reset()
+        self._reset_chart_run()
         self._target = self.env.last_target_q.copy()
         self.safety.restart()
         self._tracking_height = None
@@ -1177,11 +1274,18 @@ class StandaloneViserViewer:
                 self._zero_cmd()
             elif t == "switch_version":
                 self._switch_model_version(str(p["version"]))
-            elif t == "slider_vel" and not self._blocked():
-                self._kb.clear()
-                self._write_cmd(p["values"])
             elif t == "ground_friction":
                 self.env.set_ground_friction(p["value"])
+            elif t == "contact_profile":
+                self.env.set_contact_profile(str(p["name"]))
+                self._sync_contact_controls()
+            elif t == "contact_reset":
+                self.env.reset_ground_contact()
+                self._sync_contact_controls()
+            elif t == "ground_contact":
+                kwargs = {k: v for k, v in p.items() if k != "type"}
+                self.env.set_ground_contact(**kwargs)
+                self._sync_contact_controls(sliders=False)
             elif t == "speed":
                 self._speed = max(0.25, min(2.0, float(p["value"])))
             elif t == "camera_tracking":
@@ -1346,8 +1450,6 @@ class StandaloneViserViewer:
             elif t == "keys":
                 if time.monotonic() - p["received"] <= 0.5 and not self._blocked():
                     ok = self._kb.accept(p["keys"], p["client"], p["received"], p.get("stop", False))
-                    if ok and p.get("stop"):
-                        self._zero_cmd()
                     if ok and p.get("posture") == "toggle":
                         tgt = "biped" if self._mode() == "crawl" else "quad"
                         self._zero_cmd()
@@ -1366,10 +1468,7 @@ class StandaloneViserViewer:
         elif act == "charts_watch" and type(p.get("values")) is bool:
             self.show_charts.value = p["values"]
         elif act == "gamepad_refresh":
-            self._zero_cmd()
             self._gamepad_backend.refresh()
-            gp = self._poll_inputs()
-            self._publish(gp)
         elif act == "pause":
             self._is_paused = not self._is_paused
             self._pause_btn.label = "Play" if self._is_paused else "Pause"
@@ -1409,34 +1508,131 @@ class StandaloneViserViewer:
         print(f"[viewer] Recording CSV telemetry -> {self._csv_path}")
 
     def _poll_inputs(self) -> GamepadCommand:
-        enabled = bool(self.gamepad_enabled.value)
+        self._sync_speed_profile()
         mode = self._mode()
-        limits = self.bundle.twist_ranges["crawl" if mode == "crawl" else "biped"]
+        blocked = self._blocked()
+        now = time.monotonic()
+        dt = self.bundle.step_dt
+        # Read normalized stick travel. Apply the configured fraction only once,
+        # when selecting the initial limits shown in the panel.
         gp = self._gamepad_backend.poll_command(
-            enabled=enabled,
-            blocked=self._blocked(),
-            limits=limits,
-            dt=self.bundle.step_dt,
-            now=time.monotonic(),
+            enabled=bool(self.gamepad_enabled.value),
+            blocked=blocked,
+            limits=((-1.0, 1.0),) * 3,
+            dt=dt,
+            now=now,
         )
         if gp.action == "stop":
             self._zero_cmd()
             self.safety.request_manual_stop()
         elif gp.action == "reset":
             self._do_reset()
-        elif gp.action == "posture" and not self._blocked():
+        elif gp.action == "posture" and not blocked:
             tgt = "biped" if mode == "crawl" else "quad"
             self._zero_cmd()
             self.safety.policy.request_posture(tgt)
-        if gp.velocity_cmd is not None:
-            self._kb.clear()
-            self._write_cmd(gp.velocity_cmd)
-        kvals = self._kb.step(limits, self.bundle.step_dt, time.monotonic(), self._blocked())
-        if kvals is not None:
-            self._write_cmd(kvals)
+        elif blocked:
+            if self._kb.held or self._cmd.any() or any(sl.value for sl in self._vel_sliders):
+                self._zero_cmd()
+        else:
+            # An expired keyboard heartbeat releases only that input source.
+            if self._kb.held and now - self._kb.received > 0.5:
+                self._kb.clear()
+            self._mix_velocity(gp, dt)
         return gp
 
+    def _mix_velocity(self, gp: GamepadCommand, dt: float) -> None:
+        # The sliders are user presets. Only the live command follows the controls.
+        mapping = self._gamepad_backend.mapping
+        axes = (mapping.forward_axis, mapping.lateral_axis, mapping.turn_axis)
+        ranges = self.bundle.twist_ranges[self._speed_profile[1]]
+        use_sliders = self._slider_en.value
+        for i, (plus, minus) in enumerate(DRIVE_KEYS):
+            low, high = ranges[i]
+            neg, pos = self._limit_fields[i]
+            lo = max(low, min(0.0, float(neg.value)))
+            hi = min(high, max(0.0, float(pos.value)))
+            if plus in self._kb.held or minus in self._kb.held:
+                direction = int(plus in self._kb.held) - int(minus in self._kb.held)
+                target = hi if direction > 0 else lo if direction < 0 else 0.0
+            elif (
+                gp.armed
+                and gp.velocity_cmd is not None
+                and abs(gp.snapshot.axes[axes[i]]) > mapping.deadzone
+            ):
+                travel = gp.velocity_cmd[i] / mapping.fraction
+                target = travel * (hi if travel >= 0 else -lo)
+            else:
+                target = float(self._vel_sliders[i].value) if use_sliders else 0.0
+                lo, hi = low, high
+            # Ramp from the last actual command, even when the input source changes.
+            current = float(self._cmd[i])
+            step = max(-lo, hi) * dt / mapping.ramp_seconds
+            value = current + max(-step, min(step, target - current))
+            self._cmd[i] = max(lo, min(hi, value))
+
+    def _format_contact_status(self) -> str:
+        info = self.env.active_ground_contact_summary()
+        ref = info["target_solref"]
+        imp = info["target_solimp"]
+        if info["matches_target"] is True:
+            badge = f'<span style="color:#2b8a3e;font-weight:600">已生效 ({info["n_contacts"]}点)</span>'
+        elif info["matches_target"] is False:
+            badge = '<span style="color:#e03131;font-weight:600">参数未命中接触点!</span>'
+        else:
+            badge = '<span style="color:#868e96">当前无地面接触</span>'
+        warn = (
+            f'<div style="color:#d9480f;margin-top:3px">⚠ τ={ref[0]*1000:.1f}ms &lt; 2·dt ({2*info["sim_dt_ms"]:.1f}ms)，建议改用更小 --sim-dt</div>'
+            if info["timestep_warning"]
+            else ""
+        )
+        return (
+            '<div style="font-size:11px;line-height:1.5;opacity:0.92">'
+            f'<div>状态：{badge} · 穿透 {info["max_penetration_mm"]:.2f} mm · dt={info["sim_dt_ms"]:.2g}ms</div>'
+            f'<div><code>solref=({ref[0]:.4g}, {ref[1]:.3g})</code></div>'
+            f'<div><code>solimp=({imp[0]:.3g}, {imp[1]:.3g}, {imp[2]*1000:.2g}mm)</code></div>'
+            f"{warn}"
+            "</div>"
+        )
+
+    def _sync_contact_controls(self, *, sliders: bool = True) -> None:
+        self._syncing_contact_ui = True
+        try:
+            if self._contact_profile_dd is not None:
+                want_lbl = _CONTACT_KEY_TO_LABEL.get(
+                    self.env.contact_profile_name, _CONTACT_KEY_TO_LABEL["custom"]
+                )
+                if self._contact_profile_dd.value != want_lbl:
+                    self._contact_profile_dd.value = want_lbl
+            if sliders:
+                if self._contact_tau_sl is not None:
+                    self._contact_tau_sl.value = float(
+                        np.clip(self.env.ground_solref[0] * 1000.0, 4.0, 60.0)
+                    )
+                if self._contact_zeta_sl is not None:
+                    self._contact_zeta_sl.value = float(
+                        np.clip(self.env.ground_solref[1], 0.3, 2.0)
+                    )
+                if self._contact_d0_sl is not None:
+                    self._contact_d0_sl.value = float(
+                        np.clip(self.env.ground_solimp[0], 0.02, 0.99)
+                    )
+                if self._contact_dw_sl is not None:
+                    self._contact_dw_sl.value = float(
+                        np.clip(self.env.ground_solimp[1], 0.02, 0.99)
+                    )
+                if self._contact_width_sl is not None:
+                    self._contact_width_sl.value = float(
+                        np.clip(self.env.ground_solimp[2] * 1000.0, 0.2, 10.0)
+                    )
+        finally:
+            self._syncing_contact_ui = False
+        if self._contact_status_html is not None:
+            self._contact_status_html.content = self._format_contact_status()
+
     def _publish(self, gp: GamepadCommand) -> None:
+        if self._contact_status_html is not None:
+            self._contact_status_html.content = self._format_contact_status()
         pad = gp.snapshot
         mode = self._mode()
         label = (
@@ -1512,6 +1708,7 @@ class StandaloneViserViewer:
             "profile": self.bundle.bundle_id,
             "label": label,
             "paused": self._is_paused,
+            "slider_enabled": bool(self._slider_en.value),
             "speed": f"{self._speed:.2f}x",
             "steps": self.env.step_index,
             "fps": round(self._fps),
@@ -1545,6 +1742,9 @@ class StandaloneViserViewer:
             "error": self._last_error or None,
         }
         vx, vy, wz = (float(self._cmd[0]), float(self._cmd[1]), float(self._cmd[2]))
+        self._speed_readout.content = (
+            f"<small>当前指令 · {label}<br>vx {vx:+.3f} · vy {vy:+.3f} m/s · wz {wz:+.3f} rad/s</small>"
+        )
         self.readout.content = (
             f'<div id="pikachu-keyboard-status" data-blocked="{int(self._blocked())}" '
             f'data-generation="{self._generation}" data-stamp="{time.monotonic():.6f}" '
@@ -1554,23 +1754,38 @@ class StandaloneViserViewer:
             f"<b>{label}</b> · 目标速度<br>vx {vx:+.2f} · vy {vy:+.2f} m/s<br>wz {wz:+.2f} rad/s</div>"
         )
 
+    def _reset_chart_run(self) -> None:
+        self._chart_run += 1
+        self._chart_mode = None
+        self._chart_mode_since = 0.0
+
     def _publish_telemetry(self, state, target: np.ndarray) -> None:
-        self._telemetry_seq += 1
+        clients = self.server.get_clients()
+        if not clients:
+            return
         rad2deg = 180.0 / math.pi
         payload = {
             "t": round(float(state.sim_time), 3),
+            "run": self._chart_run,
+            "version": self.bundle.short_version,
+            "mode": self._chart_mode,
+            "mode_since": round(self._chart_mode_since, 3),
             "rpy": _quat_wxyz_to_rpy_deg(state.imu_quat_w),
             "gyro": [round(float(v), 3) for v in state.imu_ang_vel_b],
             "acc": [round(float(v), 2) for v in state.imu_acc_b],
+            "vel": [round(float(v), 3) for v in state.imu_lin_vel_b],
+            "height": round(float(state.root_pos_w[2]), 4),
             "q": [round(float(v) * rad2deg, 2) for v in state.joint_pos],
             "q_des": [round(float(v) * rad2deg, 2) for v in target],
             "dq": [round(float(v), 2) for v in state.joint_vel],
             "tau": [round(float(v), 2) for v in state.joint_torque],
         }
-        self._telemetry_html.content = (
-            f'<div id="pikachu-sim2sim-telemetry" data-seq="{self._telemetry_seq}" '
-            f'data-payload="{html.escape(json.dumps(payload, separators=(",", ":")), quote=True)}"></div>'
-        )
+        # A busy viewer can coalesce multiple GUI HTML updates into one frame.
+        # Deliver each sample in order and let the browser batch only the drawing.
+        data = json.dumps(payload, separators=(",", ":"))
+        msg = _messages.RunJavascriptMessage(source=f"window.__pikachuSimTelemetry?.({data});")
+        for client in clients.values():
+            client._websock_connection.queue_message(msg)
 
     def run(self, num_steps: int | None = None) -> None:
         print(f"[04-sim2sim-onnx] Viser server running at http://localhost:{self.server.get_port()}")
@@ -1592,6 +1807,13 @@ class StandaloneViserViewer:
                     self._single_step = False
                     t_step = time.perf_counter()
                     target, kp_s, kd_s, zero_tw = self.safety.step(self._state, self._cmd)
+                    # The gate can switch between UI updates. Record the start of
+                    # the physics step that first applies the new controller.
+                    mode = "damping" if self.safety.monitor.latched else self._mode()
+                    if mode != self._chart_mode:
+                        self._chart_mode = mode
+                        self._chart_mode_since = self._state.sim_time
+                        last_tel = 0.0
                     if zero_tw:
                         self._cmd[:] = 0.0
                     self._target = target

@@ -49,6 +49,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from mujoco_harness.runner import StandaloneRunConfig, run  # noqa: E402
+from mujoco_harness.sim_env import CONTACT_PROFILES  # noqa: E402
 from policy_core.bundle import BUNDLE_DIRS, DEFAULT_VERSION, resolve_bundle_dir  # noqa: E402
 
 
@@ -90,9 +91,45 @@ def main() -> int:
         default=False,
         help="Lock head_yaw_joint target to 0 rad (default: False)",
     )
+    parser.add_argument(
+        "--sim-dt",
+        type=float,
+        default=None,
+        help="Override MuJoCo physics timestep in seconds (e.g. 0.0025 or 0.001; must divide step_dt)",
+    )
+    parser.add_argument(
+        "--ground-friction",
+        type=float,
+        default=None,
+        help="Override ground tangential friction coefficient mu (e.g. 0.8)",
+    )
+    parser.add_argument(
+        "--contact-profile",
+        default=None,
+        choices=tuple(CONTACT_PROFILES.keys()),
+        help="Named foot-ground contact compliance profile (default/stiff/soft/stress_soft)",
+    )
+    parser.add_argument(
+        "--ground-solref",
+        type=float,
+        nargs=2,
+        metavar=("TIMECONST", "DAMPRATIO"),
+        default=None,
+        help="Override ground solref (e.g. 0.024 1.05)",
+    )
+    parser.add_argument(
+        "--ground-solimp",
+        type=float,
+        nargs="+",
+        metavar="VAL",
+        default=None,
+        help="Override ground solimp (2..5 values: d0 d_width [width midpoint power])",
+    )
     parser.add_argument("--transitions-yaml", default=None)
     parser.add_argument("--safety-yaml", default=None)
     args = parser.parse_args()
+    if args.ground_solimp is not None and not (2 <= len(args.ground_solimp) <= 5):
+        parser.error("--ground-solimp expects 2 to 5 float values")
 
     bundle_path = resolve_bundle_dir(version=args.version, bundle=args.bundle)
     cfg = StandaloneRunConfig(
@@ -112,6 +149,11 @@ def main() -> int:
         head_backlash=args.head_backlash,
         head_backlash_deg=args.head_backlash_deg,
         head_yaw_lock=args.head_yaw_lock,
+        sim_dt=args.sim_dt,
+        ground_friction=args.ground_friction,
+        contact_profile=args.contact_profile,
+        ground_solref=None if args.ground_solref is None else (float(args.ground_solref[0]), float(args.ground_solref[1])),
+        ground_solimp=None if args.ground_solimp is None else tuple(float(v) for v in args.ground_solimp),
         transitions_yaml=args.transitions_yaml,
         safety_yaml=args.safety_yaml,
     )

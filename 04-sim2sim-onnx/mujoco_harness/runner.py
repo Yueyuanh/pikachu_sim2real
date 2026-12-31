@@ -36,6 +36,11 @@ class StandaloneRunConfig:
     head_backlash: bool = True
     head_backlash_deg: float = 1.0
     head_yaw_lock: bool = False
+    sim_dt: float | None = None
+    ground_friction: float | None = None
+    contact_profile: str | None = None
+    ground_solref: tuple[float, float] | None = None
+    ground_solimp: tuple[float, ...] | None = None
     transitions_yaml: str | None = None
     safety_yaml: str | None = None
 
@@ -47,17 +52,40 @@ def build_standalone_runtime(cfg: StandaloneRunConfig):
         start_posture=cfg.start_posture,
         head_backlash=cfg.head_backlash,
         head_backlash_deg=cfg.head_backlash_deg,
+        sim_dt=cfg.sim_dt,
+        ground_friction=cfg.ground_friction,
+        contact_profile=cfg.contact_profile,
+        ground_solref=cfg.ground_solref,
+        ground_solimp=cfg.ground_solimp,
     )
     info = env.verify_physics()
+    contact_info = env.active_ground_contact_summary()
     backlash_status = (
         f"ON ({cfg.head_backlash_deg:.1f}°)" if cfg.head_backlash else "OFF"
     )
     yaw_lock_status = "ON (0°)" if cfg.head_yaw_lock else "OFF"
+    ref_s = f"({contact_info['target_solref'][0]:.4g}, {contact_info['target_solref'][1]:.3g})"
+    imp_s = "(" + ", ".join(f"{v:.4g}" for v in contact_info["target_solimp"]) + ")"
+    verified_s = (
+        f"verified({contact_info['n_contacts']}con, pen={contact_info['max_penetration_mm']:.2f}mm)"
+        if contact_info["matches_target"] is True
+        else ("MISMATCH" if contact_info["matches_target"] is False else "no-contact-yet")
+    )
     print(
         f"[04-sim2sim-onnx] Loaded {bundle.bundle_id} | {bundle.display_label} | {info['pace_version']} | "
         f"mass={info['total_mass_kg']:.5f} kg | dm_motors={info['verified_dm_motors']} | "
+        f"dt={env.sim_dt * 1000:.2g}ms (decim={env.decimation}) | "
         f"head_backlash={backlash_status} | head_yaw_lock={yaw_lock_status}"
     )
+    print(
+        f"[04-sim2sim-onnx] Ground contact [{contact_info['profile']}]: "
+        f"mu={env.ground_friction:.2f} | solref={ref_s} | solimp={imp_s} | {verified_s}"
+    )
+    if contact_info["timestep_warning"]:
+        print(
+            f"[04-sim2sim-onnx] WARNING: solref timeconst ({contact_info['target_solref'][0]*1000:.2f} ms) "
+            f"< 2 * sim_dt ({2 * env.sim_dt * 1000:.2f} ms); consider passing --sim-dt 0.0025 or 0.001"
+        )
     transitions_yaml = (
         Path(cfg.transitions_yaml) if cfg.transitions_yaml else bundle.default_transitions_yaml
     )
